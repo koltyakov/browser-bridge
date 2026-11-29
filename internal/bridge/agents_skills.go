@@ -81,6 +81,9 @@ func installSkillFiles(target string) (map[string][]byte, error) {
 		if closeErr != nil {
 			return nil, closeErr
 		}
+		if uint64(len(data)) != entry.UncompressedSize64 {
+			return nil, fmt.Errorf("incomplete embedded skill file %q", entry.Name)
+		}
 		if note != "" && entry.Name == "SKILL.md" && !bytes.Contains(data, []byte(strings.TrimSpace(note))) {
 			data = []byte(strings.TrimRight(string(data), "\r\n") + note)
 		}

@@ -69,7 +69,12 @@ func mcpInitializeResult(revision string) object {
 }
 
 func mcpDiscoverResult() object {
-	return object{"supportedVersions": value([]string{modernVersion}), "capabilities": value(object{"tools": value(object{"listChanged": value(true)})}), "instructions": value(catalog.Instructions)}
+	capabilities := object{
+		"tools":      value(object{"listChanged": value(true)}),
+		"resources":  value(object{}),
+		"extensions": value(object{mcpSkillsExtension: value(object{})}),
+	}
+	return object{"supportedVersions": value([]string{modernVersion}), "capabilities": value(capabilities), "instructions": value(catalog.Instructions)}
 }
 
 func mcpToolPayload(id json.RawMessage, era string, result object) ([]byte, error) {

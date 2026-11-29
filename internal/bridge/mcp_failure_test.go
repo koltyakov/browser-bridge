@@ -67,7 +67,10 @@ func mcpTestEOFPeer(t *testing.T, c config) (*mcpTestPeer, *io.PipeWriter) {
 	server, stdout := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- mcpServe(ctx, c, input, server) }()
+	go func() {
+		done <- mcpServe(ctx, c, input, server)
+		_ = server.Close()
+	}()
 	t.Cleanup(func() {
 		cancel()
 		_ = stdin.Close()
@@ -121,14 +124,18 @@ func TestMCPInterruptedSequenceDoesNotAdvertiseReplay(t *testing.T) {
 				} else if err := stdin.Close(); err != nil {
 					t.Fatal(err)
 				}
-				message := peer.read(t)
-				if message.number("id") != 1 {
-					t.Fatalf("lost interrupted request ID: %s", value(message))
+				// A cancelled request gets no reply in any era; EOF still reports
+				// the interrupted ID as an unconfirmed failure.
+				if fault != "cancel" {
+					message := peer.read(t)
+					if message.number("id") != 1 {
+						t.Fatalf("lost interrupted request ID: %s", value(message))
+					}
+					// EOF shutdown can surface cancellation or the closed daemon
+					// connection. Both lack a confirmed execution result.
+					result := message.object("result")
+					assertMCPUnconfirmedFailure(t, result, result.object("structuredContent").object("error").text("message"))
 				}
-				// EOF shutdown can surface cancellation or the closed daemon
-				// connection. Both lack a confirmed execution result.
-				result := message.object("result")
-				assertMCPUnconfirmedFailure(t, result, result.object("structuredContent").object("error").text("message"))
 				if fault == "cancel" {
 					peer.send(t, mcpTestCall(2, "browser_health", object{}, modern))
 					if !peer.read(t).object("result").object("structuredContent").boolean("ok") {

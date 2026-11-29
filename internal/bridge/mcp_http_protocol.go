@@ -135,10 +135,7 @@ func mcpHTTPModern(w http.ResponseWriter, r *http.Request, message object) bool 
 		return false
 	}
 	if version != modernVersion {
-		response := rpcError(id, -32022, "Unsupported protocol version")
-		bridgeError := response.object("error")
-		bridgeError["data"] = value(object{"supported": value([]string{modernVersion, "2025-11-25", "2025-06-18", "2025-03-26"}), "requested": value(version)})
-		response["error"] = value(bridgeError)
+		response := mcpUnsupportedVersion(id, version, []string{modernVersion, "2025-11-25", "2025-06-18", "2025-03-26"})
 		mcpHTTPJSON(w, http.StatusBadRequest, response)
 		return false
 	}

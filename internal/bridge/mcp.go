@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 const modernVersion = "2026-07-28"
 const versionKey = "io.modelcontextprotocol/protocolVersion"
 const capabilitiesKey = "io.modelcontextprotocol/clientCapabilities"
+
+var mcpStdioVersions = []string{modernVersion, "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 type mcpSession struct {
 	config                config
@@ -35,6 +38,14 @@ func rpcError(id json.RawMessage, code int, message string) object {
 	return object{"jsonrpc": value("2.0"), "id": id, "error": value(object{"code": value(code), "message": value(message)})}
 }
 
+func mcpUnsupportedVersion(id json.RawMessage, requested string, supported []string) object {
+	response := rpcError(id, -32022, "Unsupported protocol version")
+	rpcErr := response.object("error")
+	rpcErr["data"] = value(object{"requested": value(requested), "supported": value(supported)})
+	response["error"] = value(rpcErr)
+	return response
+}
+
 func rpcResult(id json.RawMessage, result object) object {
 	return object{"jsonrpc": value("2.0"), "id": id, "result": value(result)}
 }
@@ -44,7 +55,8 @@ func mcpRPCResult(id json.RawMessage, method, era string, result object) object 
 		result = mcpClone(result)
 		result["resultType"] = value("complete")
 		result["_meta"] = value(object{"io.modelcontextprotocol/serverInfo": value(object{"name": value("browser-bridge"), "version": value(version)})})
-		if method == "tools/list" || method == "server/discover" {
+		switch method {
+		case "tools/list", "server/discover", "skills/list", "skills/get", "resources/list", "resources/templates/list", "resources/read":
 			result["ttlMs"], result["cacheScope"] = value(0), value("private")
 		}
 	}
@@ -173,8 +185,12 @@ func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) 
 					continue
 				}
 				pendingMu.Lock()
-				if cancel := pending[string(params["requestId"])]; cancel != nil {
-					cancel()
+				key := string(params["requestId"])
+				if cancelCall := pending[key]; cancelCall != nil {
+					// Every supported revision says receivers SHOULD NOT answer a
+					// cancelled request; the SDK the legacy runtime used stays silent too.
+					pending[key] = nil
+					cancelCall()
 				}
 				pendingMu.Unlock()
 			}
@@ -190,12 +206,16 @@ func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) 
 			era, modernProbe = "", false
 		}
 		if _, present := envelope[versionKey]; present || era == "modern" {
-			if claimed != modernVersion {
+			if claimed == "" {
 				_ = writer.send(rpcError(id, -32602, "Expected the per-request MCP 2026-07-28 protocolVersion envelope."))
 				continue
 			}
 			if _, err := decodeObject(envelope[capabilitiesKey]); err != nil {
 				_ = writer.send(rpcError(id, -32602, "The per-request clientCapabilities object is required."))
+				continue
+			}
+			if claimed != modernVersion {
+				_ = writer.send(mcpUnsupportedVersion(id, claimed, mcpStdioVersions))
 				continue
 			}
 			if era == "legacy" {
@@ -212,10 +232,8 @@ func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) 
 				continue
 			}
 			revision := params.text("protocolVersion")
-			switch revision {
-			case "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25":
-			default:
-				revision = "2025-11-25"
+			if !slices.Contains(mcpStdioVersions[1:], revision) {
+				revision = mcpStdioVersions[1]
 			}
 			era = "legacy"
 			s.caller = reportedCaller(params.object("clientInfo"))
@@ -240,9 +258,20 @@ func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) 
 			}
 			_ = writer.send(mcpRPCResult(id, method, era, mcpDiscoverResult()))
 		case "ping":
+			if era == "modern" {
+				// MCP 2026-07-28 removed ping (SEP-2575); legacy revisions still require it.
+				_ = writer.send(rpcError(id, -32601, "Method not found"))
+				continue
+			}
 			_ = writer.send(mcpRPCResult(id, method, era, object{}))
 		case "tools/list":
 			_ = writer.send(mcpRPCResult(id, method, era, object{"tools": value(s.tools(era))}))
+		case "skills/list", "skills/get", "resources/list", "resources/templates/list", "resources/read":
+			if era != "modern" {
+				_ = writer.send(rpcError(id, -32601, "Method not found: "+method))
+				continue
+			}
+			_ = writer.send(mcpSkillResponse(id, method, params))
 		case "tools/call":
 			requestCtx, name, arguments, invalid := s.prepareCall(ctx, params, era)
 			if invalid != nil {
@@ -288,6 +317,15 @@ func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) 
 					pendingMu.Unlock()
 				}()
 				response, err := s.tool(callCtx, name, arguments, era)
+				// Claim completion under the same lock as notifications/cancelled.
+				// A nil entry reserves the ID until cleanup, but cannot be claimed again.
+				pendingMu.Lock()
+				cancelled := pending[string(id)] == nil
+				pending[string(id)] = nil
+				pendingMu.Unlock()
+				if cancelled {
+					return
+				}
 				if err := mcpWriteToolResult(writer, id, era, toolResult(response, err)); err != nil {
 					cancel()
 				}

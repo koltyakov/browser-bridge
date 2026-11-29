@@ -141,7 +141,7 @@ func TestMCPHTTPProtocolCompatibility(t *testing.T) {
 			}
 		})
 	}
-	for _, method := range []string{"server/discover", "tools/list", "ping"} {
+	for _, method := range []string{"server/discover", "tools/list"} {
 		response := mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "", mcpTestRequest(1, method, nil, true)))
 		if response.Header.Get("Mcp-Session-Id") != "" {
 			t.Fatal("modern HTTP minted a protocol session")
@@ -158,7 +158,7 @@ func TestMCPHTTPProtocolCompatibility(t *testing.T) {
 		}
 	}
 	// A modern protocol session header is ignored rather than selecting legacy state.
-	request := mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "not-a-session", mcpTestRequest(2, "ping", nil, true))
+	request := mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "not-a-session", mcpTestRequest(2, "tools/list", nil, true))
 	if mcpHTTPTestRead(t, mcpHTTPTestDo(t, request))["error"] != nil {
 		t.Fatal("modern request depended on a protocol session")
 	}
@@ -292,7 +292,7 @@ func TestMCPHTTPSubscriptionsExpiryRotationAndLimits(t *testing.T) {
 		t.Fatal("quiet subscription prevented expiry")
 	}
 	// A later request receives a new application owner, not revived handles.
-	mcpHTTPTestRead(t, mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "", mcpTestRequest(2, "ping", nil, true))))
+	mcpHTTPTestRead(t, mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "", mcpTestRequest(2, "tools/list", nil, true))))
 	h.mu.Lock()
 	var replacement *mcpHTTPOwner
 	for _, owner := range h.owners {
@@ -309,10 +309,10 @@ func TestMCPHTTPSubscriptionsExpiryRotationAndLimits(t *testing.T) {
 	if replacement.ctx.Err() == nil {
 		t.Fatal("token rotation did not revoke the owner")
 	}
-	if response := mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "", mcpTestRequest(3, "ping", nil, true))); response.StatusCode != 401 {
+	if response := mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "", mcpTestRequest(3, "tools/list", nil, true))); response.StatusCode != 401 {
 		t.Fatal("old credential remained valid")
 	}
-	if response := mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, strings.Repeat("c", 40), "", mcpTestRequest(4, "ping", nil, true))); response.StatusCode != 200 {
+	if response := mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, strings.Repeat("c", 40), "", mcpTestRequest(4, "tools/list", nil, true))); response.StatusCode != 200 {
 		t.Fatal("rotated credential unavailable")
 	}
 	for i := 0; i < mcpHTTPMaxOwners-1; i++ {

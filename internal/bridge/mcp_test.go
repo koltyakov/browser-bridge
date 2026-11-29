@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,6 +187,91 @@ func TestMCPModernFixedToolsAndEnvelope(t *testing.T) {
 	}
 }
 
+func TestMCPStdioUnsupportedVersionCanNegotiateAgain(t *testing.T) {
+	peer := mcpTestStart(t, config{home: t.TempDir()})
+	const unsupported = "2099-01-01"
+	meta := object{versionKey: value(unsupported), capabilitiesKey: value(object{})}
+	peer.send(t, mcpTestRequest(1, "server/discover", object{"_meta": value(meta)}, false))
+	reply := peer.read(t)
+	rejection := reply.object("error")
+	if reply.number("id") != 1 || rejection.number("code") != -32022 || rejection.object("data").text("requested") != unsupported {
+		t.Fatalf("bad negotiation error: %s", value(reply))
+	}
+	assertJSONEqual(t, rejection.object("data")["supported"], []byte(`["2026-07-28","2025-11-25","2025-06-18","2025-03-26","2024-11-05"]`))
+	meta[versionKey] = value(42)
+	peer.send(t, mcpTestRequest(2, "server/discover", object{"_meta": value(meta)}, false))
+	if peer.read(t).object("error").number("code") != -32602 {
+		t.Fatal("malformed version treated as a negotiation request")
+	}
+	peer.send(t, mcpTestRequest(3, "tools/list", nil, true))
+	if !mcpTestToolNames(peer.read(t).object("result"))["browser_skill"] {
+		t.Fatal("failed to negotiate modern MCP after unsupported version")
+	}
+}
+
+// MCP 2024-11-05 through 2025-11-25 define ping; 2026-07-28 removed it
+// (SEP-2575). Both transports must answer it identically per revision.
+func TestMCPPingByProtocolVersion(t *testing.T) {
+	assertLegacyPing := func(t *testing.T, reply object) {
+		t.Helper()
+		if reply.number("id") != 2 || reply["error"] != nil {
+			t.Fatalf("legacy ping rejected: %s", value(reply))
+		}
+		assertJSONEqual(t, reply["result"], []byte("{}"))
+	}
+	assertModernPingRejected := func(t *testing.T, reply object) {
+		t.Helper()
+		rejection := reply.object("error")
+		if reply.number("id") != 1 || reply["result"] != nil || rejection.number("code") != -32601 || rejection.text("message") != "Method not found" {
+			t.Fatalf("modern ping not rejected as removed: %s", value(reply))
+		}
+	}
+	for _, revision := range []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"} {
+		t.Run("stdio/"+revision, func(t *testing.T) {
+			peer := mcpTestStart(t, config{home: t.TempDir()})
+			peer.send(t, mcpTestRequest(1, "initialize", object{"protocolVersion": value(revision)}, false))
+			if negotiated := peer.read(t).object("result").text("protocolVersion"); negotiated != revision {
+				t.Fatalf("negotiated %q", negotiated)
+			}
+			peer.send(t, mcpTestRequest(2, "ping", nil, false))
+			assertLegacyPing(t, peer.read(t))
+		})
+	}
+	t.Run("stdio/"+modernVersion, func(t *testing.T) {
+		peer := mcpTestStart(t, config{home: t.TempDir()})
+		peer.send(t, mcpTestRequest(1, "ping", nil, true))
+		assertModernPingRejected(t, peer.read(t))
+		peer.send(t, mcpTestRequest(2, "tools/list", nil, true))
+		if reply := peer.read(t); reply.number("id") != 2 || reply["error"] != nil {
+			t.Fatalf("rejected ping broke the modern connection: %s", value(reply))
+		}
+	})
+	h := mcpHTTPTestStart(t, config{home: t.TempDir()})
+	for _, revision := range []string{"2025-03-26", "2025-06-18", "2025-11-25"} {
+		t.Run("http/"+revision, func(t *testing.T) {
+			response := mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "", mcpTestRequest(1, "initialize", object{"protocolVersion": value(revision)}, false)))
+			session := response.Header.Get("Mcp-Session-Id")
+			if negotiated := mcpHTTPTestRead(t, response).object("result").text("protocolVersion"); session == "" || negotiated != revision {
+				t.Fatalf("negotiated %q with session %q", negotiated, session)
+			}
+			request := mcpHTTPTestRequest(t, h, mcpHTTPTokenA, session, mcpTestRequest(2, "ping", nil, false))
+			request.Header.Set("MCP-Protocol-Version", revision)
+			response = mcpHTTPTestDo(t, request)
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("legacy ping returned HTTP %d", response.StatusCode)
+			}
+			assertLegacyPing(t, mcpHTTPTestRead(t, response))
+		})
+	}
+	t.Run("http/"+modernVersion, func(t *testing.T) {
+		response := mcpHTTPTestDo(t, mcpHTTPTestRequest(t, h, mcpHTTPTokenA, "", mcpTestRequest(1, "ping", nil, true)))
+		if response.StatusCode != http.StatusNotFound {
+			t.Fatalf("modern ping returned HTTP %d, want the unknown-method status", response.StatusCode)
+		}
+		assertModernPingRejected(t, mcpHTTPTestRead(t, response))
+	})
+}
+
 func TestMCPModernSubscriptionContract(t *testing.T) {
 	var expected []object
 	if err := json.Unmarshal(readContractFixture(t, "mcp-subscriptions"), &expected); err != nil {
@@ -202,12 +289,7 @@ func TestMCPModernSubscriptionContract(t *testing.T) {
 	}
 	peer.send(t, object{"jsonrpc": value("2.0"), "method": value("notifications/cancelled"), "params": value(object{"requestId": value(2)})})
 	peer.send(t, mcpTestRequest(4, "ping", nil, true))
-	// The SDK rejected modern ping; Go supports it. Both must reply to ping
-	// next, without emitting a result for the cancelled subscription.
-	ping := peer.read(t)
-	if ping.number("id") != expected[3].number("id") || ping["error"] != nil || ping.object("result").object("_meta").object("io.modelcontextprotocol/serverInfo").text("name") != "browser-bridge" {
-		t.Fatalf("unexpected response after subscription cancellation: %s", value(ping))
-	}
+	assertJSONEqual(t, value(peer.read(t)), value(expected[3]))
 	// SDK closes only the remaining subscription and stamps its original ID.
 	var buffer bytes.Buffer
 	subscriptions := mcpSubscriptions{"1": value(1)}
@@ -273,32 +355,51 @@ func mcpTestDaemon(t *testing.T, handler func(object) object) (config, <-chan ob
 	return config{home: t.TempDir(), network: "tcp", address: listener.Addr().String(), token: strings.Repeat("x", 32)}, requests
 }
 
+// Every supported revision says a receiver SHOULD NOT answer a cancelled
+// request, and the SDK-based runtime this replaced stayed silent in both eras.
 func TestMCPCancellationPreservesSharedConnection(t *testing.T) {
-	c, requests := mcpTestDaemon(t, func(request object) object {
-		if request.text("method") == "page.get_text" {
-			return nil
-		}
-		return success(request.text("id"), object{"daemon": value("ok")})
-	})
-	peer := mcpTestStart(t, c)
-	peer.send(t, mcpTestCall(1, "browser_call", object{"method": value("page.get_text"), "tabId": value(23), "extensionId": value("profile-a")}, true))
-	var request object
-	select {
-	case request = <-requests:
-	case <-time.After(3 * time.Second):
-		t.Fatal("call not dispatched")
-	}
-	meta := request.object("meta")
-	if meta.text("mcp_era") != "modern" || meta.text("target_extension") != "profile-a" || meta.text("agent_session") == "" {
-		t.Fatalf("routing or ownership missing: %s", value(request))
-	}
-	peer.send(t, object{"jsonrpc": value("2.0"), "method": value("notifications/cancelled"), "params": value(object{"requestId": value(1)})})
-	if !peer.read(t).object("result").boolean("isError") {
-		t.Fatal("cancelled call succeeded")
-	}
-	peer.send(t, mcpTestCall(2, "browser_health", object{}, true))
-	if !peer.read(t).object("result").object("structuredContent").boolean("ok") {
-		t.Fatal("cancellation closed the shared connection")
+	for _, revision := range mcpStdioVersions {
+		t.Run(revision, func(t *testing.T) {
+			modern := revision == modernVersion
+			c, requests := mcpTestDaemon(t, func(request object) object {
+				if request.text("method") == "page.get_text" {
+					return nil
+				}
+				return success(request.text("id"), object{"daemon": value("ok")})
+			})
+			peer, stdin := mcpTestEOFPeer(t, c)
+			era := "modern"
+			if !modern {
+				era = "legacy"
+				peer.send(t, mcpTestRequest(0, "initialize", object{"protocolVersion": value(revision)}, false))
+				if negotiated := peer.read(t).object("result").text("protocolVersion"); negotiated != revision {
+					t.Fatalf("negotiated %q", negotiated)
+				}
+			}
+			peer.send(t, mcpTestCall(1, "browser_call", object{"method": value("page.get_text"), "tabId": value(23), "extensionId": value("profile-a")}, modern))
+			var request object
+			select {
+			case request = <-requests:
+			case <-time.After(3 * time.Second):
+				t.Fatal("call not dispatched")
+			}
+			meta := request.object("meta")
+			if meta.text("mcp_era") != era || meta.text("target_extension") != "profile-a" || meta.text("agent_session") == "" {
+				t.Fatalf("routing or ownership missing: %s", value(request))
+			}
+			peer.send(t, object{"jsonrpc": value("2.0"), "method": value("notifications/cancelled"), "params": value(object{"requestId": value(1)})})
+			peer.send(t, mcpTestCall(2, "browser_health", object{}, modern))
+			if reply := peer.read(t); reply.number("id") != 2 || !reply.object("result").object("structuredContent").boolean("ok") {
+				t.Fatalf("cancellation closed the shared connection or answered request 1: %s", value(reply))
+			}
+			if err := stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			// EOF waits for all workers, so it also rules out a late cancellation reply.
+			if msg, err := readLine(peer.reader); err != io.EOF {
+				t.Fatalf("expected EOF without a reply for request 1, got %s, %v", value(msg), err)
+			}
+		})
 	}
 }
 
@@ -536,9 +637,9 @@ func TestMCPOversizedBatchResultPreservesSessionAndAtomicEvidence(t *testing.T) 
 			if !result.boolean("isError") || result.object("structuredContent").object("error").text("code") != "RESULT_TOO_LARGE" {
 				t.Fatalf("oversized output did not return a typed error: %s", value(result))
 			}
-			peer.send(t, mcpTestRequest(2, "ping", nil, modern))
-			if ping := peer.read(t); ping.number("id") != 2 || ping["error"] != nil {
-				t.Fatalf("oversized output broke the MCP session: %s", value(ping))
+			peer.send(t, mcpTestRequest(2, "tools/list", nil, modern))
+			if reply := peer.read(t); reply.number("id") != 2 || reply["error"] != nil {
+				t.Fatalf("oversized output broke the MCP session: %s", value(reply))
 			}
 			peer.send(t, mcpTestCall(3, "browser_batch", object{"calls": value(calls[:1])}, modern))
 			small := peer.read(t).object("result")

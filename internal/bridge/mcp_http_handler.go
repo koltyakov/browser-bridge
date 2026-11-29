@@ -158,7 +158,18 @@ func (h *mcpHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mcpHTTPJSON(w, http.StatusOK, mcpRPCResult(id, method, era, mcpDiscoverResult()))
 	case "tools/list":
 		mcpHTTPJSON(w, http.StatusOK, mcpRPCResult(id, method, era, object{"tools": value(owner.session.tools(era))}))
+	case "skills/list", "skills/get", "resources/list", "resources/templates/list", "resources/read":
+		if !modern {
+			mcpHTTPError(w, http.StatusOK, id, -32601, "Method not found: "+method)
+			return
+		}
+		mcpHTTPJSON(w, http.StatusOK, mcpSkillResponse(id, method, params))
 	case "ping":
+		if modern {
+			// MCP 2026-07-28 removed ping (SEP-2575); legacy revisions still require it.
+			mcpHTTPError(w, http.StatusNotFound, id, -32601, "Method not found")
+			return
+		}
 		mcpHTTPJSON(w, http.StatusOK, mcpRPCResult(id, method, era, object{}))
 	case "tools/call":
 		h.call(w, r, owner, message, era)

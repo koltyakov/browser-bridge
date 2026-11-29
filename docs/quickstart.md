@@ -143,7 +143,7 @@ bbx install-mcp copilot --local  # scope to current project instead of global
 
 Configs are written globally by default. For GitHub Copilot, that means `~/.copilot/mcp-config.json`; project installs still use `.vscode/mcp.json`. Browser Bridge also writes the older VS Code `User/mcp.json` locations as compatibility fallbacks.
 
-The MCP server is self-contained: clients can discover Browser Bridge tools and startup instructions. Workflow guidance is delivered to agents through the server instructions rather than MCP prompt templates, so clients do not expose it as user-facing slash commands. You do not need the CLI skill for MCP guidance.
+All MCP clients receive Browser Bridge tools and startup instructions. Modern clients that support Skills over MCP can also discover `skill://browser-bridge/SKILL.md` and load its references on demand, without installing a skill or connecting to Chrome. The `browser_skill` tool returns runtime limits and method metadata separately.
 
 Permission prompts are client-owned and MCP instructions cannot grant permissions by themselves. In permission-ask hosts, Browser Bridge tells the agent to use the generic `browser_call` MCP tool by default so the user can approve one BBX tool instead of separate `browser_status`, `browser_page`, `browser_dom`, `browser_input`, and patch tools. See [Agent permissions](./agent-permissions.md) for wildcard/server-wide allow rules by client.
 
@@ -159,7 +159,7 @@ bbx install-skill pi,kilo,qwen,goose,openhands,muse,grok --local
 bbx install-skill agents --project .
 ```
 
-The Browser Bridge skill is a CLI path. Use `bbx install-skill` for shell-driven agent flows and generic agent runtimes.
+Use `bbx install-skill` for shell-driven workflows or clients that load skills from disk.
 
 Activity keeps the same CLI/MCP tags. Hover a tag to see the calling client and version when known. MCP uses the client's reported identity; CLI calls recognize active OpenCode, Claude Code, Codex, Cursor, and Gemini CLI environment markers. If markers are missing or conflicting, set `BBX_AGENT=opencode` or another client name in the calling process's environment. This is display-only attribution, not authentication. Marker values and model identities are not collected.
 
