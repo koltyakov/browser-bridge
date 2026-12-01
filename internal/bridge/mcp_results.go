@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -419,10 +420,7 @@ func mcpStructuredResponse(response object, method string, params object) object
 			structured["pagination"] = value(pagination)
 			delete(listed, "pagination")
 			structured["evidence"] = value(listed)
-			summary = fmt.Sprintf("Bridge listed %d tab(s).", total)
-			if pagination.boolean("truncated") {
-				summary = fmt.Sprintf("Bridge listed %d tab(s); showing %d at offset %d, %d omitted. Use tabs.list with limit and offset to retrieve another page.", total, len(delivered), offset, pagination.number("omittedCount"))
-			}
+			summary = tabListSummary(fmt.Sprint(total), fmt.Sprint(len(delivered)), fmt.Sprint(offset), fmt.Sprint(pagination.number("omittedCount")), pagination.boolean("truncated"), r.boolean("filtered"))
 			if r.boolean("partial") {
 				summary += " Some browser profiles could not be listed; inspect evidence.profiles."
 			}
@@ -533,8 +531,19 @@ func mcpPerformEvidence(r, params object) json.RawMessage {
 	var steps []object
 	_ = json.Unmarshal(params["steps"], &steps)
 	stepParams := object{}
-	if index := int(last.number("index")); index >= 0 && index < len(steps) && steps[index].object("params") != nil {
-		stepParams = steps[index].object("params")
+	if index := int(last.number("index")); index >= 0 && index < len(steps) {
+		step := steps[index]
+		stepParams = mcpStepParams(step)
+		if cmp.Or(strings.TrimSpace(step.text("method")), strings.TrimSpace(step.text("type")), step.text("action")) == "choose" {
+			// The final result names the method that actually ran. Shape it
+			// using that case's text budget, attribute allowlist, etc.
+			key := last.text("case")
+			if !mcpIsString(last["case"]) {
+				// Earlier extensions compared case keys to captured text exactly.
+				key = r.object("captures").text(stepParams.text("from"))
+			}
+			stepParams = mcpStepParams(stepParams.object("cases").object(key))
+		}
 	}
 	shaped := mcpStructuredResponse(success("", result), last.text("method"), stepParams)
 	last = mcpClone(last)
@@ -544,6 +553,13 @@ func mcpPerformEvidence(r, params object) json.RawMessage {
 	}
 	out["lastResult"] = value(last)
 	return value(out)
+}
+
+func mcpStepParams(step object) object {
+	if params := step.object("params"); params != nil {
+		return params
+	}
+	return step // Flat shorthand keeps method arguments on the step.
 }
 
 // Decode each node once and project only fields the caller can receive.

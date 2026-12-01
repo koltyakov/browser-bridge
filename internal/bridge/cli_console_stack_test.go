@@ -56,6 +56,25 @@ func TestCLIConsoleTopFrameFallsBackToFileAndBoundsText(t *testing.T) {
 	}
 }
 
+func TestCLIConsolePrefersExceptionThrowSiteToErrorConstructor(t *testing.T) {
+	url := "https://app.test/assets/external.js"
+	constructor := object{"url": value(url), "line": value(1), "column": value(53), "function": value("n"),
+		"source": value(object{"path": value("src/alpha.ts"), "line": value(6), "column": value(11)})}
+	throwSite := object{"url": value(url), "line": value(1), "column": value(47),
+		"source": value(object{"path": value("src/alpha.ts"), "line": value(6), "column": value(5)})}
+	entry := object{"stack": value([]object{constructor}), "exceptionLocation": value(throwSite)}
+	if got := cliConsoleTopFrame(entry); got != "src/alpha.ts:6:5" {
+		t.Fatalf("exception location = %q", got)
+	}
+	delete(throwSite, "source")
+	delete(constructor, "source")
+	entry["exceptionLocation"] = value(throwSite)
+	entry["stack"] = value([]object{constructor})
+	if got := cliConsoleTopFrame(entry); got != "n (https://app.test/assets/external.js:1:53)" {
+		t.Fatalf("plain stack location = %q", got)
+	}
+}
+
 func TestMCPConsoleForwardsResolveSources(t *testing.T) {
 	c, requests := mcpTestDaemon(t, func(request object) object {
 		return success(request.text("id"), object{"entries": value([]object{}), "count": value(0), "total": value(0)})

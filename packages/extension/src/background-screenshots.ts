@@ -72,7 +72,8 @@ export async function handleScreenshot(
   method: string,
   params: Record<string, unknown> | undefined,
   deps: ScreenshotDeps,
-  requestId: string
+  requestId: string,
+  { captureBeyondViewport = true }: { captureBeyondViewport?: boolean } = {}
 ): Promise<import('../../../protocol/src/types.js').ScreenshotResult> {
   const startedAt = new Date().toISOString();
   const captureParams = params ?? {};
@@ -264,7 +265,7 @@ export async function handleScreenshot(
               height: clip.height,
               scale: dpr,
             },
-            captureBeyondViewport: true,
+            captureBeyondViewport,
           }),
           captureTimeoutMs
         )) as { data?: string };

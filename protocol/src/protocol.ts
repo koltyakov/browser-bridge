@@ -47,6 +47,9 @@ import {
   MAX_INTERCEPT_HEADER_VALUE_BYTES,
   MAX_INTERCEPT_URL_PATTERN_LENGTH,
   MAX_PERFORM_STEPS,
+  MAX_PERFORM_CAPTURES,
+  MAX_PERFORM_CHOICE_CASES,
+  MAX_PERFORM_CAPTURE_CHARS,
   MAX_PERFORM_TIMEOUT_MS,
   MAX_SENSITIVE_VALUE_BYTES,
   MAX_CDP_BODY_RESOURCE_BYTES,
@@ -1024,6 +1027,8 @@ export function normalizeTouchParams(params: TouchParams = {}): NormalizedTouchP
 
 /** Input, wait, and bounded inspection methods allowed in input.perform steps. */
 const PERFORM_STEP_METHODS = new Set([
+  'capture',
+  'choose',
   'input.click',
   'input.focus',
   'input.type',
@@ -1171,7 +1176,7 @@ function resolvePerformStep(
           ? 'dom.get_text'
           : 'page.get_text';
     } else {
-      method = PERFORM_STEP_ALIASES[short];
+      method = Object.hasOwn(PERFORM_STEP_ALIASES, short) ? PERFORM_STEP_ALIASES[short] : undefined;
       if (!method && PERFORM_STEP_METHODS.has(`input.${short}`)) method = `input.${short}`;
     }
   }
@@ -1194,8 +1199,163 @@ function resolvePerformStep(
   return { method: method as PerformStepMethod, params: inline };
 }
 
-/** Normalize an ordered, timed input sequence. Each step reuses an existing
-bridge method and its own normalizer; the sequence adds only scheduling. */
+type CaptureParams = import('./types.js').NormalizedPerformCaptureParams;
+type CaptureMatch = import('./types.js').PerformCaptureMatch;
+
+export function storedCaptureText(text: string, match: CaptureMatch): string {
+  return match === 'exact' ? text : text.replace(/\s+/gu, ' ').trim();
+}
+
+export function captureComparisonText(text: string, match: CaptureMatch): string {
+  const stored = storedCaptureText(text, match);
+  return match === 'caseInsensitive' ? stored.toUpperCase() : stored;
+}
+
+function validateCaptureValue(text: string, capture: CaptureParams): string {
+  const comparison = captureComparisonText(text, capture.match);
+  if (capture.match === 'exact' && text.trim() !== text)
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      'Exact capture values cannot have outer whitespace.'
+    );
+  if (capture.until === 'nonEmpty' && !comparison)
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      'Empty comparisons cannot match until nonEmpty.'
+    );
+  return comparison;
+}
+
+function normalizeCapture(
+  params: Record<string, unknown>,
+  captures: Map<string, CaptureParams>,
+  sequenceTimeout: number
+): CaptureParams {
+  onlyKeys(params, [
+    'as',
+    'target',
+    'selector',
+    'elementRef',
+    'equals',
+    'match',
+    'until',
+    'timeoutMs',
+  ]);
+  const name = params.as;
+  if (
+    typeof name !== 'string' ||
+    !/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(name) ||
+    captures.has(name) ||
+    captures.size >= MAX_PERFORM_CAPTURES
+  ) {
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      `capture needs a unique identifier (1..40 characters, at most ${MAX_PERFORM_CAPTURES} captures).`
+    );
+  }
+  if (
+    params.equals !== undefined &&
+    (typeof params.equals !== 'string' || params.equals.length > MAX_PERFORM_CAPTURE_CHARS)
+  ) {
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      `capture.equals must be a string up to ${MAX_PERFORM_CAPTURE_CHARS} characters.`
+    );
+  }
+  const target = normalizeTarget(targetParam(params));
+  if (
+    !target.elementRef &&
+    !target.selector?.trim() &&
+    !TARGET_LOCATOR_KEYS.some((key) => target[key])
+  ) {
+    throw new BridgeError(ERROR_CODES.INVALID_REQUEST, 'capture requires an element target.');
+  }
+  const { match = 'normalized', timeoutMs } = params;
+  const { until = timeoutMs === undefined ? undefined : 'nonEmpty' } = params;
+  if (match !== 'exact' && match !== 'normalized' && match !== 'caseInsensitive')
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      'capture.match must be exact, normalized, or caseInsensitive.'
+    );
+  if (until !== undefined && until !== 'changed' && until !== 'nonEmpty' && until !== 'expected')
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      'capture.until must be nonEmpty, changed, or expected.'
+    );
+  if (
+    timeoutMs !== undefined &&
+    (typeof timeoutMs !== 'number' ||
+      !Number.isInteger(timeoutMs) ||
+      timeoutMs < 1 ||
+      timeoutMs > sequenceTimeout)
+  )
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      `capture.timeoutMs must be an integer from 1 to ${sequenceTimeout}.`
+    );
+  const capture: CaptureParams = {
+    as: name,
+    target,
+    match,
+    ...(params.equals !== undefined ? { equals: params.equals } : {}),
+    ...(until
+      ? { until, timeoutMs: timeoutMs ?? Math.min(DEFAULT_WAIT_TIMEOUT_MS, sequenceTimeout) }
+      : {}),
+  };
+  if (capture.equals !== undefined) validateCaptureValue(capture.equals, capture);
+  captures.set(name, capture);
+  return capture;
+}
+
+function normalizeChoice(
+  params: Record<string, unknown>,
+  captures: Map<string, CaptureParams>,
+  normalizeCase: (step: unknown) => NormalizedPerformStep
+): { from: string; cases: Record<string, NormalizedPerformStep> } {
+  onlyKeys(params, ['from', 'cases']);
+  const capture = typeof params.from === 'string' ? captures.get(params.from) : undefined;
+  if (!capture || !isPlainRecord(params.cases)) {
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      'choose requires a preceding capture name in from and a cases object.'
+    );
+  }
+  const cases = Object.entries(params.cases);
+  if (
+    !cases.length ||
+    cases.length > MAX_PERFORM_CHOICE_CASES ||
+    cases.some(([key]) => key.length > MAX_PERFORM_CAPTURE_CHARS)
+  ) {
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      `choose requires 1..${MAX_PERFORM_CHOICE_CASES} text cases of at most ${MAX_PERFORM_CAPTURE_CHARS} characters.`
+    );
+  }
+  const seen = new Set<string>();
+  for (const [key] of cases) {
+    const comparison = validateCaptureValue(key, capture);
+    if (seen.has(comparison))
+      throw new BridgeError(
+        ERROR_CODES.INVALID_REQUEST,
+        'Two choose cases match the same capture value.'
+      );
+    if (
+      capture.equals !== undefined &&
+      comparison !== captureComparisonText(capture.equals, capture.match)
+    )
+      throw new BridgeError(
+        ERROR_CODES.INVALID_REQUEST,
+        'Every choose case must match capture.equals; other cases could never run.'
+      );
+    seen.add(comparison);
+  }
+  return {
+    from: capture.as,
+    cases: Object.fromEntries(cases.map(([key, step]) => [key, normalizeCase(step)])),
+  };
+}
+
+/** Preflight all steps and choices before dispatching even the first action. */
 export function normalizeInputPerformParams(params: PerformParams = {}): NormalizedPerformParams {
   const timeoutMs = clampInt(
     params.timeoutMs,
@@ -1213,7 +1373,12 @@ export function normalizeInputPerformParams(params: PerformParams = {}): Normali
     );
   }
 
-  const steps: NormalizedPerformStep[] = rawSteps.map((step, index) => {
+  const captures = new Map<string, CaptureParams>();
+  function normalizeStep(
+    step: unknown,
+    index: number,
+    insideChoice: boolean
+  ): NormalizedPerformStep {
     if (!isPlainRecord(step)) {
       throw new BridgeError(ERROR_CODES.INVALID_REQUEST, `steps[${index}] must be an object.`);
     }
@@ -1225,7 +1390,39 @@ export function normalizeInputPerformParams(params: PerformParams = {}): Normali
         `steps[${index}].params must be an object.`
       );
     }
+    const delayMs = normalizeStepTiming(step.delayMs, `steps[${index}].delayMs`, timeoutMs) ?? 0;
+    const atMs = normalizeStepTiming(step.atMs, `steps[${index}].atMs`, timeoutMs);
+    if (delayMs && atMs !== null)
+      throw new BridgeError(
+        ERROR_CODES.INVALID_REQUEST,
+        `steps[${index}] accepts either delayMs or atMs, not both.`
+      );
+    if (insideChoice && (delayMs || atMs !== null))
+      throw new BridgeError(
+        ERROR_CODES.INVALID_REQUEST,
+        'Schedule the choose step, not an individual case.'
+      );
     let rawParams = resolved.params;
+    if (method === 'capture' || method === 'choose') {
+      if (insideChoice || params.continueOnError === true) {
+        throw new BridgeError(
+          ERROR_CODES.INVALID_REQUEST,
+          'capture and choose require continueOnError=false and cannot be nested in a case.'
+        );
+      }
+      if (step.params !== undefined)
+        onlyKeys(step, ['method', 'action', 'type', 'delayMs', 'atMs', 'params']);
+      if (method === 'capture')
+        return { method, delayMs, atMs, params: normalizeCapture(rawParams, captures, timeoutMs) };
+      return {
+        method,
+        delayMs,
+        atMs,
+        params: normalizeChoice(rawParams, captures, (branch) =>
+          normalizeStep(branch, index, true)
+        ),
+      };
+    }
     // A sequence reads the DOM outline; the CDP tree would attach the debugger.
     if (method === 'dom.get_accessibility_tree') {
       if (rawParams.source !== undefined && rawParams.source !== 'dom') {
@@ -1240,19 +1437,10 @@ export function normalizeInputPerformParams(params: PerformParams = {}): Normali
       executionMode && CDP_CAPABLE_STEP_METHODS.has(method) && rawParams.executionMode === undefined
         ? { ...rawParams, executionMode }
         : rawParams;
-    const delayMs = normalizeStepTiming(step.delayMs, `steps[${index}].delayMs`, timeoutMs);
-    const atMs = normalizeStepTiming(step.atMs, `steps[${index}].atMs`, timeoutMs);
-    if (delayMs && atMs !== null) {
-      throw new BridgeError(
-        ERROR_CODES.INVALID_REQUEST,
-        `steps[${index}] accepts either delayMs or atMs, not both.`
-      );
-    }
-    const stepMethod = method as PerformStepMethod;
-    const normalizedStepParams = normalizeRequestParams(stepMethod, stepParams);
+    const normalizedStepParams = normalizeRequestParams(method, stepParams);
     // A wait inside a sequence without its own timeout waits for the rest of
     // the sequence budget rather than the standalone 5s default.
-    if (stepMethod === 'dom.wait_for' && rawParams.timeoutMs === undefined) {
+    if (method === 'dom.wait_for' && rawParams.timeoutMs === undefined) {
       normalizedStepParams.timeoutMs = Math.min(timeoutMs, 30_000);
     }
     // Timed sequences keep their schedule: steps observe effects only on request.
@@ -1260,12 +1448,30 @@ export function normalizeInputPerformParams(params: PerformParams = {}): Normali
       normalizedStepParams.observe = null;
     }
     return {
-      method: stepMethod,
+      method,
       params: normalizedStepParams,
-      delayMs: delayMs ?? 0,
+      delayMs,
       atMs,
     };
-  });
+  }
+  const steps = rawSteps.map((step, index) => normalizeStep(step, index, false));
+  for (const [index, step] of steps.entries()) {
+    if (step.method !== 'capture') continue;
+    if (step.params.until === 'changed' && (!index || steps[index - 1].method === 'capture'))
+      throw new BridgeError(
+        ERROR_CODES.INVALID_REQUEST,
+        'capture.until changed requires a preceding non-capture step.'
+      );
+    if (
+      step.params.until === 'expected' &&
+      step.params.equals === undefined &&
+      !steps.some((choice) => choice.method === 'choose' && choice.params.from === step.params.as)
+    )
+      throw new BridgeError(
+        ERROR_CODES.INVALID_REQUEST,
+        'capture.until expected requires equals or a later choose.'
+      );
+  }
 
   let outcomes: import('./types.js').NormalizedPerformOutcome[] | undefined;
   if (params.outcomes !== undefined) {

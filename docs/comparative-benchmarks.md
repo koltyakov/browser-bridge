@@ -12,6 +12,25 @@ local code; only pass modules you trust.
 
 ## Run
 
+### Intermediate reads and decisions
+
+Set `BBX_BENCH_CHROME` to the absolute path to Chrome for Testing and run
+`make bench-perform-choices`. Each region selection leaves the previous
+quote on the page for 180 ms before replacing it. The task must report all three quotes, read the status
+shown with the last quote, click the corresponding button once, and verify
+the receipt. The baseline waits for the quote's rendered region marker before
+reading it, then combines the final click with an outcome check. The single-call
+path waits for each quote to change and matches the multiline, CSS-uppercase
+status to a `choose` case using `match:"caseInsensitive"`.
+
+The test checks the returned quotes and the fixture's button-click log for
+both paths. It also checks that an unrecognized status stops before either
+button is clicked. It reports median MCP calls, request and response JSON
+bytes, and host elapsed time across 31 paired runs after one warm-up pair.
+Set `BBX_BENCH_TRANSCRIPT=1` to print those fixtures' request and response
+objects for offline tokenization. Leave it unset for timing measurements.
+No model runs during the benchmark.
+
 ### Iframe wait latency
 
 To measure `dom.wait_for` itself, run the delayed existing-element, new-iframe,

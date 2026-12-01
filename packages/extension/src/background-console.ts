@@ -10,7 +10,7 @@ import {
 } from './background-helpers.js';
 import { getMainWorldInstrumentationKey } from './background-main-world-instrumentation.js';
 import { isNumber } from './background-state.js';
-import { parseV8Stack } from './console-stack.js';
+import { parseConsoleLocation, parseV8Stack } from './console-stack.js';
 
 /** Entry as buffered in the page. stack is raw V8 text, parsed and bounded
 again by the service worker because the page can rewrite this buffer. */
@@ -424,6 +424,15 @@ function normalizeConsoleEntry(value: unknown): ConsoleEntry | null {
   // shapes are dropped rather than trusted.
   const stack = parseV8Stack(entry.stack);
   if (stack.length) normalized.stack = stack;
+  // V8's first frame points at `new Error`; the ErrorEvent can point at `throw`.
+  // Both capture hooks put the event's generated position in the second argument.
+  if (normalized.level === 'exception' && stack.length && Array.isArray(entry.args)) {
+    const site = parseConsoleLocation(entry.args[1]);
+    const [top] = stack;
+    if (site && (site.url !== top.url || site.line !== top.line || site.column !== top.column)) {
+      normalized.exceptionLocation = site;
+    }
+  }
   return normalized;
 }
 

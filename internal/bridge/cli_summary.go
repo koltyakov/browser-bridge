@@ -381,10 +381,7 @@ func cliSummaryBody(response object, method string, now int64) object {
 			}
 			page = object{"totalCount": value(total), "returnedCount": value(len(tabs)), "offset": value(0), "omittedCount": value(total - len(tabs)), "truncated": value(len(tabs) < total), "nextOffset": next}
 		}
-		text := "Bridge listed " + cliJSString(page["totalCount"]) + " tab(s)."
-		if cliTruthy(page["truncated"]) {
-			text = fmt.Sprintf("Bridge listed %s tab(s); showing %s at offset %s, %s omitted. Use tabs.list with limit and offset to retrieve another page.", cliJSString(page["totalCount"]), cliJSString(page["returnedCount"]), cliJSString(page["offset"]), cliJSString(page["omittedCount"]))
-		}
+		text := tabListSummary(cliJSString(page["totalCount"]), cliJSString(page["returnedCount"]), cliJSString(page["offset"]), cliJSString(page["omittedCount"]), cliTruthy(page["truncated"]), r.boolean("filtered"))
 		e := []object{}
 		for _, raw := range tabs {
 			e = append(e, cliPick(cliRecord(raw), "tabId", "active", "origin", "title"))

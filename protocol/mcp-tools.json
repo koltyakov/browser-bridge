@@ -142,7 +142,7 @@
     {
       "name": "browser_tabs",
       "title": "Browser Tabs",
-      "description": "List, create, close, or activate browser tabs. List returns 30 tabs by default with totalCount, omittedCount, and nextOffset in pagination. Follow nextOffset until null before concluding a requested URL is not open. Unscoped list discovers tabs across enabled browser profiles and configured destinations. Reuse each tab's extensionId, destinationId, and tabId for subsequent calls. Other actions default to local. Only create a page when the user explicitly requests it. New tabs open in the background. You may activate tabs you opened for this task while the active tab is also in use for this task. Otherwise, activate only at the user's request or with their permission. Targeting tabId does not require activation.",
+      "description": "List, create, close, or activate tabs. List with query to find a title or URL across enabled profiles and configured destinations. Pages default to 30 matches; follow pagination.nextOffset until null. Reuse the tab's extensionId, destinationId, and tabId. Other actions default to local. Create only when requested; new tabs open in the background. Activate tabs you opened for this task while the active tab is also in use for this task, or with user permission. Targeting a tab does not require activation.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -155,6 +155,12 @@
           "url": {
             "description": "URL for create action",
             "type": "string"
+          },
+          "query": {
+            "description": "List: case-insensitive literal substring of the title or URL. Counts and offsets refer to matches only.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
           },
           "active": {
             "description": "Focus the new tab when the active tab is in use for this task, or with user permission (default: false)",
@@ -1685,7 +1691,7 @@
     {
       "name": "browser_call",
       "title": "Raw Browser Bridge Call",
-      "description": "Call any bridge method by name. protocol.describe {method} returns its schema. tabs.list pages 30 tabs; follow pagination.nextOffset before concluding a URL is missing. input.perform runs ordered steps with outcome waits; OUTCOME_NOT_MET is not retryable. On ACCESS_DENIED policy_setting_disabled, access.wait_for_change {revision, timeoutMs} waits for the user without replaying. Only when DOM diffs cannot verify CSS, canvas, or visual regressions, opt in to screenshot.baseline.create/compare/release.",
+      "description": "Call any bridge method. protocol.describe {method} returns its schema. tabs.list {query} finds tabs by title or URL; keep query when paging. input.perform can wait for named text, choose a matching step, and verify outcomes. Never replay OUTCOME_NOT_MET. On ACCESS_DENIED policy_setting_disabled, access.wait_for_change {revision, timeoutMs} waits for the user without replaying. Only when DOM diffs cannot verify CSS, canvas, or visual regressions, opt in to screenshot.baseline.create/compare/release.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",

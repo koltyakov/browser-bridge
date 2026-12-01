@@ -351,6 +351,27 @@ test(
       await call('dom.wait_for', { selector: '#board', state: 'visible', timeoutMs: 10000 });
       await settle();
 
+      await scenario('baseline captures preserve the viewport on a scrollable page', async () => {
+        await settle('resetFixture()');
+        const width = await evaluate('window.visualViewport.width');
+        assert.equal(await evaluate('document.documentElement.scrollHeight > innerHeight'), true);
+        const baseline = await create();
+        assert.equal(baseline.scope.visualViewportWidth, width);
+        const compare = () =>
+          call('screenshot.baseline.compare', { baselineId: baseline.baselineId });
+        assert.equal((await compare()).evidence.status, 'unchanged');
+        await settle("applyChange('text')");
+        assert.equal((await compare()).evidence.status, 'changed');
+        assert.equal(await evaluate('window.visualViewport.width'), width);
+        await release(baseline.baselineId);
+        rows.push({ scenario: 'scrollable page viewport', passed: true });
+      });
+
+      // The pixel oracle below uses ordinary region screenshots. Chrome can reclaim
+      // a classic scrollbar's gutter during those captures, invalidating the comparison.
+      // Keep the fixture scrollable but give those screenshots no gutter to change.
+      await settle("document.documentElement.style.scrollbarWidth = 'none'");
+
       for (const name of [
         'unchanged',
         'text',

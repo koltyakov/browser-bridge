@@ -647,8 +647,10 @@ resolution problem; frames always keep their generated position. */
     const documentUrl = loaded ? parseUrl(loaded.documentUrl) : null;
     const pending = new Map<string, Promise<ScriptResolution>>();
     type Plan = { frame: ConsoleStackFrame; script?: string; reason?: SourceUnavailableReason };
-    const plans: Plan[][] = entries.map((entry) =>
-      (entry.stack ?? []).map((frame): Plan => {
+    const plans: Plan[][] = entries.map((entry) => {
+      const frames = entry.stack ?? [];
+      const positions = entry.exceptionLocation ? frames.concat(entry.exceptionLocation) : frames;
+      return positions.map((frame): Plan => {
         const parsed = parseUrl(frame.url);
         if (!parsed || !isHttpUrl(parsed)) return { frame, reason: 'unsupported_scheme' };
         if (!index) return { frame, reason: 'loaded_scripts_unavailable' };
@@ -675,8 +677,8 @@ resolution problem; frames always keep their generated position. */
           pending.set(script, resolveScript(script, sameOrigin ? 'include' : 'omit', deadline));
         }
         return { frame, script };
-      })
-    );
+      });
+    });
     const resolved = new Map<string, ScriptResolution>();
     await Promise.all(
       [...pending].map(async ([script, promise]) => {
@@ -694,6 +696,8 @@ resolution problem; frames always keep their generated position. */
           ? { ...frame, sourceUnavailable: outcome }
           : { ...frame, source: outcome };
       });
+      // The event location follows the V8 frames in the lookup plan only.
+      if (entry.exceptionLocation) return { ...entry, exceptionLocation: stack.pop(), stack };
       return { ...entry, stack };
     });
   }

@@ -458,7 +458,7 @@ export interface BridgeMethodParams {
   'log.tail': LogTailParams;
   'health.ping': HealthPingParams;
   'daemon.metrics': {};
-  'tabs.list': { limit?: number; offset?: number };
+  'tabs.list': { query?: string; limit?: number; offset?: number };
   'tabs.create': TabCreateParams;
   'tabs.close': TabCloseParams;
   'tabs.activate': TabCloseParams;
@@ -1035,7 +1035,7 @@ export interface NormalizedTouchParams extends BridgeParams {
   recoverStale: boolean;
 }
 
-export type PerformStepMethod =
+export type PerformDispatchMethod =
   | 'input.click'
   | 'input.focus'
   | 'input.type'
@@ -1057,7 +1057,24 @@ export type PerformStepMethod =
   | 'dom.get_accessibility_tree'
   | 'navigation.navigate';
 
-export interface PerformStepParams {
+export type PerformStepMethod = PerformDispatchMethod | 'capture' | 'choose';
+export type PerformCaptureMatch = 'exact' | 'normalized' | 'caseInsensitive';
+export type PerformCaptureUntil = 'nonEmpty' | 'changed' | 'expected';
+
+export interface PerformCaptureParams extends ElementTarget {
+  as: string;
+  selector?: string;
+  equals?: string;
+  /** Applies to equals, wait conditions and all choices from this capture. Default: normalized. */
+  match?: PerformCaptureMatch;
+  /** Omit both wait parameters for a single read. changed reads a baseline before the preceding step. */
+  until?: PerformCaptureUntil;
+  /** Integer from 1 to the sequence timeout. Alone implies nonEmpty; until alone defaults to at most 5000 ms. */
+  timeoutMs?: number;
+}
+
+/** Method parameters can be nested in params or supplied inline (see PerformCaptureParams). */
+export interface PerformStepParams extends BridgeParams {
   method?: string;
   params?: Record<string, unknown>;
   delayMs?: number | null;
@@ -1103,12 +1120,26 @@ export interface PerformOutcomeResult {
   evidence?: Record<string, unknown>;
 }
 
-export interface NormalizedPerformStep {
-  method: PerformStepMethod;
-  params: Record<string, unknown>;
+export interface NormalizedPerformCaptureParams extends BridgeParams {
+  as: string;
+  target: InputTarget;
+  match: PerformCaptureMatch;
+  equals?: string;
+  until?: PerformCaptureUntil;
+  timeoutMs?: number;
+}
+
+export type NormalizedPerformStep = {
   delayMs: number;
   atMs: number | null;
-}
+} & (
+  | { method: PerformDispatchMethod; params: Record<string, unknown> }
+  | { method: 'capture'; params: NormalizedPerformCaptureParams }
+  | {
+      method: 'choose';
+      params: BridgeParams & { from: string; cases: Record<string, NormalizedPerformStep> };
+    }
+);
 
 export interface NormalizedPerformParams extends BridgeParams {
   steps: NormalizedPerformStep[];
@@ -1121,6 +1152,8 @@ export interface NormalizedPerformParams extends BridgeParams {
 export type PerformLastResult = {
   index: number;
   method: PerformStepMethod;
+  /** Original case key when a choose step produced this result. */
+  case?: string;
   byteLength: number;
 } & ({ truncated: false; result: unknown } | { truncated: true; maxBytes: number });
 
@@ -1140,6 +1173,8 @@ export interface PerformResult {
   startedAtMs: number[];
   failures: PerformStepFailure[];
   lastResult?: PerformLastResult;
+  /** Complete visible text in original case; whitespace is normalized unless match is exact. */
+  captures?: Record<string, string>;
   /** Present only for explicitly requested outcomes. Never inferred from input effects or read-back. */
   verified?: boolean;
   outcomes?: PerformOutcomeResult[];
@@ -1381,6 +1416,8 @@ export interface ConsoleEntry {
   ts: number;
   /** Top frames of the error stack, when one was captured. */
   stack?: ConsoleStackFrame[];
+  /** ErrorEvent throw site when it differs from the first captured stack frame. */
+  exceptionLocation?: ConsoleStackFrame;
 }
 
 export interface ConsoleResult {

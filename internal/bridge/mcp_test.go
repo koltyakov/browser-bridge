@@ -403,6 +403,18 @@ func TestMCPCancellationPreservesSharedConnection(t *testing.T) {
 	}
 }
 
+func configureMCPTestRemote(t *testing.T, local, remote config) {
+	t.Helper()
+	address, err := net.ResolveTCPAddr("tcp", remote.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBytes := value(remoteConfig{Remotes: []remoteDestination{{ID: "remote", Host: address.IP.String(), Port: address.Port, Token: remote.token}}})
+	if err := os.WriteFile(filepath.Join(local.home, "remotes.json"), configBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMCPDestinationRoutingAndProfileDiscovery(t *testing.T) {
 	remote, remoteRequests := mcpTestDaemon(t, func(request object) object {
 		if request.text("method") == "health.ping" {
@@ -412,19 +424,18 @@ func TestMCPDestinationRoutingAndProfileDiscovery(t *testing.T) {
 		if profile == "profile-b" {
 			return failure(request.text("id"), "ACCESS_DENIED", "Window closed.")
 		}
+		if params := request.object("params"); params["query"] != nil {
+			if params.text("query") != "Example" || params.number("limit") != 2 || string(params["offset"]) != "0" {
+				return failure("", "INVALID_REQUEST", "Each profile should receive the search query and the two-row prefix.")
+			}
+			return success("", object{"filtered": value(true), "tabs": value([]object{
+				{"tabId": value(7), "title": value("Example 1")}, {"tabId": value(8), "title": value("Example 2")},
+			})})
+		}
 		return success(request.text("id"), object{"tabs": value([]object{{"tabId": value(7), "title": value("Example"), "active": value(true)}})})
 	})
 	local, localRequests := mcpTestDaemon(t, func(request object) object { return success(request.text("id"), object{}) })
-	host, port, err := net.SplitHostPort(remote.address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var portNumber int
-	_, _ = fmt.Sscan(port, &portNumber)
-	configBytes := value(remoteConfig{Remotes: []remoteDestination{{ID: "remote", Host: host, Port: portNumber, Token: strings.Repeat("x", 32)}}})
-	if err := os.WriteFile(filepath.Join(local.home, "remotes.json"), configBytes, 0600); err != nil {
-		t.Fatal(err)
-	}
+	configureMCPTestRemote(t, local, remote)
 	s := &mcpSession{config: local, agentSession: "routing-test"}
 	t.Cleanup(func() {
 		for _, cl := range s.clients {
@@ -448,6 +459,23 @@ func TestMCPDestinationRoutingAndProfileDiscovery(t *testing.T) {
 	case request := <-localRequests:
 		t.Fatalf("remote call leaked to local daemon: %s", value(request))
 	default:
+	}
+
+	// The local peer ignores query, as older extensions do. Its result must
+	// not enter the page or turn an incomplete search into evidence of absence.
+	result, err = s.handleTool(context.Background(), "browser_tabs", object{"action": value("list"), "query": value("Example"), "limit": value(1), "offset": value(1)}, "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := result.object("structuredContent")
+	_ = json.Unmarshal(page["tabs"], &tabs)
+	if len(tabs) != 1 || tabs[0].number("tabId") != 8 || tabs[0].text("extensionId") != "profile-a" || tabs[0].text("destinationId") != "remote" || page.object("pagination").number("totalCount") != 2 {
+		t.Fatalf("filtered global page lost a match or its route: %s", value(page))
+	}
+	var destinations []object
+	_ = json.Unmarshal(page["destinations"], &destinations)
+	if page.boolean("ok") || len(destinations) != 2 || destinations[0].object("error").text("code") != "INVALID_REQUEST" {
+		t.Fatalf("missing unsupported-filter error: %s", value(page))
 	}
 }
 

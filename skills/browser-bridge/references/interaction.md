@@ -18,6 +18,29 @@
 | `input.perform`          | `call input.perform '{...}'`          | Ordered, timed sequence of input steps run inside the browser |
 | `input.scroll_into_view` | `call input.scroll_into_view '{...}'` | Ensure a target is visible before inspect/capture           |
 
+## Intermediate reads and conditional steps
+
+Inside `input.perform`, `capture` reads one element's visible text using `dom.get_text` targeting and frame routing. Name up to 16 captures with distinct identifiers. Each must fit in 512 UTF-16 code units, without truncation. Values survive subsequent page changes and appear in `result.captures`, or `error.details.captures` on a later step failure.
+
+```json
+{"steps":[
+  {"method":"capture","as":"item","selector":"#item-id","equals":"AC-42"},
+  {"method":"capture","as":"status","selector":"#status","until":"expected","match":"caseInsensitive"},
+  {"method":"choose","from":"status","cases":{
+    "Draft":{"method":"click","target":{"role":"button","name":"Submit for review"}},
+    "Returned":{"method":"click","target":{"role":"button","name":"Resubmit"}}
+  }}
+],"outcomes":[{"kind":"dom","selector":"#status","text":"In review"}]}
+```
+
+By default, `match:"normalized"` trims text and replaces each run of whitespace with one space. `match:"caseInsensitive"` also compares uppercase forms, so a CSS-uppercase badge can match `"Draft"`. Both store the normalized text in its original case. `match:"exact"` reproduces the byte-for-byte comparison of earlier builds. The same rule applies to `equals`, wait conditions, and all choices from that capture.
+
+Without `until` or `timeoutMs`, capture reads once after navigation settles. Use `until:"changed"` after an action that updates text asynchronously: it makes one extra read just before the preceding non-capture step runs. If the old and new quotes compare equal, it times out. A missing or truncated baseline differs from any complete value. `until:"nonEmpty"` waits for text; `until:"expected"` waits for `equals` or a case key from a later `choose`. A wait defaults to 5000 ms or the remaining sequence budget, whichever is shorter. Set `timeoutMs` to an integer from 1 to the sequence timeout; by itself it implies `nonEmpty`. On `TIMEOUT`, inspect `failedStep.details.observed` (null if missing). The unsatisfied value is not in `captures`.
+
+`choose` runs one predefined step. An unknown captured value or failed `equals` stops the sequence with `OUTCOME_NOT_MET`. Each choice allows 1..8 distinct, reachable keys; cases cannot nest or run with `continueOnError:true`. Capture near the decision: it records what was visible without locking the page. Stop for user input when the choice hasn't been authorized.
+
+Extensions predating `match`, `until`, and `timeoutMs` reject those capture keys with `INVALID_REQUEST` during preflight, before any step runs. `lastResult.case` identifies the matched key; Go MCP also accepts older results without it.
+
 ## Native JavaScript dialogs
 
 Input and evaluation calls return `DIALOG_BLOCKED` when a native alert, confirm,

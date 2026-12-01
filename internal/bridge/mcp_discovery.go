@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 func mcpDescribe(params object) object {
@@ -52,26 +53,185 @@ func mcpDescribe(params object) object {
 	return mcpResult("Bridge protocol description loaded.", object{"groups": value(counts)}, false)
 }
 
-func mcpTabPage(tabs []object, params object) object {
+const (
+	tabPreviewLimit = 30
+	maxTabPageSize  = 100
+	// Mirrors normalizeTabListParams in the extension.
+	maxTabQueryLength = 2048
+)
+
+// tabQueryError rejects a query the extension would reject, before discovery
+// fans it out. Otherwise each profile fails separately and the merged listing
+// reads as a partial page with no matches.
+func tabQueryError(params object) string {
+	raw := params["query"]
+	if raw == nil {
+		return ""
+	}
+	var query string
+	schema := object{"type": value("string"), "maxLength": value(maxTabQueryLength)}
+	if validateSchema(raw, schema, "tabs.list query") != nil || json.Unmarshal(raw, &query) != nil || strings.TrimFunc(query, jsWhitespace) == "" {
+		return fmt.Sprintf("tabs.list query must be a nonblank string of at most %d characters.", maxTabQueryLength)
+	}
+	return ""
+}
+
+// jsWhitespace matches the characters String.prototype.trim removes, so this
+// check agrees with the extension on which queries are blank.
+func jsWhitespace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', '\u2028', '\u2029', '\uFEFF':
+		return true
+	}
+	return unicode.Is(unicode.Zs, r)
+}
+
+// tabListSummary describes one tab page. A filtered page counts only matches,
+// and its next page is meaningful only with the same query.
+func tabListSummary(total, returned, offset, omitted string, truncated, filtered bool) string {
+	noun, next := "tab(s)", "Use tabs.list with limit and offset to retrieve another page."
+	if filtered {
+		noun, next = "matching tab(s)", "Keep the same query and use tabs.list with limit and offset to retrieve another page."
+	}
+	if !truncated {
+		return fmt.Sprintf("Bridge listed %s %s.", total, noun)
+	}
+	return fmt.Sprintf("Bridge listed %s %s; showing %s at offset %s, %s omitted. %s", total, noun, returned, offset, omitted, next)
+}
+
+type tabWindow struct{ offset, limit int }
+
+func requestedTabWindow(params object) tabWindow {
+	limit := int(params.number("limit"))
+	if limit <= 0 {
+		limit = tabPreviewLimit
+	}
+	return tabWindow{max(0, int(params.number("offset"))), min(limit, maxTabPageSize)}
+}
+
+func (w tabWindow) prefix() tabWindow { return tabWindow{limit: w.offset + w.limit} }
+
+func (w tabWindow) pagination(returned, total int) object {
+	page := object{
+		"totalCount": value(total), "returnedCount": value(returned), "offset": value(w.offset),
+		"omittedCount": value(total - returned), "truncated": value(returned < total), "nextOffset": value[*int](nil),
+	}
+	if next := w.offset + returned; next < total {
+		page["nextOffset"] = value(next)
+	}
+	return page
+}
+
+func (w tabWindow) page(tabs []object, total int) object {
+	// paginateTabList in the extension uses this same stable working-or-active
+	// priority. No tab outside a source's prefix can enter the merged prefix.
 	sort.SliceStable(tabs, func(i, j int) bool {
 		return (tabs[i].boolean("working") || tabs[i].boolean("active")) && !tabs[j].boolean("working") && !tabs[j].boolean("active")
 	})
-	offset := max(0, int(params.number("offset")))
-	limit := int(params.number("limit"))
-	if limit <= 0 {
-		limit = 30
+	start := min(w.offset, len(tabs))
+	rows := tabs[start : start+min(w.limit, len(tabs)-start)]
+	return object{"tabs": value(rows), "pagination": value(w.pagination(len(rows), total))}
+}
+
+func mcpTabPage(tabs []object, params object) object {
+	return requestedTabWindow(params).page(tabs, len(tabs))
+}
+
+// Keep the number of matches separate from the prefix collected for sorting.
+type tabMatches struct {
+	rows  []object
+	total int
+}
+
+func (m *tabMatches) add(response, route object) object {
+	result := response.object("result")
+	record := mcpClone(route)
+	record["ok"] = value(response.boolean("ok") && !result.boolean("partial"))
+	if !response.boolean("ok") {
+		record["error"], record["tabCount"] = response["error"], value(0)
+		return record
 	}
-	limit = min(limit, 100)
-	start := min(offset, len(tabs))
-	end := min(start+limit, len(tabs))
-	pagination := object{"totalCount": value(len(tabs)), "returnedCount": value(end - start), "offset": value(offset), "omittedCount": value(len(tabs) - (end - start)), "truncated": value(end-start < len(tabs)), "nextOffset": value[*int](nil)}
-	if end < len(tabs) {
-		pagination["nextOffset"] = value(end)
+	for k, v := range mcpPick(result, "profiles tabCountSource") {
+		record[k] = v
 	}
-	return object{"tabs": value(tabs[start:end]), "pagination": value(pagination)}
+	count := result.object("pagination").number("totalCount")
+	record["tabCount"] = value(count)
+	m.total += int(count)
+	var rows []object
+	_ = json.Unmarshal(result["tabs"], &rows)
+	for _, row := range rows {
+		for k, v := range route {
+			row[k] = v
+		}
+	}
+	m.rows = append(m.rows, rows...)
+	return record
+}
+
+// Each request here targets one extension (or the single implicit route).
+// Keep earlier chunks private until the entire prefix has succeeded.
+func (s *mcpSession) readTabWindow(ctx context.Context, params, args object, era string, window tabWindow) (object, error) {
+	request := mcpPick(params, "query")
+	var rows []object
+	end := window.offset + window.limit
+	total := -1
+	for {
+		offset := window.offset + len(rows)
+		limit := min(end-offset, maxTabPageSize)
+		request["offset"], request["limit"] = value(offset), value(limit)
+		response, err := s.bridge(ctx, "tabs.list", request, args, era)
+		if err != nil || !response.boolean("ok") {
+			return response, err
+		}
+		result := response.object("result")
+		var chunk []object
+		if err := json.Unmarshal(result["tabs"], &chunk); err != nil || chunk == nil {
+			return failure(response.text("id"), "INVALID_REQUEST", "tabs.list did not return a tab array."), nil
+		}
+		page := result.object("pagination")
+		if page == nil {
+			if response.object("meta").boolean("budget_truncated") {
+				return failure(response.text("id"), "RESULT_TOO_LARGE", "Tab listing lost pagination under the token budget."), nil
+			}
+			// Older extensions ignore paging and return a complete unsorted list.
+			legacy := window.page(chunk, len(chunk))
+			result["tabs"], result["pagination"] = legacy["tabs"], legacy["pagination"]
+			result["tabCountSource"] = value("returnedTabs")
+			response["result"] = value(result)
+			return response, nil
+		}
+		count := int(page.number("totalCount"))
+		wrongOffset := page["offset"] != nil && page.number("offset") != int64(offset)
+		if wrongOffset || page["totalCount"] == nil || count < 0 || len(chunk) > min(limit, max(0, count-offset)) {
+			return failure(response.text("id"), "INVALID_REQUEST", "Invalid tabs.list page."), nil
+		}
+		if total != -1 && count != total {
+			return failure(response.text("id"), "RESULT_TRUNCATED", "Tab count changed while reading successive pages."), nil
+		}
+		total = count
+		end = min(end, total)
+		if offset < end && len(chunk) == 0 {
+			return failure(response.text("id"), "RESULT_TOO_LARGE", "Tab listing returned no rows before the end of the requested page."), nil
+		}
+		if offset+len(chunk) >= end {
+			if len(rows) != 0 {
+				rows = append(rows, chunk...)
+				result["tabs"], result["pagination"] = value(rows), value(window.pagination(len(rows), total))
+				response["result"] = value(result)
+			}
+			return response, nil
+		}
+		rows = append(rows, chunk...)
+	}
 }
 
 func (s *mcpSession) profileTabs(ctx context.Context, params, args object, era string) (object, error) {
+	// MCP discovery defaults to the same 30-row preview as its compact output.
+	// Raw bbx call tabs.list and explicitly targeted RPCs bypass discovery.
+	return s.discoverTabWindow(ctx, params, args, era, requestedTabWindow(params))
+}
+
+func (s *mcpSession) discoverTabWindow(ctx context.Context, params, args object, era string, window tabWindow) (object, error) {
 	health, err := s.bridge(ctx, "health.ping", object{}, args, era)
 	if err != nil || !health.boolean("ok") {
 		return health, err
@@ -88,7 +248,7 @@ func (s *mcpSession) profileTabs(ctx context.Context, params, args object, era s
 		if len(connected) <= 1 {
 			options := mcpClone(args)
 			options["_skipProfileDiscovery"] = value(true)
-			return s.bridge(ctx, "tabs.list", params, options, era)
+			return s.readTabWindow(ctx, params, options, era, window)
 		}
 		return failure(health.text("id"), "ACCESS_DENIED", "No connected profile has an enabled window. Select an extensionId from connectedExtensions and request access only for that profile."), nil
 	}
@@ -109,7 +269,7 @@ func (s *mcpSession) profileTabs(ctx context.Context, params, args object, era s
 				}
 				options := mcpClone(args)
 				options["extensionId"] = profiles[i]["extensionId"]
-				response, err := s.bridge(ctx, "tabs.list", object{}, options, era)
+				response, err := s.readTabWindow(ctx, params, options, era, window.prefix())
 				if err != nil {
 					response = failure("", "INTERNAL_ERROR", err.Error())
 				}
@@ -121,30 +281,17 @@ func (s *mcpSession) profileTabs(ctx context.Context, params, args object, era s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	tabs, results := []object{}, []object{}
+	matches := tabMatches{rows: []object{}}
+	results := make([]object, 0, len(profiles))
 	partial := false
 	for i, profile := range profiles {
-		response := responses[i]
-		record := mcpPick(profile, "extensionId browserName profileLabel")
-		record["ok"] = response["ok"]
-		if !response.boolean("ok") {
-			record["error"] = response["error"]
-			partial = true
-		}
-		var listed []object
-		_ = json.Unmarshal(response.object("result")["tabs"], &listed)
-		record["tabCount"] = value(len(listed))
-		for _, tab := range listed {
-			for k, v := range mcpPick(profile, "extensionId browserName profileLabel") {
-				tab[k] = v
-			}
-			tabs = append(tabs, tab)
-		}
+		record := matches.add(responses[i], mcpPick(profile, "extensionId browserName profileLabel"))
+		partial = partial || !record.boolean("ok")
 		results = append(results, record)
 	}
-	result := object{"tabs": value(tabs)}
-	if params["limit"] != nil || params["offset"] != nil {
-		result = mcpTabPage(tabs, params)
+	result := window.page(matches.rows, matches.total)
+	if params["query"] != nil {
+		result["filtered"] = value(true)
 	}
 	result["profiles"], result["connectedExtensions"], result["partial"] = value(results), value(connected), value(partial)
 	return success(health.text("id"), result), nil
@@ -258,8 +405,14 @@ func (s *mcpSession) destinationTabs(ctx context.Context, args object, era strin
 		options["destinationId"] = value("local")
 		return s.handleTool(ctx, "browser_tabs", options, era)
 	}
-	tabs, results := []object{}, []object{}
-	failures := 0
+	params := mcpPick(args, "query limit offset")
+	if err := validateMethodParams("tabs.list", params); err != nil {
+		return mcpErrorResult("INVALID_REQUEST", err.Error()), nil
+	}
+	if message := tabQueryError(params); message != "" {
+		return mcpErrorResult("INVALID_REQUEST", message), nil
+	}
+	window := requestedTabWindow(params)
 	// Each remote can take a full dial timeout when it is down; ask them all
 	// at once and assemble the answers in destination order.
 	responses := make([]object, len(destinations))
@@ -268,7 +421,9 @@ func (s *mcpSession) destinationTabs(ctx context.Context, args object, era strin
 		workers.Go(func() {
 			options := mcpClone(args)
 			options["destinationId"] = destination["id"]
-			response, err := s.bridge(ctx, "tabs.list", object{}, options, era)
+			// Discover each profile once, even if the destination prefix needs
+			// several wire pages. A later profile error invalidates all its rows.
+			response, err := s.discoverTabWindow(ctx, params, options, era, window.prefix())
 			if err != nil {
 				response = failure("", "INTERNAL_ERROR", err.Error())
 			}
@@ -276,35 +431,36 @@ func (s *mcpSession) destinationTabs(ctx context.Context, args object, era strin
 		})
 	}
 	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	matches := tabMatches{rows: []object{}}
+	results := make([]object, 0, len(destinations))
+	failures := 0
 	for i, destination := range destinations {
-		response := responses[i]
-		listed := response.object("result")
-		record := object{"destinationId": destination["id"], "ok": value(response.boolean("ok") && !listed.boolean("partial"))}
+		record := matches.add(responses[i], object{"destinationId": destination["id"]})
 		if !record.boolean("ok") {
 			failures++
 		}
-		if response["error"] != nil {
-			record["error"] = response["error"]
-		}
-		if listed["profiles"] != nil {
-			record["profiles"] = listed["profiles"]
-		}
-		var destinationTabs []object
-		_ = json.Unmarshal(listed["tabs"], &destinationTabs)
-		for _, tab := range destinationTabs {
-			tab["destinationId"] = destination["id"]
-			tabs = append(tabs, tab)
-		}
-		record["tabCount"] = value(len(destinationTabs))
 		results = append(results, record)
 	}
-	out := mcpTabPage(tabs, mcpPick(args, "limit offset"))
-	out["ok"], out["destinations"] = value(failures == 0), value(results)
-	summary := fmt.Sprintf("Listed %d tab(s) across %d destination(s), %d destination error(s).", len(tabs), len(destinations), failures)
-	if page := out.object("pagination"); page.boolean("truncated") {
-		summary += fmt.Sprintf(" Showing %d at offset %d, %d omitted. Follow pagination.nextOffset until null to retrieve remaining tabs.", page.number("returnedCount"), page.number("offset"), page.number("omittedCount"))
+	out := window.page(matches.rows, matches.total)
+	if args["query"] != nil {
+		out["filtered"] = value(true)
 	}
-	return mcpResult(summary, out, failures == len(destinations) && len(tabs) == 0), nil
+	out["ok"], out["destinations"] = value(failures == 0), value(results)
+	if failures != 0 {
+		out["partial"] = value(true)
+	}
+	noun, next := "tab(s)", "Follow pagination.nextOffset until null to retrieve remaining tabs."
+	if args["query"] != nil {
+		noun, next = "matching tab(s)", "Keep the same query and follow pagination.nextOffset until null to retrieve remaining matches."
+	}
+	summary := fmt.Sprintf("Listed %d %s across %d destination(s), %d destination error(s).", matches.total, noun, len(destinations), failures)
+	if page := out.object("pagination"); page.boolean("truncated") {
+		summary += fmt.Sprintf(" Showing %d at offset %d, %d omitted. %s", page.number("returnedCount"), page.number("offset"), page.number("omittedCount"), next)
+	}
+	return mcpResult(summary, out, failures == len(destinations) && matches.total == 0), nil
 }
 
 // destinationStatusSummary states each readiness fact, so a client that shows

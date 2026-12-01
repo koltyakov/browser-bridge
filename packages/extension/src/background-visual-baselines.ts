@@ -80,7 +80,9 @@ export async function captureVisualBaseline(
       scale: 1,
     },
     deps,
-    requestId
+    requestId,
+    // The scope already fits; expanding the viewport can remove the scrollbar gutter.
+    { captureBeyondViewport: false }
   );
   const after = await sample();
   const { contexts: beforeContexts, ...beforeScope } = before;

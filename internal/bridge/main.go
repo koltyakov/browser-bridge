@@ -566,24 +566,43 @@ func requestCLIResponse(ctx context.Context, cl *client, route object, method st
 	return response, nil
 }
 func printCLIUsage() {
-	fmt.Println("Usage: bbx [--remote <name>] <command> [args]")
+	writeCLIUsage(os.Stdout)
+}
+
+func writeCLIUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "Usage: bbx [--remote <name>] <command> [args]")
 	for _, category := range []string{"Setup", "Updates", "Configuration", "Destinations", "RPC", "Batch", "Protocol", "Files", "Other commands"} {
-		fmt.Printf("\n%s:\n", category)
+		_, _ = fmt.Fprintf(w, "\n%s:\n", category)
 		for _, command := range cliCommands {
 			if command.category == category {
-				fmt.Println("  " + command.usage)
+				_, _ = fmt.Fprintln(w, "  "+command.usage)
 			}
 		}
 	}
-	fmt.Println("\nShortcuts:")
+	_, _ = fmt.Fprintln(w, "\nShortcuts:")
 	keys := make([]string, 0, len(shortcutMethods))
 	for key := range shortcutMethods {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		fmt.Printf("  %-18s %s\n", key, shortcutMethods[key])
+		_, _ = fmt.Fprintf(w, "  %-18s %s\n", key, shortcutMethods[key])
+		// Arguments and matching rules go on their own line, so the
+		// name/method columns stay aligned for every shortcut.
+		if usage := shortcutHelpUsage(key); usage != "" {
+			_, _ = fmt.Fprintf(w, "  %-18s usage: %s\n", "", usage)
+		}
 	}
+}
+
+// shortcutHelpUsage returns a shortcut's usage as help shows it: relative to
+// bbx, like the category sections. Error messages keep the registry text.
+func shortcutHelpUsage(name string) string {
+	command := cliCommandByName(name)
+	if command == nil {
+		return ""
+	}
+	return strings.TrimPrefix(command.usage, "bbx ")
 }
 
 func printCLIDescription(params object) error {

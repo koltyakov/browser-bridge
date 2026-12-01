@@ -69,6 +69,9 @@ export const MAX_TOUCH_POINTS = 10;
 
 /** Maximum steps accepted by one input.perform sequence. */
 export const MAX_PERFORM_STEPS = 200;
+export const MAX_PERFORM_CAPTURES = 16;
+export const MAX_PERFORM_CHOICE_CASES = 8;
+export const MAX_PERFORM_CAPTURE_CHARS = 512;
 
 /** Maximum UTF-8 JSON bytes retained from the final input.perform step. */
 export const MAX_PERFORM_RESULT_BYTES = 16_384;

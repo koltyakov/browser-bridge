@@ -266,8 +266,7 @@ func cliErrorRecovery(code string) object {
 	return result
 }
 
-// cliConsoleTopFrame formats the first stack frame of a console entry as
-// "function (location)", preferring the source-mapped position when present.
+// cliConsoleTopFrame formats a mapped exception site or the first stack frame.
 // Frames are page-controlled, so every field is checked and bounded.
 func cliConsoleTopFrame(entry object) string {
 	frames, ok := cliArray(entry["stack"])
@@ -275,6 +274,9 @@ func cliConsoleTopFrame(entry object) string {
 		return ""
 	}
 	frame := cliRecord(frames[0])
+	if site := entry.object("exceptionLocation"); site.object("source") != nil {
+		frame = site
+	}
 	location := func(file string, line, column json.RawMessage) string {
 		l, lineOK := cliNumberValue(line)
 		c, columnOK := cliNumberValue(column)

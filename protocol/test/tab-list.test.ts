@@ -29,6 +29,34 @@ test('tab summaries include more than 10 tabs by default', () => {
   });
 });
 
+test('filtered tab summaries name matches and keep the query when paging', () => {
+  const page = (totalCount: number, returnedCount: number) => ({
+    tabs: tabs.slice(0, returnedCount),
+    filtered: true,
+    pagination: {
+      totalCount,
+      returnedCount,
+      offset: 0,
+      omittedCount: totalCount - returnedCount,
+      truncated: returnedCount < totalCount,
+      nextOffset: returnedCount < totalCount ? returnedCount : null,
+    },
+  });
+  assert.equal(
+    summarizeBridgeResponse(createSuccess('tabs', page(2, 2)), 'tabs.list').summary,
+    'Bridge listed 2 matching tab(s).'
+  );
+  assert.equal(
+    summarizeBridgeResponse(createSuccess('tabs', page(47, 30)), 'tabs.list').summary,
+    'Bridge listed 47 matching tab(s); showing 30 at offset 0, 17 omitted. Keep the same query and use tabs.list with limit and offset to retrieve another page.'
+  );
+  // Unfiltered listings keep their wording.
+  assert.equal(
+    summarizeBridgeResponse(createSuccess('tabs', { tabs }), 'tabs.list').summary,
+    'Bridge listed 47 tab(s); showing 30 at offset 0, 17 omitted. Use tabs.list with limit and offset to retrieve another page.'
+  );
+});
+
 test('tab summaries report the 30-tab preview boundary', () => {
   const manyTabs = Array.from({ length: 147 }, (_, index) => ({ ...tabs[0], tabId: index + 1 }));
   const summary = summarizeBridgeResponse(createSuccess('tabs', { tabs: manyTabs }), 'tabs.list');
@@ -75,6 +103,11 @@ test('tab page parameters reject invalid and unbounded inputs', () => {
     { offset: -1 },
     { offset: NaN },
     { offset: Number.MAX_SAFE_INTEGER + 1 },
+    { query: '' },
+    { query: '   ' },
+    { query: null },
+    { query: 123 },
+    { query: 'x'.repeat(2049) },
   ]) {
     assert.throws(() => normalizeTabListParams(params), { code: 'INVALID_REQUEST' });
   }

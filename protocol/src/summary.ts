@@ -658,7 +658,10 @@ function summarizeBridgeResponseBody(response: BridgeResponse, method?: string):
       : paginateTabList(tabs, { limit: 30 });
     return {
       ok: true,
-      summary: appendProtocolWarning(describeTabList(page.pagination), protocolWarning),
+      summary: appendProtocolWarning(
+        describeTabList(page.pagination, result.filtered === true),
+        protocolWarning
+      ),
       pagination: page.pagination,
       evidence: page.tabs.map((tab) => ({
         tabId: tab.tabId,

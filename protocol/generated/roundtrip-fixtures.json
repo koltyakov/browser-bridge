@@ -1640,6 +1640,7 @@
         }
       },
       "tabs.list": {
+        "query": "wire-✓",
         "limit": 1.25,
         "offset": 1.25,
         "future_extension": {
@@ -6863,9 +6864,65 @@
     }
   },
   {
+    "type": "PerformDispatchMethod",
+    "valid": true,
+    "input": "input.click"
+  },
+  {
     "type": "PerformStepMethod",
     "valid": true,
     "input": "input.click"
+  },
+  {
+    "type": "PerformCaptureMatch",
+    "valid": true,
+    "input": "exact"
+  },
+  {
+    "type": "PerformCaptureUntil",
+    "valid": true,
+    "input": "nonEmpty"
+  },
+  {
+    "type": "PerformCaptureParams",
+    "valid": true,
+    "input": {
+      "elementRef": "wire-✓",
+      "target": {
+        "elementRef": "wire-✓",
+        "selector": "wire-✓",
+        "role": "wire-✓",
+        "name": "wire-✓",
+        "text": "wire-✓",
+        "label": "wire-✓",
+        "placeholder": "wire-✓",
+        "testId": "wire-✓",
+        "exact": false,
+        "nth": 1.25,
+        "future_extension": {
+          "arbitrary": [
+            null,
+            false,
+            0,
+            "JSON"
+          ]
+        }
+      },
+      "as": "wire-✓",
+      "selector": "wire-✓",
+      "equals": "wire-✓",
+      "match": "exact",
+      "until": "nonEmpty",
+      "timeoutMs": 1.25,
+      "future_extension": {
+        "arbitrary": [
+          null,
+          false,
+          0,
+          "JSON"
+        ]
+      }
+    }
   },
   {
     "type": "NormalizedPerformOutcome",
@@ -6950,9 +7007,50 @@
     }
   },
   {
+    "type": "NormalizedPerformCaptureParams",
+    "valid": true,
+    "input": {
+      "as": "wire-✓",
+      "target": {
+        "elementRef": "wire-✓",
+        "selector": "wire-✓",
+        "role": "wire-✓",
+        "name": "wire-✓",
+        "text": "wire-✓",
+        "label": "wire-✓",
+        "placeholder": "wire-✓",
+        "testId": "wire-✓",
+        "exact": false,
+        "nth": 1.25,
+        "future_extension": {
+          "arbitrary": [
+            null,
+            false,
+            0,
+            "JSON"
+          ]
+        }
+      },
+      "match": "exact",
+      "equals": "wire-✓",
+      "until": "nonEmpty",
+      "timeoutMs": 1.25,
+      "future_extension": {
+        "arbitrary": [
+          null,
+          false,
+          0,
+          "JSON"
+        ]
+      }
+    }
+  },
+  {
     "type": "NormalizedPerformStep",
     "valid": true,
     "input": {
+      "delayMs": 1.25,
+      "atMs": 1.25,
       "method": "input.click",
       "params": {
         "future_extension": {
@@ -6964,8 +7062,6 @@
           ]
         }
       },
-      "delayMs": 1.25,
-      "atMs": 1.25,
       "future_extension": {
         "arbitrary": [
           null,
@@ -6982,6 +7078,8 @@
     "input": {
       "steps": [
         {
+          "delayMs": 1.25,
+          "atMs": 1.25,
           "method": "input.click",
           "params": {
             "future_extension": {
@@ -6993,8 +7091,6 @@
               ]
             }
           },
-          "delayMs": 1.25,
-          "atMs": 1.25,
           "future_extension": {
             "arbitrary": [
               null,
@@ -7041,6 +7137,7 @@
     "input": {
       "index": 1.25,
       "method": "input.click",
+      "case": "wire-✓",
       "byteLength": 1.25,
       "truncated": false,
       "result": {
@@ -7125,6 +7222,7 @@
       "lastResult": {
         "index": 1.25,
         "method": "input.click",
+        "case": "wire-✓",
         "byteLength": 1.25,
         "truncated": false,
         "result": {
@@ -7143,6 +7241,9 @@
             "JSON"
           ]
         }
+      },
+      "captures": {
+        "future_extension": "wire-✓"
       },
       "verified": false,
       "outcomes": [
@@ -7545,6 +7646,36 @@
           }
         }
       ],
+      "exceptionLocation": {
+        "function": "wire-✓",
+        "url": "wire-✓",
+        "line": 1.25,
+        "column": 1.25,
+        "source": {
+          "file": "wire-✓",
+          "path": "wire-✓",
+          "line": 1.25,
+          "column": 1.25,
+          "name": "wire-✓",
+          "future_extension": {
+            "arbitrary": [
+              null,
+              false,
+              0,
+              "JSON"
+            ]
+          }
+        },
+        "sourceUnavailable": "unsupported_scheme",
+        "future_extension": {
+          "arbitrary": [
+            null,
+            false,
+            0,
+            "JSON"
+          ]
+        }
+      },
       "future_extension": {
         "arbitrary": [
           null,
@@ -7598,6 +7729,36 @@
               }
             }
           ],
+          "exceptionLocation": {
+            "function": "wire-✓",
+            "url": "wire-✓",
+            "line": 1.25,
+            "column": 1.25,
+            "source": {
+              "file": "wire-✓",
+              "path": "wire-✓",
+              "line": 1.25,
+              "column": 1.25,
+              "name": "wire-✓",
+              "future_extension": {
+                "arbitrary": [
+                  null,
+                  false,
+                  0,
+                  "JSON"
+                ]
+              }
+            },
+            "sourceUnavailable": "unsupported_scheme",
+            "future_extension": {
+              "arbitrary": [
+                null,
+                false,
+                0,
+                "JSON"
+              ]
+            }
+          },
           "future_extension": {
             "arbitrary": [
               null,

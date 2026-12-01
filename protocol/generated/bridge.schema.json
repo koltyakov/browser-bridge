@@ -1569,6 +1569,9 @@
         "tabs.list": {
           "type": "object",
           "properties": {
+            "query": {
+              "type": "string"
+            },
             "limit": {
               "type": "number"
             },
@@ -5414,7 +5417,7 @@
       ],
       "additionalProperties": true
     },
-    "PerformStepMethod": {
+    "PerformDispatchMethod": {
       "type": "string",
       "enum": [
         "input.click",
@@ -5438,6 +5441,74 @@
         "dom.get_accessibility_tree",
         "navigation.navigate"
       ]
+    },
+    "PerformStepMethod": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PerformDispatchMethod"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "capture"
+          ]
+        },
+        {
+          "type": "string",
+          "enum": [
+            "choose"
+          ]
+        }
+      ]
+    },
+    "PerformCaptureMatch": {
+      "type": "string",
+      "enum": [
+        "exact",
+        "normalized",
+        "caseInsensitive"
+      ]
+    },
+    "PerformCaptureUntil": {
+      "type": "string",
+      "enum": [
+        "nonEmpty",
+        "changed",
+        "expected"
+      ]
+    },
+    "PerformCaptureParams": {
+      "type": "object",
+      "properties": {
+        "elementRef": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/InputTarget"
+        },
+        "as": {
+          "type": "string"
+        },
+        "selector": {
+          "type": "string"
+        },
+        "equals": {
+          "type": "string"
+        },
+        "match": {
+          "$ref": "#/$defs/PerformCaptureMatch"
+        },
+        "until": {
+          "$ref": "#/$defs/PerformCaptureUntil"
+        },
+        "timeoutMs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "as"
+      ],
+      "additionalProperties": true
     },
     "NormalizedPerformOutcome": {
       "anyOf": [
@@ -5710,37 +5781,154 @@
       ],
       "additionalProperties": true
     },
-    "NormalizedPerformStep": {
+    "NormalizedPerformCaptureParams": {
       "type": "object",
       "properties": {
-        "method": {
-          "$ref": "#/$defs/PerformStepMethod"
+        "as": {
+          "type": "string"
         },
-        "params": {
-          "type": "object",
-          "additionalProperties": {}
+        "target": {
+          "$ref": "#/$defs/InputTarget"
         },
-        "delayMs": {
+        "match": {
+          "$ref": "#/$defs/PerformCaptureMatch"
+        },
+        "equals": {
+          "type": "string"
+        },
+        "until": {
+          "$ref": "#/$defs/PerformCaptureUntil"
+        },
+        "timeoutMs": {
           "type": "number"
-        },
-        "atMs": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
-        "method",
-        "params",
-        "delayMs",
-        "atMs"
+        "as",
+        "target",
+        "match"
       ],
       "additionalProperties": true
+    },
+    "NormalizedPerformStep": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "delayMs": {
+              "type": "number"
+            },
+            "atMs": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "method": {
+              "$ref": "#/$defs/PerformDispatchMethod"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": {}
+            }
+          },
+          "required": [
+            "delayMs",
+            "atMs",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "delayMs": {
+              "type": "number"
+            },
+            "atMs": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "method": {
+              "type": "string",
+              "enum": [
+                "capture"
+              ]
+            },
+            "params": {
+              "$ref": "#/$defs/NormalizedPerformCaptureParams"
+            }
+          },
+          "required": [
+            "delayMs",
+            "atMs",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "delayMs": {
+              "type": "number"
+            },
+            "atMs": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "method": {
+              "type": "string",
+              "enum": [
+                "choose"
+              ]
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "cases": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/NormalizedPerformStep"
+                  }
+                }
+              },
+              "required": [
+                "from",
+                "cases"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "delayMs",
+            "atMs",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        }
+      ]
     },
     "NormalizedPerformParams": {
       "type": "object",
@@ -5786,6 +5974,9 @@
             "method": {
               "$ref": "#/$defs/PerformStepMethod"
             },
+            "case": {
+              "type": "string"
+            },
             "byteLength": {
               "type": "number"
             },
@@ -5814,6 +6005,9 @@
             },
             "method": {
               "$ref": "#/$defs/PerformStepMethod"
+            },
+            "case": {
+              "type": "string"
             },
             "byteLength": {
               "type": "number"
@@ -5896,6 +6090,12 @@
         },
         "lastResult": {
           "$ref": "#/$defs/PerformLastResult"
+        },
+        "captures": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         },
         "verified": {
           "type": "boolean"
@@ -6315,6 +6515,9 @@
           "items": {
             "$ref": "#/$defs/ConsoleStackFrame"
           }
+        },
+        "exceptionLocation": {
+          "$ref": "#/$defs/ConsoleStackFrame"
         }
       },
       "required": [

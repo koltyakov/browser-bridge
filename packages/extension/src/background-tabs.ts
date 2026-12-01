@@ -49,7 +49,7 @@ export async function handleListTabs(
   }
 
   const params = request.params ?? {};
-  normalizeTabListParams(params);
+  const { query, limit, offset } = normalizeTabListParams(params);
   const tabs = await dependencies.queryTabs({
     windowId: state.enabledWindow.windowId,
   });
@@ -59,23 +59,26 @@ export async function handleListTabs(
       if (typeof tab.id !== 'number' || !Number.isFinite(tab.id) || typeof tab.url !== 'string') {
         return null;
       }
+      const title = tab.title ?? '';
+      if (query && !title.toLowerCase().includes(query) && !tab.url.toLowerCase().includes(query)) {
+        return null;
+      }
       return {
         tabId: tab.id,
         windowId: tab.windowId,
         active: Boolean(tab.active),
-        title: tab.title ?? '',
+        title,
         origin: safeOrigin(tab.url),
         url: tab.url,
         ...(tab.id === state.workingTabId ? { working: true } : {}),
       };
     })
     .filter((tab) => tab !== null);
-  const page = paginateTabList(summarized, params);
-  return createSuccess(
-    request.id,
-    params.limit !== undefined || params.offset !== undefined ? page : { tabs: summarized },
-    { method: request.method }
-  );
+  const listing =
+    limit === null ? { tabs: summarized } : paginateTabList(summarized, { limit, offset });
+  return createSuccess(request.id, query ? { ...listing, filtered: true } : listing, {
+    method: request.method,
+  });
 }
 
 export async function handleCreateTab(

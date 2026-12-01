@@ -51,7 +51,7 @@ actions still use frame-owned refs or ordinary locator routing.
 | `access.wait_for_change`           | No   | -          | system      | `revision, timeoutMs?` | Wait up to 25 seconds for a user access-setting revision change, without replaying an action |
 | `protocol.describe`                | No   | -          | system      | `-`                  | Bounded literal RPC search; exact method loads schema and generated signature |
 | `protocol.capabilities`            | No   | -          | system      | `-`                  | Advisory eligibility for 1..32 calls under the selected tab, mode, frame and grant |
-| `tabs.list`                        | No   | -          | tabs        | `-`                  | Discover tabs in the enabled window                                                        |
+| `tabs.list`                        | No   | -          | tabs        | `-`                  | `query` filters title or URL before `limit` and `offset`                                   |
 | `tabs.create`                      | No   | -          | tabs        | `tabs.manage`        | Open a new tab; optional `url`, `active`, and `idleTtlMs` (idle auto-close)                |
 | `tabs.close`                       | No   | -          | tabs        | `tabs.manage`        | Close a tab by `tabId`                                                                     |
 | `tabs.activate`                    | No   | -          | tabs        | `tabs.manage`        | Bring a tab to the foreground in the enabled window                                        |

@@ -12,7 +12,11 @@ type cliCommandDefinition struct {
 // one definition. Runtime orchestration stays in the CLI's command handlers.
 var cliCommands = []cliCommandDefinition{
 	{name: "status", method: "health.ping"},
-	{name: "tabs", method: "tabs.list"},
+	{name: "tabs", method: "tabs.list", usage: "tabs [text...]  (one case-insensitive literal title or URL substring; several words join with single spaces and match only as that phrase)", parse: func(a *cliShortcutArgs) {
+		if len(a.args) > 0 {
+			a.params["query"] = value(strings.Join(a.args, " "))
+		}
+	}},
 	{name: "logs", method: "log.tail"},
 	{name: "access-request", method: "access.request", usage: "bbx access-request [intent]", parse: parseAccessShortcut},
 	{name: "dom-query", method: "dom.query", parse: func(a *cliShortcutArgs) {

@@ -1,6 +1,8 @@
 package bridge
 
 import (
+	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -35,6 +37,44 @@ func TestCLIRegistryContracts(t *testing.T) {
 	}
 	if shortcuts != len(shortcutMethods) || isFileCommand("unknown") || localOnlyCommand("unknown") {
 		t.Fatal("derived registry drift")
+	}
+}
+
+func TestCLIHelpShowsShortcutUsage(t *testing.T) {
+	var out bytes.Buffer
+	writeCLIUsage(&out)
+	help := out.String()
+	shortcuts := help[strings.Index(help, "\nShortcuts:\n"):]
+	usageIndent := fmt.Sprintf("  %-18s usage: ", "")
+
+	// The tabs entry explains literal multiword matching directly below it.
+	tabs := fmt.Sprintf("\n  %-18s tabs.list\n%s%s\n", "tabs", usageIndent, cliCommandByName("tabs").usage)
+	if !strings.Contains(shortcuts, tabs) || !strings.Contains(tabs, "literal") || !strings.Contains(tabs, "phrase") {
+		t.Fatalf("tabs help lacks its usage line:\n%s", shortcuts)
+	}
+	// Help is relative to bbx, as in the category sections; errors keep the prefix.
+	if !strings.Contains(shortcuts, usageIndent+"access-request [intent]\n") || strings.Contains(shortcuts, "usage: bbx ") {
+		t.Fatalf("access-request usage was not shown relative to bbx:\n%s", shortcuts)
+	}
+	if _, _, err := buildShortcut("access-request", []string{"a", "b"}); err == nil || err.Error() != "Usage: bbx access-request [intent]" {
+		t.Fatalf("shortcut error usage changed: %v", err)
+	}
+	// Shortcuts without usage keep their single line.
+	if !strings.Contains(shortcuts, fmt.Sprintf("\n  %-18s navigation.go_back\n  %-18s layout.get_box_model\n", "back", "box")) {
+		t.Fatalf("shortcut without usage gained extra lines:\n%s", shortcuts)
+	}
+
+	want := 0
+	for _, command := range cliCommands {
+		if command.method != "" && command.usage != "" {
+			want++
+			if !strings.Contains(shortcuts, fmt.Sprintf("\n  %-18s %s\n%s%s\n", command.name, command.method, usageIndent, strings.TrimPrefix(command.usage, "bbx "))) {
+				t.Fatalf("%s usage is missing or misplaced", command.name)
+			}
+		}
+	}
+	if got := strings.Count(shortcuts, usageIndent); got != want {
+		t.Fatalf("help shows %d shortcut usage lines, want %d", got, want)
 	}
 }
 

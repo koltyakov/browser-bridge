@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   createRequest,
   MAX_PERFORM_STEPS,
+  MAX_PERFORM_CHOICE_CASES,
   MAX_TOUCH_POINTS,
   normalizeInputAction,
   normalizeInputPerformParams,
@@ -90,6 +91,89 @@ test('normalizeInputPerformParams normalizes each step with its own method norma
   assert.equal(normalized.steps[2].params.executionMode, undefined);
   assert.equal(normalized.steps[2].params.timeoutMs, 5_000);
   assert.deepEqual(normalizeInputPerformParams(normalized), normalized, 'idempotent');
+});
+
+test('validates every case, source, and capture before a sequence can dispatch', () => {
+  const capture = { method: 'capture', as: 'status', selector: '#status' };
+  const click = { method: 'click', target: { role: 'button', name: 'OK' } };
+  const choose = { method: 'choose', from: 'status', cases: { Ready: click } };
+  const valid = normalizeInputPerformParams({ steps: [capture, choose] });
+  assert.deepEqual(normalizeInputPerformParams(valid), valid);
+  for (const steps of [
+    [choose, capture],
+    [capture, capture],
+    [{ ...capture, as: 'a.b' }],
+    [capture, { ...choose, cases: {} }],
+    [capture, { ...choose, cases: { Ready: click, Fault: { method: 'page.evaluate' } } }],
+    [capture, { ...choose, cases: { Ready: choose } }],
+    [capture, { ...choose, cases: { Ready: { ...click, delayMs: 1 } } }],
+    [{ ...capture, equals: 'x'.repeat(513) }],
+    [{ ...capture, expected: 'wrong parameter' }],
+    [{ ...capture, params: { as: 'status', selector: '#status' }, equals: 'Ready' }],
+  ]) {
+    assert.throws(() => normalizeInputPerformParams({ steps }), { code: 'INVALID_REQUEST' });
+  }
+  assert.throws(
+    () => normalizeInputPerformParams({ steps: [capture, choose], continueOnError: true }),
+    { code: 'INVALID_REQUEST' }
+  );
+});
+
+test('capture defaults, wait budgets and match modes normalize idempotently', () => {
+  const capture = { method: 'capture', as: 'status', selector: '#status' };
+  const choose = { method: 'choose', from: 'status', cases: { Ready: { method: 'input.click' } } };
+  for (const [options, sequenceMs, until, budget] of [
+    [{}, 8_000, undefined, undefined],
+    [{ until: 'expected' }, 8_000, 'expected', 5_000],
+    [{ until: 'changed' }, 2_000, 'changed', 2_000],
+    [{ timeoutMs: 1 }, 100, 'nonEmpty', 1],
+    [{ timeoutMs: 100 }, 100, 'nonEmpty', 100],
+    [{ until: 'expected', match: 'caseInsensitive', equals: ' READY\t' }, 100, 'expected', 100],
+  ] as const) {
+    const result = normalizeInputPerformParams({
+      timeoutMs: sequenceMs,
+      steps: [{ method: 'input.focus' }, { ...capture, ...options }, choose],
+    });
+    const params = result.steps[1].params;
+    assert.equal(params.match, 'match' in options ? options.match : 'normalized');
+    assert.equal(params.until, until);
+    assert.equal(params.timeoutMs, budget);
+    assert.deepEqual(normalizeInputPerformParams(result), result);
+  }
+});
+
+test('preflight rejects invalid waits and ambiguous or unreachable comparisons', () => {
+  const capture = { method: 'capture', as: 'status', selector: '#status' };
+  const choose = (...keys: string[]) => ({
+    method: 'choose',
+    from: 'status',
+    cases: Object.fromEntries(keys.map((key) => [key, { method: 'input.click' }])),
+  });
+  for (const steps of [
+    ...[0, -1, 1.5, '1', null, 101].map((timeoutMs) => [{ ...capture, timeoutMs }]),
+    [{ ...capture, until: 'unknown' }],
+    [{ ...capture, match: 'unknown' }],
+    [{ ...capture, until: 'changed' }],
+    [capture, { ...capture, as: 'next', until: 'changed' }],
+    [{ ...capture, until: 'expected' }],
+    [
+      { ...capture, until: 'expected' },
+      { ...capture, as: 'next' },
+      { ...choose('Draft'), from: 'next' },
+    ],
+    [{ ...capture, match: 'exact', equals: '\tDraft' }],
+    [{ ...capture, match: 'exact' }, choose(' Draft')],
+    [capture, choose('Ready now', 'Ready\nnow')],
+    [{ ...capture, match: 'caseInsensitive' }, choose('Straße', 'STRASSE ')],
+    [{ ...capture, timeoutMs: 10, equals: '\t ' }],
+    [{ ...capture, until: 'nonEmpty' }, choose('\u00a0')],
+    [{ ...capture, equals: 'Draft' }, choose('Draft', 'Ready')],
+    [capture, choose(...Array.from({ length: MAX_PERFORM_CHOICE_CASES + 1 }, (_, i) => String(i)))],
+  ]) {
+    assert.throws(() => normalizeInputPerformParams({ steps, timeoutMs: 100 }), {
+      code: 'INVALID_REQUEST',
+    });
+  }
 });
 
 test('input.perform normalizes bounded read steps and opt-in final evidence', () => {

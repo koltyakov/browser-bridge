@@ -49,6 +49,366 @@ const click = (selector: string) => ({
   params: { target: { selector } },
 });
 
+test('capture and choose route one declared action by complete text and retain intermediate evidence', async () => {
+  const choose = {
+    method: 'choose',
+    from: 'status',
+    cases: { Draft: click('#review'), Returned: click('#resubmit') },
+  };
+  const capture = { method: 'capture', selector: '#status', as: 'status' };
+  for (const status of ['Draft', 'Returned', 'New', '__proto__', 'too long']) {
+    const { dependencies, dispatched } = createHarness((request) =>
+      createSuccess(
+        request.id,
+        request.method === 'dom.get_text'
+          ? { value: status, length: status.length, truncated: status === 'too long' }
+          : { clicked: true }
+      )
+    );
+    const response = await executeInputPerform(
+      performRequest({ steps: [capture, choose] }),
+      dependencies
+    );
+    if (status === 'Draft' || status === 'Returned') {
+      assert.equal(response.ok, true);
+      assert.deepEqual((response.result as PerformResult).captures, { status });
+      assert.equal(dispatched.length, 2);
+      assert.equal(dispatched[1].request.method, 'input.click');
+      assert.equal(
+        (dispatched[1].request.params.target as { selector: string }).selector,
+        status === 'Draft' ? '#review' : '#resubmit'
+      );
+    } else {
+      assert.equal(response.ok, false);
+      assert.equal(
+        response.error.code,
+        status === 'too long' ? 'RESULT_TRUNCATED' : 'OUTCOME_NOT_MET'
+      );
+      assert.equal(response.error.recovery?.retry, false);
+      assert.equal(dispatched.length, 1);
+    }
+  }
+});
+
+test('capture assertion stops before later writes and reports observed values on failure', async () => {
+  const { dependencies, dispatched } = createHarness((request) =>
+    createSuccess(request.id, { value: 'Returned', length: 8, truncated: false })
+  );
+  const response = await executeInputPerform(
+    performRequest({
+      steps: [
+        { method: 'capture', selector: '#state', as: 'state', equals: 'Draft' },
+        click('#save'),
+      ],
+    }),
+    dependencies
+  );
+  assert.equal(response.ok, false);
+  assert.equal(response.error.code, 'OUTCOME_NOT_MET');
+  assert.deepEqual((response.error.details as { captures: Record<string, string> }).captures, {
+    state: 'Returned',
+  });
+  assert.equal(dispatched.length, 1);
+});
+
+const statusCapture = { method: 'capture', selector: '#status', as: 'status' };
+const textResponse = (id: string, value: string) =>
+  createSuccess(id, { value, length: value.length, truncated: false });
+
+test('changed takes its baseline before select and waits for the asynchronous quote', async () => {
+  for (const wait of [false, true]) {
+    let selectedAt = Infinity;
+    const { dependencies, dispatched } = createHarness((request, at) => {
+      if (request.method === 'input.select_option') {
+        selectedAt = at;
+        return createSuccess(request.id, {});
+      }
+      return textResponse(request.id, at >= selectedAt + 180 ? '20 USD' : '10 USD');
+    }, 0);
+    const response = await executeInputPerform(
+      performRequest({
+        steps: [
+          { method: 'select', selector: '#region', labels: ['East'] },
+          {
+            method: 'capture',
+            selector: '#quote',
+            as: 'quote',
+            ...(wait ? { until: 'changed' } : {}),
+          },
+        ],
+      }),
+      dependencies
+    );
+    assert.equal(response.ok, true);
+    assert.deepEqual((response.result as PerformResult).captures, {
+      quote: wait ? '20 USD' : '10 USD',
+    });
+    assert.deepEqual(
+      dispatched.map(({ request, at }) => [request.method, at]),
+      wait
+        ? [
+            ['dom.get_text', 0],
+            ['input.select_option', 0],
+            ['dom.get_text', 0],
+            ['dom.get_text', 100],
+            ['dom.get_text', 200],
+          ]
+        : [
+            ['input.select_option', 0],
+            ['dom.get_text', 0],
+          ]
+    );
+  }
+});
+
+test('changed treats an absent or truncated baseline as different from any complete value', async () => {
+  for (const missing of [true, false]) {
+    const { dependencies, dispatched } = createHarness((request) => {
+      if (request.id.endsWith(':baseline'))
+        return missing
+          ? createFailure(request.id, 'ELEMENT_NOT_FOUND', 'Missing')
+          : createSuccess(request.id, { value: 'a', length: 1000, truncated: true });
+      return textResponse(request.id, '');
+    });
+    const response = await executeInputPerform(
+      performRequest({ steps: [click('#refresh'), { ...statusCapture, until: 'changed' }] }),
+      dependencies
+    );
+    assert.equal(response.ok, true);
+    assert.deepEqual((response.result as PerformResult).captures, { status: '' });
+    assert.equal(dispatched.length, 3);
+  }
+});
+
+test('changed refreshes its baseline when the preceding action is dispatched on a new document', async () => {
+  let quote = 'old page',
+    readyAt = Infinity;
+  const { dependencies, dispatched } = createHarness((request, at) => {
+    if (request.id === 'seq#1') return createFailure(request.id, 'ELEMENT_NOT_FOUND', 'Navigating');
+    if (request.method === 'page.wait_for_load_state') quote = 'new page';
+    if (request.id === 'seq#1:retry1') readyAt = at + 220;
+    return textResponse(request.id, at < readyAt ? quote : 'updated quote');
+  }, 0);
+  const response = await executeInputPerform(
+    performRequest({
+      steps: [click('#navigate'), click('#refresh'), { ...statusCapture, until: 'changed' }],
+    }),
+    { ...dependencies, getTabStatus: async () => (quote === 'old page' ? 'loading' : 'complete') }
+  );
+  assert.equal(response.ok, true);
+  assert.deepEqual((response.result as PerformResult).captures, { status: 'updated quote' });
+  assert.deepEqual(dispatched.map(({ request }) => request.id).slice(1, 6), [
+    'seq#1:baseline',
+    'seq#1',
+    'seq#1:load',
+    'seq#1:retry1:baseline',
+    'seq#1:retry1',
+  ]);
+});
+
+test('nonEmpty retries an absent, stale, or unavailable element, but stops on other failures or truncation', async () => {
+  for (const code of [
+    'ELEMENT_NOT_FOUND',
+    'ELEMENT_STALE',
+    'CONTENT_SCRIPT_UNAVAILABLE',
+    'ACCESS_DENIED',
+    'RESULT_TRUNCATED',
+  ] as const) {
+    const { dependencies, dispatched } = createHarness((request, at) => {
+      if (at === 0)
+        return code === 'RESULT_TRUNCATED'
+          ? createSuccess(request.id, { value: 'a', length: 900, truncated: true })
+          : createFailure(request.id, code, 'Read failed.');
+      return textResponse(request.id, at === 100 ? '\t ' : 'Ready');
+    }, 0);
+    const response = await executeInputPerform(
+      performRequest({ steps: [{ ...statusCapture, timeoutMs: 300 }] }),
+      dependencies
+    );
+    if (code === 'ACCESS_DENIED' || code === 'RESULT_TRUNCATED') {
+      assert.equal(response.error?.code, code);
+      assert.equal(dispatched.length, 1);
+    } else {
+      assert.equal(response.ok, true);
+      assert.deepEqual((response.result as PerformResult).captures, { status: 'Ready' });
+      assert.deepEqual(
+        dispatched.map(({ at }) => at),
+        [0, 100, 200]
+      );
+    }
+  }
+});
+
+test('a capture timeout retains earlier evidence and reports only the last comparison in failedStep', async () => {
+  for (const observed of [null, 'LOADING']) {
+    const { dependencies, dispatched } = createHarness((request) => {
+      if (request.id === 'seq#0') return textResponse(request.id, 'Earlier');
+      return observed === null
+        ? createFailure(request.id, 'ELEMENT_NOT_FOUND', 'Missing')
+        : textResponse(request.id, ' Loading\t');
+    }, 0);
+    const response = await executeInputPerform(
+      performRequest({
+        timeoutMs: 250,
+        steps: [
+          { ...statusCapture, as: 'prior' },
+          {
+            ...statusCapture,
+            atMs: 100,
+            until: 'expected',
+            equals: 'Draft',
+            match: 'caseInsensitive',
+            timeoutMs: 240,
+          },
+          click('#never'),
+        ],
+      }),
+      dependencies
+    );
+    assert.equal(response.ok, false);
+    assert.equal(response.error.code, 'TIMEOUT');
+    assert.match(response.error.message, /status.*expected/);
+    // The message names the planned step, not the dom.get_text reads it dispatched.
+    assert.match(response.error.message, /^Step 1 \(capture\) failed:/);
+    assert.equal(response.error.recovery?.retry, false);
+    const progress = response.error.details as {
+      elapsedMs: number;
+      captures: unknown;
+      failedStep: { method: string; details: unknown };
+    };
+    assert.equal(progress.elapsedMs, 250);
+    assert.deepEqual(progress.captures, { prior: 'Earlier' });
+    assert.equal(progress.failedStep.method, 'capture');
+    assert.deepEqual(progress.failedStep.details, {
+      as: 'status',
+      until: 'expected',
+      timeoutMs: 240,
+      observed,
+    });
+    assert.deepEqual(
+      dispatched.map(({ at }) => at),
+      [0, 100, 200]
+    );
+  }
+});
+
+test('expected waits past Loading and chooses by a later case with original spelling', async () => {
+  const { dependencies, dispatched } = createHarness((request, at) =>
+    textResponse(request.id, at < 150 ? 'Loading…' : 'DRAFT')
+  );
+  const response = await executeInputPerform(
+    performRequest({
+      returnLastResult: true,
+      steps: [
+        { ...statusCapture, until: 'expected', match: 'caseInsensitive' },
+        { method: 'choose', from: 'status', cases: { Draft: click('#submit') } },
+      ],
+    }),
+    dependencies
+  );
+  assert.equal(response.ok, true);
+  assert.deepEqual((response.result as PerformResult).captures, { status: 'DRAFT' });
+  assert.equal((response.result as PerformResult).lastResult?.case, 'Draft');
+  assert.deepEqual(
+    dispatched.map(({ request }) => request.method),
+    ['dom.get_text', 'dom.get_text', 'dom.get_text', 'input.click']
+  );
+});
+
+test('changed ignores equivalent text and checks equals only after a change', async () => {
+  for (const changed of [false, true]) {
+    const { dependencies, dispatched } = createHarness((request) => {
+      if (request.id.endsWith(':baseline')) return textResponse(request.id, 'Draft\n review');
+      return textResponse(request.id, changed ? 'Changed!' : 'DRAFT\tREVIEW');
+    }, 0);
+    const response = await executeInputPerform(
+      performRequest({
+        steps: [
+          click('#refresh'),
+          {
+            ...statusCapture,
+            until: 'changed',
+            match: 'caseInsensitive',
+            equals: 'Approved',
+            timeoutMs: 150,
+          },
+          click('#never'),
+        ],
+      }),
+      dependencies
+    );
+    assert.equal(response.ok, false);
+    assert.equal(response.error.code, changed ? 'OUTCOME_NOT_MET' : 'TIMEOUT');
+    const progress = response.error.details as {
+      captures?: unknown;
+      failedStep: { details?: { observed: unknown } };
+    };
+    if (changed) assert.deepEqual(progress.captures, { status: 'Changed!' });
+    else {
+      assert.equal(progress.captures, undefined);
+      assert.equal(progress.failedStep.details?.observed, 'DRAFT REVIEW');
+    }
+    assert.equal(dispatched.filter(({ request }) => request.method === 'input.click').length, 1);
+  }
+});
+
+test('an unanswered capture read cannot hold the sequence past its deadline', async () => {
+  const { dependencies } = createHarness();
+  let reads = 0;
+  const response = await executeInputPerform(
+    performRequest({ steps: [{ ...statusCapture, timeoutMs: 10 }, click('#never')] }),
+    {
+      ...dependencies,
+      dispatch: async () => {
+        reads++;
+        return new Promise<BridgeResponse>(() => {});
+      },
+    }
+  );
+  assert.equal(response.ok, false);
+  assert.equal(response.error.code, 'TIMEOUT');
+  assert.match(response.error.message, /^Step 0 \(capture\) failed:/);
+  assert.deepEqual(
+    (response.error.details as { failedStep: { details: unknown } }).failedStep.details,
+    { as: 'status', until: 'nonEmpty', timeoutMs: 10, observed: null }
+  );
+  assert.equal(reads, 1);
+});
+
+test('capture and choose apply the selected whitespace and case rules', async () => {
+  for (const [match, raw, key, stored, chosen] of [
+    ['normalized', 'Draft\n  review', 'Draft review', 'Draft review', true],
+    ['normalized', 'DRAFT', 'Draft', 'DRAFT', false],
+    ['caseInsensitive', 'STRAẞE', 'straẞe', 'STRAẞE', true],
+    ['caseInsensitive', 'STRASSE\n\t ready', 'Straße\u00a0ready', 'STRASSE ready', true],
+    ['exact', 'Draft\nreview', 'Draft review', 'Draft\nreview', false],
+    ['exact', 'Draft\nreview', 'Draft\nreview', 'Draft\nreview', true],
+  ] as const) {
+    const { dependencies, dispatched } = createHarness((request) => textResponse(request.id, raw));
+    const response = await executeInputPerform(
+      performRequest({
+        returnLastResult: true,
+        steps: [
+          { ...statusCapture, match, ...(chosen ? { equals: key } : {}) },
+          { method: 'choose', from: 'status', cases: { [key]: click('#submit') } },
+        ],
+      }),
+      dependencies
+    );
+    assert.equal(response.ok, chosen);
+    if (response.ok) {
+      assert.deepEqual((response.result as PerformResult).captures, { status: stored });
+      assert.equal((response.result as PerformResult).lastResult?.case, key);
+    } else {
+      assert.equal(response.error.code, 'OUTCOME_NOT_MET');
+      assert.deepEqual((response.error.details as { captures: unknown }).captures, {
+        status: stored,
+      });
+    }
+    assert.equal(dispatched.length, chosen ? 2 : 1);
+  }
+});
+
 test('input.perform verifies only explicit postconditions, independently of input observation status', async () => {
   for (const outcome of ['none', 'matched', 'missing'] as const) {
     const { dependencies, dispatched } = createHarness((request) =>

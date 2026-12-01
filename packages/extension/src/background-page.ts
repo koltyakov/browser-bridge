@@ -110,6 +110,7 @@ import {
   normalizeWaitForLoadStateParams,
 } from '../../../protocol/src/index.js';
 import * as protocolConstants from '../../../protocol/src/index.js';
+import type { ConsoleStackFrame } from '../../../protocol/src/types.js';
 import {
   assertNativeKeyboardTargetActive,
   createCdpKeyPressEventPair,
@@ -467,17 +468,17 @@ Uses chrome.scripting.executeScript in the MAIN world. */
       try {
         limited = await dependencies.resolveConsoleSources(target.tabId, limited);
       } catch {
-        limited = limited.map((entry) =>
-          entry.stack
-            ? {
-                ...entry,
-                stack: entry.stack.map((frame) => ({
-                  ...frame,
-                  sourceUnavailable: 'resolution_failed' as const,
-                })),
-              }
-            : entry
-        );
+        const markUnavailable = (frame: ConsoleStackFrame): ConsoleStackFrame => ({
+          ...frame,
+          sourceUnavailable: 'resolution_failed',
+        });
+        limited = limited.map((entry) => ({
+          ...entry,
+          ...(entry.stack && { stack: entry.stack.map(markUnavailable) }),
+          ...(entry.exceptionLocation && {
+            exceptionLocation: markUnavailable(entry.exceptionLocation),
+          }),
+        }));
       }
     }
 

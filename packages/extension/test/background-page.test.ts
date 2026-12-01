@@ -3,11 +3,19 @@ import assert from 'node:assert/strict';
 
 import { createChromeEvent } from '../../../tests/_helpers/chromeFake.ts';
 import { createRequest, ERROR_CODES, getProtocolVersion } from '../../../protocol/src/index.js';
-import type { BridgeRequest, BridgeResponse } from '../../../protocol/src/types.js';
+import type {
+  BridgeRequest,
+  BridgeResponse,
+  ConsoleEntry,
+  ConsoleResult,
+} from '../../../protocol/src/types.js';
 import type { ArtifactDescriptor } from '../../../protocol/src/types.js';
 import type { AccessibilityTreeResult } from '../../../protocol/src/types.js';
 import type { ExtensionState } from '../src/background-state.js';
-import { createPageRequestController } from '../src/background-page.js';
+import {
+  createPageRequestController,
+  type PageRequestControllerDependencies,
+} from '../src/background-page.js';
 import type { DebuggerRunOptions } from '../src/debugger-coordinator.js';
 import { createAgentTabLeaseStore } from '../src/background-agent-tabs.js';
 import { handleNavigationRequest } from '../src/background-navigation.js';
@@ -36,6 +44,8 @@ function createController(
       setDialog: (value: Record<string, unknown> | null) => void
     ) => void;
     harCapture?: Record<string, unknown>;
+    consoleEntries?: ConsoleEntry[];
+    resolveConsoleSources?: PageRequestControllerDependencies['resolveConsoleSources'];
     storeHarArtifact?: (requestId: string, bytes: Uint8Array) => Promise<ArtifactDescriptor<'har'>>;
     agentTabs?: ReturnType<typeof createAgentTabLeaseStore>;
   } = {}
@@ -105,8 +115,9 @@ function createController(
     },
     async primeTabConsoleCapture() {},
     async readConsoleBuffer() {
-      return { entries: [], dropped: 0 };
+      return { entries: options.consoleEntries ?? [], dropped: 0 };
     },
+    resolveConsoleSources: options.resolveConsoleSources,
     async ensureNetworkInterceptor() {},
     async readNetworkBuffer() {
       return { entries: [], dropped: 0 };
@@ -203,6 +214,47 @@ function createController(
     getDialog: () => dialog,
   };
 }
+
+test('a failed console resolver marks the rethrow site and creation stack independently', async () => {
+  const throwSite = { url: 'https://example.com/rethrow.js', line: 7, column: 5 };
+  const creation = { url: 'https://example.com/create.js', line: 2, column: 11, function: 'make' };
+  const caller = { url: 'https://example.com/main.js', line: 1, column: 24 };
+  const exception = { level: 'exception', ts: 1, args: ['Uncaught Error'] };
+  const log = { level: 'log', ts: 2, args: ['ready'] };
+  const { controller } = createController({
+    consoleEntries: [
+      { ...exception, exceptionLocation: throwSite, stack: [creation, caller] },
+      { ...exception, stack: [creation] },
+      log,
+    ],
+    async resolveConsoleSources() {
+      throw new Error('resolver unavailable');
+    },
+  });
+  const response = await controller.handlePageGetConsole(
+    createRequest({
+      id: 'console-resolution-failure',
+      method: 'page.get_console',
+      tabId: 21,
+      params: { resolveSources: true },
+    })
+  );
+  assert(response.ok);
+  const sourceUnavailable = 'resolution_failed';
+  const result = response.result as ConsoleResult;
+  assert.deepEqual(result.entries, [
+    {
+      ...exception,
+      exceptionLocation: { ...throwSite, sourceUnavailable },
+      stack: [
+        { ...creation, sourceUnavailable },
+        { ...caller, sourceUnavailable },
+      ],
+    },
+    { ...exception, stack: [{ ...creation, sourceUnavailable }] },
+    log,
+  ]);
+});
 
 for (const phase of ['window', 'tab', 'query', 'lease', 'bind'] as const) {
   for (const change of ['revoke', 'replace'] as const) {

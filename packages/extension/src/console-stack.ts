@@ -42,13 +42,21 @@ function parsePosition(value: string): number | null {
 }
 
 /** Split "url:line:column" from its right, since URLs contain colons. */
-function parseLocation(text: string): { url: string; line: number; column: number } | null {
+export function parseConsoleLocation(text: unknown): ConsoleStackFrame | null {
+  if (typeof text !== 'string' || text.length > MAX_FRAME_URL_CHARS + 22) return null;
   const match = /^(.*):(\d+):(\d+)$/u.exec(text.trim());
   if (!match || !match[1]) return null;
   const line = parsePosition(match[2]);
   const column = parsePosition(match[3]);
   if (line === null || column === null) return null;
-  return { url: match[1], line, column };
+  const boundedUrl = boundUntrustedText(match[1], MAX_FRAME_URL_CHARS);
+  try {
+    new URL(boundedUrl);
+  } catch {
+    return null;
+  }
+  const url = sanitizeIncidentalUrl(boundedUrl, MAX_FRAME_URL_CHARS);
+  return url ? { url, line, column } : null;
 }
 
 /** Parse one V8 "    at ..." line. eval and new Function frames report the
@@ -70,25 +78,14 @@ function parseFrameLine(line: string): ConsoleStackFrame | null {
     // "eval at outer (https://x/a.js:3:5), <anonymous>:1:7": take the
     // innermost parenthesized position, the outermost real script.
     const callSites = [...locationText.matchAll(/\(([^()]*:\d+:\d+)\)/gu)];
-    location = callSites.length ? parseLocation(callSites[callSites.length - 1][1]) : null;
+    location = callSites.length ? parseConsoleLocation(callSites[callSites.length - 1][1]) : null;
     if (!name) name = 'eval';
   } else {
-    location = parseLocation(locationText);
+    location = parseConsoleLocation(locationText);
   }
   if (!location) return null;
-  const boundedUrl = boundUntrustedText(location.url, MAX_FRAME_URL_CHARS);
-  try {
-    // V8 reports absolute script URLs; anything else is not a usable frame.
-    new URL(boundedUrl);
-  } catch {
-    return null;
-  }
-  const url = sanitizeIncidentalUrl(boundedUrl, MAX_FRAME_URL_CHARS);
-  if (!url) return null;
-  const frame: ConsoleStackFrame = { url, line: location.line, column: location.column };
   const boundedName = boundUntrustedText(name, MAX_FUNCTION_CHARS);
-  if (boundedName) frame.function = boundedName;
-  return frame;
+  return boundedName ? { ...location, function: boundedName } : location;
 }
 
 /** Parse V8 stack text into at most eight bounded frames. The page controls

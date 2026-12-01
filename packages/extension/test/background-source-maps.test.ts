@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import type { ConsoleEntry, ConsoleStackFrame } from '../../../protocol/src/types.js';
+import { readConsoleBuffer } from '../src/background-console.js';
 import {
   createSourceResolver,
   findSourceMappingUrl,
@@ -158,6 +159,37 @@ test('resolves an external map to the original file, line, and column', async ()
     assert.equal(call.init.referrerPolicy, 'no-referrer');
     assert.ok(call.init.signal instanceof AbortSignal);
   }
+});
+
+test('maps the uncaught exception at the throw separately from the Error constructor', async () => {
+  const url = `${ASSETS}/external.js`;
+  const raw = {
+    level: 'exception',
+    args: ['Uncaught Error: negative total', `${url}:1:47`],
+    ts: 1,
+    stack: `Error: negative total\n    at n (${url}:1:53)`,
+  };
+  const { entries } = await readConsoleBuffer(7, false, {
+    scripting: { executeScript: async () => [{ result: { entries: [raw], dropped: 0 } }] },
+    tabs: { query: async () => [] },
+  });
+  const network = createNetwork(await externalRoutes());
+  const { resolver } = createResolver(network, loaded(url));
+  const [entry] = await resolver.resolve(7, entries);
+  assert.deepEqual(entry.exceptionLocation, {
+    url,
+    line: 1,
+    column: 47,
+    source: { file: `${ORIGIN}/src/alpha.ts`, path: 'src/alpha.ts', line: 6, column: 5 },
+  });
+  assert.deepEqual(entry.stack?.[0], {
+    function: 'n',
+    url,
+    line: 1,
+    column: 53,
+    source: { file: `${ORIGIN}/src/alpha.ts`, path: 'src/alpha.ts', line: 6, column: 11 },
+  });
+  assert.deepEqual(network.urls(), [url, `${url}.map`]);
 });
 
 test('resolves an inline data: map without a map request', async () => {

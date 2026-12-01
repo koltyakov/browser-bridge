@@ -184,7 +184,7 @@ grouped here by domain.
 
 | Method          | Description                                       |
 | --------------- | ------------------------------------------------- |
-| `tabs.list`     | List tabs in the enabled window; optional `limit` and `offset` |
+| `tabs.list`     | List tabs in the enabled window; `query` filters title or URL before `limit` and `offset` |
 | `tabs.create`   | Create a background tab in the enabled window; `active` defaults to `false`. Closes after `idleTtlMs` (default 15 minutes) without agent requests; `0`, for tabs the user asked for, never closes |
 | `tabs.close`    | Close a tab in the enabled window                 |
 | `tabs.activate` | Bring a tab to the foreground in the enabled window |
@@ -486,6 +486,9 @@ ambiguous or obscured targets fail safely.
 `executionMode` accepts `dom` or `cdp` and defaults to `dom`. CDP supports click,
 hover, drag, type, fill, press_key, and touch. DOM events follow real device
 event order but are untrusted, so gesture-gated features such as audio may need CDP.
+`input.fill.mode` separately selects the DOM fill strategy: `auto`, `setter`,
+or `keystrokes`.
+
 `input.perform` runs known multi-step flows inside the extension without a model
 round-trip per action. It accepts input and wait steps plus `page.get_state`,
 `page.get_text`, `dom.query`, `dom.get_text`, and DOM-outline
@@ -495,10 +498,31 @@ JSON bytes. Larger results are omitted with `lastResult.truncated: true`; narrow
 the read instead of replaying mutations. Sequence actions observe only when
 their step requests `observe: true`. Stop at decisions requiring new evidence or
 approval, and inspect partial progress after failure before continuing.
-See the skill's interaction reference for scheduling with `atMs` and `delayMs`.
-This is distinct from `input.fill.mode`, where
-`auto`, `setter`, and `keystrokes` choose the DOM fill strategy. Stale recovery
-is off by default; `recoverStale: true` is same-document, unchanged-URL, and
+Use a `capture` step to keep text that a later action will replace. For example,
+`{"method":"capture","as":"state","selector":"#status"}` returns the visible text
+under `captures.state`. Add `"equals":"Draft"` to stop on a mismatch. A `choose`
+step can run one predefined action for each expected value; an unrecognized
+value stops the sequence before that action. Both require `continueOnError: false`,
+the default. See the [interaction reference](../skills/browser-bridge/references/interaction.md#intermediate-reads-and-conditional-steps)
+for a complete example and limits.
+
+Captures default to `match:"normalized"`: trim and collapse whitespace, preserving
+case. `caseInsensitive` also compares uppercase forms but keeps original case in
+`captures`. `match:"exact"` reproduces the byte-for-byte comparison of earlier builds.
+`until:"expected"` waits for `equals` or any later case key for that capture.
+`until:"changed"` takes one extra read immediately before the preceding non-capture
+step; an unchanged value times out. `until:"nonEmpty"` waits for nonempty comparison
+text. Set `timeoutMs` from 1 to the sequence timeout (default 5000 ms, capped by
+the sequence budget). By itself `timeoutMs` implies `nonEmpty`; omit both to read
+once. On `TIMEOUT`, `failedStep.details.observed` holds the last comparison text
+or null if missing. The capture is absent from `captures`.
+
+Extensions predating `match`, `until`, and `timeoutMs` reject these capture keys
+with `INVALID_REQUEST` during preflight, before any step runs. A final `choose`
+reports the matched key in `lastResult.case` when requested. Go MCP shapes older
+results without `case` using the captured value.
+
+Stale recovery is off by default; `recoverStale: true` is same-document, unchanged-URL, and
 requires one strong unique semantic descriptor. Recovery evaluates at most 100
 same-tag candidates and returns `ELEMENT_AMBIGUOUS` with
 `details.reason: "scan_incomplete"` whenever more candidates exist and

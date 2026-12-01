@@ -4708,56 +4708,131 @@ func (v *NormalizedTouchParams) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type PerformStepMethod string
+type PerformDispatchMethod string
 
 const (
-	PerformStepMethodInputClick PerformStepMethod = "input.click"
+	PerformDispatchMethodInputClick PerformDispatchMethod = "input.click"
 
-	PerformStepMethodInputFocus PerformStepMethod = "input.focus"
+	PerformDispatchMethodInputFocus PerformDispatchMethod = "input.focus"
 
-	PerformStepMethodInputType PerformStepMethod = "input.type"
+	PerformDispatchMethodInputType PerformDispatchMethod = "input.type"
 
-	PerformStepMethodInputFill PerformStepMethod = "input.fill"
+	PerformDispatchMethodInputFill PerformDispatchMethod = "input.fill"
 
-	PerformStepMethodInputPressKey PerformStepMethod = "input.press_key"
+	PerformDispatchMethodInputPressKey PerformDispatchMethod = "input.press_key"
 
-	PerformStepMethodInputSetChecked PerformStepMethod = "input.set_checked"
+	PerformDispatchMethodInputSetChecked PerformDispatchMethod = "input.set_checked"
 
-	PerformStepMethodInputSelectOption PerformStepMethod = "input.select_option"
+	PerformDispatchMethodInputSelectOption PerformDispatchMethod = "input.select_option"
 
-	PerformStepMethodInputHover PerformStepMethod = "input.hover"
+	PerformDispatchMethodInputHover PerformDispatchMethod = "input.hover"
 
-	PerformStepMethodInputDrag PerformStepMethod = "input.drag"
+	PerformDispatchMethodInputDrag PerformDispatchMethod = "input.drag"
 
-	PerformStepMethodInputTouch PerformStepMethod = "input.touch"
+	PerformDispatchMethodInputTouch PerformDispatchMethod = "input.touch"
 
-	PerformStepMethodInputScrollIntoView PerformStepMethod = "input.scroll_into_view"
+	PerformDispatchMethodInputScrollIntoView PerformDispatchMethod = "input.scroll_into_view"
 
-	PerformStepMethodViewportScroll PerformStepMethod = "viewport.scroll"
+	PerformDispatchMethodViewportScroll PerformDispatchMethod = "viewport.scroll"
 
-	PerformStepMethodDomWaitFor PerformStepMethod = "dom.wait_for"
+	PerformDispatchMethodDomWaitFor PerformDispatchMethod = "dom.wait_for"
 
-	PerformStepMethodPageWaitForLoadState PerformStepMethod = "page.wait_for_load_state"
+	PerformDispatchMethodPageWaitForLoadState PerformDispatchMethod = "page.wait_for_load_state"
 
-	PerformStepMethodPageGetState PerformStepMethod = "page.get_state"
+	PerformDispatchMethodPageGetState PerformDispatchMethod = "page.get_state"
 
-	PerformStepMethodPageGetText PerformStepMethod = "page.get_text"
+	PerformDispatchMethodPageGetText PerformDispatchMethod = "page.get_text"
 
-	PerformStepMethodDomQuery PerformStepMethod = "dom.query"
+	PerformDispatchMethodDomQuery PerformDispatchMethod = "dom.query"
 
-	PerformStepMethodDomGetText PerformStepMethod = "dom.get_text"
+	PerformDispatchMethodDomGetText PerformDispatchMethod = "dom.get_text"
 
-	PerformStepMethodDomGetAccessibilityTree PerformStepMethod = "dom.get_accessibility_tree"
+	PerformDispatchMethodDomGetAccessibilityTree PerformDispatchMethod = "dom.get_accessibility_tree"
 
-	PerformStepMethodNavigationNavigate PerformStepMethod = "navigation.navigate"
+	PerformDispatchMethodNavigationNavigate PerformDispatchMethod = "navigation.navigate"
 )
 
-func (v PerformStepMethod) Valid() bool {
+func (v PerformDispatchMethod) Valid() bool {
 	switch v {
-	case PerformStepMethodInputClick, PerformStepMethodInputFocus, PerformStepMethodInputType, PerformStepMethodInputFill, PerformStepMethodInputPressKey, PerformStepMethodInputSetChecked, PerformStepMethodInputSelectOption, PerformStepMethodInputHover, PerformStepMethodInputDrag, PerformStepMethodInputTouch, PerformStepMethodInputScrollIntoView, PerformStepMethodViewportScroll, PerformStepMethodDomWaitFor, PerformStepMethodPageWaitForLoadState, PerformStepMethodPageGetState, PerformStepMethodPageGetText, PerformStepMethodDomQuery, PerformStepMethodDomGetText, PerformStepMethodDomGetAccessibilityTree, PerformStepMethodNavigationNavigate:
+	case PerformDispatchMethodInputClick, PerformDispatchMethodInputFocus, PerformDispatchMethodInputType, PerformDispatchMethodInputFill, PerformDispatchMethodInputPressKey, PerformDispatchMethodInputSetChecked, PerformDispatchMethodInputSelectOption, PerformDispatchMethodInputHover, PerformDispatchMethodInputDrag, PerformDispatchMethodInputTouch, PerformDispatchMethodInputScrollIntoView, PerformDispatchMethodViewportScroll, PerformDispatchMethodDomWaitFor, PerformDispatchMethodPageWaitForLoadState, PerformDispatchMethodPageGetState, PerformDispatchMethodPageGetText, PerformDispatchMethodDomQuery, PerformDispatchMethodDomGetText, PerformDispatchMethodDomGetAccessibilityTree, PerformDispatchMethodNavigationNavigate:
 		return true
 	}
 	return false
+}
+
+type PerformStepMethod = json.RawMessage
+
+type PerformCaptureMatch string
+
+const (
+	PerformCaptureMatchExact PerformCaptureMatch = "exact"
+
+	PerformCaptureMatchNormalized PerformCaptureMatch = "normalized"
+
+	PerformCaptureMatchCaseInsensitive PerformCaptureMatch = "caseInsensitive"
+)
+
+func (v PerformCaptureMatch) Valid() bool {
+	switch v {
+	case PerformCaptureMatchExact, PerformCaptureMatchNormalized, PerformCaptureMatchCaseInsensitive:
+		return true
+	}
+	return false
+}
+
+type PerformCaptureUntil string
+
+const (
+	PerformCaptureUntilNonEmpty PerformCaptureUntil = "nonEmpty"
+
+	PerformCaptureUntilChanged PerformCaptureUntil = "changed"
+
+	PerformCaptureUntilExpected PerformCaptureUntil = "expected"
+)
+
+func (v PerformCaptureUntil) Valid() bool {
+	switch v {
+	case PerformCaptureUntilNonEmpty, PerformCaptureUntilChanged, PerformCaptureUntilExpected:
+		return true
+	}
+	return false
+}
+
+type PerformCaptureParams struct {
+	ElementRef Optional[string] `json:"elementRef,omitzero"`
+
+	Target Optional[InputTarget] `json:"target,omitzero"`
+
+	As string `json:"as"`
+
+	Selector Optional[string] `json:"selector,omitzero"`
+
+	Equals Optional[string] `json:"equals,omitzero"`
+
+	Match Optional[PerformCaptureMatch] `json:"match,omitzero"`
+
+	Until Optional[PerformCaptureUntil] `json:"until,omitzero"`
+
+	TimeoutMs Optional[float64] `json:"timeoutMs,omitzero"`
+
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (v PerformCaptureParams) MarshalJSON() ([]byte, error) {
+	type alias PerformCaptureParams
+	return marshalOpen(alias(v), v.Extra, []string{"elementRef", "target", "as", "selector", "equals", "match", "until", "timeoutMs"})
+}
+
+func (v *PerformCaptureParams) UnmarshalJSON(data []byte) error {
+	type alias PerformCaptureParams
+	var decoded alias
+	extra, err := unmarshalOpen(data, &decoded, []string{"elementRef", "target", "as", "selector", "equals", "match", "until", "timeoutMs"})
+	if err != nil {
+		return err
+	}
+	decoded.Extra = extra
+	*v = PerformCaptureParams(decoded)
+	return nil
 }
 
 type NormalizedPerformOutcome = json.RawMessage
@@ -4849,34 +4924,40 @@ func (v *PerformOutcomeResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type NormalizedPerformStep struct {
-	Method PerformStepMethod `json:"method"`
+type NormalizedPerformCaptureParams struct {
+	As string `json:"as"`
 
-	Params map[string]json.RawMessage `json:"params"`
+	Target InputTarget `json:"target"`
 
-	DelayMs float64 `json:"delayMs"`
+	Match PerformCaptureMatch `json:"match"`
 
-	AtMs Nullable[float64] `json:"atMs"`
+	Equals Optional[string] `json:"equals,omitzero"`
+
+	Until Optional[PerformCaptureUntil] `json:"until,omitzero"`
+
+	TimeoutMs Optional[float64] `json:"timeoutMs,omitzero"`
 
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-func (v NormalizedPerformStep) MarshalJSON() ([]byte, error) {
-	type alias NormalizedPerformStep
-	return marshalOpen(alias(v), v.Extra, []string{"method", "params", "delayMs", "atMs"})
+func (v NormalizedPerformCaptureParams) MarshalJSON() ([]byte, error) {
+	type alias NormalizedPerformCaptureParams
+	return marshalOpen(alias(v), v.Extra, []string{"as", "target", "match", "equals", "until", "timeoutMs"})
 }
 
-func (v *NormalizedPerformStep) UnmarshalJSON(data []byte) error {
-	type alias NormalizedPerformStep
+func (v *NormalizedPerformCaptureParams) UnmarshalJSON(data []byte) error {
+	type alias NormalizedPerformCaptureParams
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"method", "params", "delayMs", "atMs"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"as", "target", "match", "equals", "until", "timeoutMs"})
 	if err != nil {
 		return err
 	}
 	decoded.Extra = extra
-	*v = NormalizedPerformStep(decoded)
+	*v = NormalizedPerformCaptureParams(decoded)
 	return nil
 }
+
+type NormalizedPerformStep = json.RawMessage
 
 type NormalizedPerformParams struct {
 	Steps []NormalizedPerformStep `json:"steps"`
@@ -4957,6 +5038,8 @@ type PerformResult struct {
 
 	LastResult Optional[PerformLastResult] `json:"lastResult,omitzero"`
 
+	Captures Optional[map[string]string] `json:"captures,omitzero"`
+
 	Verified Optional[bool] `json:"verified,omitzero"`
 
 	Outcomes Optional[[]PerformOutcomeResult] `json:"outcomes,omitzero"`
@@ -4966,13 +5049,13 @@ type PerformResult struct {
 
 func (v PerformResult) MarshalJSON() ([]byte, error) {
 	type alias PerformResult
-	return marshalOpen(alias(v), v.Extra, []string{"performed", "completed", "total", "elapsedMs", "startedAtMs", "failures", "lastResult", "verified", "outcomes"})
+	return marshalOpen(alias(v), v.Extra, []string{"performed", "completed", "total", "elapsedMs", "startedAtMs", "failures", "lastResult", "captures", "verified", "outcomes"})
 }
 
 func (v *PerformResult) UnmarshalJSON(data []byte) error {
 	type alias PerformResult
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"performed", "completed", "total", "elapsedMs", "startedAtMs", "failures", "lastResult", "verified", "outcomes"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"performed", "completed", "total", "elapsedMs", "startedAtMs", "failures", "lastResult", "captures", "verified", "outcomes"})
 	if err != nil {
 		return err
 	}
@@ -5390,18 +5473,20 @@ type ConsoleEntry struct {
 
 	Stack Optional[[]ConsoleStackFrame] `json:"stack,omitzero"`
 
+	ExceptionLocation Optional[ConsoleStackFrame] `json:"exceptionLocation,omitzero"`
+
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
 func (v ConsoleEntry) MarshalJSON() ([]byte, error) {
 	type alias ConsoleEntry
-	return marshalOpen(alias(v), v.Extra, []string{"level", "args", "ts", "stack"})
+	return marshalOpen(alias(v), v.Extra, []string{"level", "args", "ts", "stack", "exceptionLocation"})
 }
 
 func (v *ConsoleEntry) UnmarshalJSON(data []byte) error {
 	type alias ConsoleEntry
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"level", "args", "ts", "stack"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"level", "args", "ts", "stack", "exceptionLocation"})
 	if err != nil {
 		return err
 	}
@@ -8262,6 +8347,8 @@ func (v *RuntimeCapabilitiesResultGrant) UnmarshalJSON(data []byte) error {
 }
 
 type BridgeMethodParamsTabsList struct {
+	Query Optional[string] `json:"query,omitzero"`
+
 	Limit Optional[float64] `json:"limit,omitzero"`
 
 	Offset Optional[float64] `json:"offset,omitzero"`
@@ -8271,13 +8358,13 @@ type BridgeMethodParamsTabsList struct {
 
 func (v BridgeMethodParamsTabsList) MarshalJSON() ([]byte, error) {
 	type alias BridgeMethodParamsTabsList
-	return marshalOpen(alias(v), v.Extra, []string{"limit", "offset"})
+	return marshalOpen(alias(v), v.Extra, []string{"query", "limit", "offset"})
 }
 
 func (v *BridgeMethodParamsTabsList) UnmarshalJSON(data []byte) error {
 	type alias BridgeMethodParamsTabsList
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"limit", "offset"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"query", "limit", "offset"})
 	if err != nil {
 		return err
 	}

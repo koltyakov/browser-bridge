@@ -98,6 +98,17 @@ test('scoped outline token budgets preserve complete metadata and whole refs or 
   }
 });
 
+test('an oversized filtered tab list cannot report partial matches as complete', () => {
+  const response = successResponse('tab-budget', {
+    filtered: true,
+    tabs: [{ tabId: 1, url: `https://example.com/${'a'.repeat(500)}` }],
+  });
+  const small = enforceTokenBudget('tabs.list', response, 20);
+  assert.equal(small.ok, false);
+  assert.equal(small.error.code, 'RESULT_TOO_LARGE');
+  assert.equal(enforceTokenBudget('tabs.list', response, 200).ok, true);
+});
+
 test('background helpers normalize runtime errors', () => {
   assert.equal(normalizeRuntimeErrorMessage('No tab with id: 7.'), 'TAB_MISMATCH');
   assert.equal(normalizeRuntimeErrorMessage('Error: No tab with id: 7.'), 'TAB_MISMATCH');

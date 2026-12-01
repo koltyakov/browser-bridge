@@ -162,7 +162,7 @@ const BRIDGE_METHOD_DESCRIPTIONS: Readonly<Record<import('./types.js').BridgeMet
     'protocol.capabilities':
       'Read advisory eligibility for up to 32 calls in the selected tab, execution mode, frame and current grant. Never grants access, activates tabs, attaches a debugger or dispatches the requested calls. Dispatch checks still apply.',
     'tabs.list':
-      'List tabs in the enabled window. Agent-facing discovery defaults to 30 tabs; follow pagination.nextOffset until null before concluding a requested URL is not open.',
+      'Find tabs in the enabled window by case-insensitive title or URL substring (query). Pagination counts only matches; keep query when following pagination.nextOffset.',
     'tabs.create':
       "Create a background tab in the enabled window. Set active:true when the current active tab is in use for this task, or at the user's request or with their permission.",
     'tabs.close': 'Close a tab in the enabled window.',
@@ -238,7 +238,7 @@ const BRIDGE_METHOD_DESCRIPTIONS: Readonly<Record<import('./types.js').BridgeMet
     'input.touch':
       'Press one or more touch points at the same time (chords, multi-finger taps, swipes, pinches) through DOM or optional CDP touch input.',
     'input.perform':
-      'Run known input, wait, and bounded read steps in order inside the browser. Optional outcomes verify DOM, URL, and fresh fetch/XHR response conditions; network capture arms before steps. Use returnLastResult for final evidence. Never blindly replay a partial or unverified flow.',
+      'Run ordered actions and reads in one tab. {method:"capture",as:"state",selector:"#state",until:"expected"} waits for equals or a choose case. match defaults to normalized. {method:"choose",from:"state",cases:{"Draft":{method:"click",selector:"#review"}}} runs one matching step; unknown values stop. Use outcomes to verify, returnLastResult for the final read. Never replay partial flows.',
     'input.scroll_into_view': 'Scroll an element into the visible viewport.',
     'screenshot.capture_region': 'Capture a screenshot of a viewport region.',
     'screenshot.capture_element': 'Capture a screenshot of one element.',
@@ -361,7 +361,13 @@ export const BRIDGE_METHOD_REGISTRY: Readonly<
   ),
   'daemon.metrics': createRegistryEntry('daemon.metrics', 'system', false, [], 'trivial'),
   // tabs - trivial
-  'tabs.list': createRegistryEntry('tabs.list', 'tabs', false, ['limit', 'offset'], 'trivial'),
+  'tabs.list': createRegistryEntry(
+    'tabs.list',
+    'tabs',
+    false,
+    ['query', 'limit', 'offset'],
+    'trivial'
+  ),
   'tabs.create': createRegistryEntry(
     'tabs.create',
     'tabs',

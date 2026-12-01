@@ -21,7 +21,7 @@ Browser Bridge reads and drives the tabs the user already has open in Chrome thr
 ## Start and route
 
 1. Check readiness: MCP `browser_call` method `health.ping`; CLI `bbx status`. Stop if no extension is connected (`bbx doctor` explains why).
-2. Find the tab: `tabs.list` (paged by 30; follow `pagination.nextOffset`). Reuse its `tabId`, plus `extensionId` when several profiles are connected and `destinationId` (`--remote <name>`) for a remote browser, on every call and every batch item.
+2. Find a known tab with `tabs.list {"query":"title or URL substring"}`. Keep `query` when following `pagination.nextOffset`. Reuse its `tabId`, plus `extensionId` when several profiles are connected and `destinationId` (`--remote <name>`) for a remote browser, on every call and every batch item.
 3. Work in existing tabs. Open one with `tabs.create` only when the user asks or the task needs a fresh page. New tabs open in the background.
 4. Keep working in the target tab when the user switches tabs; background reads, input, navigation, and screenshots work. Activate a tab only when you opened it and the active tab is also yours, or with the user's permission.
 5. If window access is off, call `access.request` once, ask the user to click **Enable** in the Browser Bridge popup or side panel, then retry once. `ACCESS_DENIED` with `details.reason: "policy_setting_disabled"` is a user setting to change, never to bypass; `access.wait_for_change {revision, timeoutMs}` waits for it.
@@ -75,6 +75,8 @@ Run known steps in one `input.perform`; it stays inside the browser and needs no
 
 - Steps may also be written flat: `{"action": "fill", "target": {...}, "value": "..."}`. Allowed steps are input actions, `navigation.navigate`, `viewport.scroll`, waits, and `page.get_state`, `page.get_text`, `dom.query`, `dom.get_text`, DOM-outline reads. Steps after a navigating click see the new page.
 - `input.perform.outcomes` verifies DOM, URL, or fetch/XHR conditions in the same call; `OUTCOME_NOT_MET` means inspect, not retry.
+- Need values from several screens? Insert `{method:"capture",as:"state",selector:"#state"}` at the point each value is visible. Use `equals` to stop before the next write, or `{method:"choose",from:"state",cases:{"Draft":{method:"click",target:{label:"Review"}}}}` when the user has specified what to do in each case. Read `captures` from the response.
+- Capture defaults to normalized whitespace; `match:"exact"` restores byte-for-byte matching. Use `until:"changed"` for delayed updates. Older extensions reject `match`/`until`/`timeoutMs` in preflight (`INVALID_REQUEST`, no steps run); Go MCP accepts a missing `lastResult.case`.
 - Field methods: `input.fill {value}` (framework-safe), `input.type {text}` (keystrokes; types into the focused field when no target), `input.select_option {values | labels}` (visible option text works), `input.set_checked {checked}`, `input.press_key {key}`.
 - Click, key, check, select, and submitting fills return `effects` (URL change, dialogs, messages, focus, target state). Read them before taking another snapshot, but wait for a specific outcome before claiming success.
 - Navigate a tab with `navigation.navigate {url}`; `page.wait_for_load_state {url, urlMatch}` waits for a client-side route.

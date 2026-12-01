@@ -449,6 +449,23 @@ export function enforceTokenBudget(
     };
   }
 
+  if (
+    method === 'tabs.list' &&
+    response.result &&
+    typeof response.result === 'object' &&
+    'filtered' in response.result &&
+    response.result.filtered === true
+  ) {
+    // Dropping rows here would let discovery report an incomplete match count.
+    return createFailure(
+      response.id,
+      ERROR_CODES.RESULT_TOO_LARGE,
+      'Matching tabs exceed the token budget. Narrow the query, request a smaller page from one profile, or increase the budget.',
+      { method },
+      { ...response.meta, method, budget_applied: true, budget_truncated: true }
+    );
+  }
+
   if (method === 'input.perform') {
     // Progress, failures, timing, and verified outcomes describe completed
     // mutations. Never slice them or tell a caller to repeat the sequence.

@@ -171,7 +171,8 @@ func newRequest(method string, params, meta object, tab int64) object {
 // A timed-out mutation is never retried. Connection errors after dispatch are
 // surfaced to the caller, who must inspect postconditions before acting again.
 func (c *client) request(ctx context.Context, request object) (object, error) {
-	if request.text("method") == "page.extract_content" {
+	method := request.text("method")
+	if method == "page.extract_content" {
 		response, err := extractContentRequest(ctx, request.object("params"), func(ctx context.Context, method string, params object) (object, error) {
 			meta := object{}
 			for key, entry := range request.object("meta") {
@@ -225,6 +226,11 @@ func (c *client) request(ctx context.Context, request object) (object, error) {
 	}
 	select {
 	case result := <-ch:
+		// Older extensions ignore unknown list parameters. Their page (even an
+		// empty page) cannot establish which tabs matched the requested query.
+		if method == "tabs.list" && request.object("params")["query"] != nil && result.response.boolean("ok") && !result.response.object("result").boolean("filtered") {
+			return failure(id, "INVALID_REQUEST", "This extension did not confirm tabs.list filtering. Update it or omit query and page through the tab list."), nil
+		}
 		return result.response, result.err
 	case <-ctx.Done():
 		if !c.supportsCancellation {

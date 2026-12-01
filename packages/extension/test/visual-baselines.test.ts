@@ -155,6 +155,19 @@ function visualHarness(changeOnLastSample: boolean = false) {
   return { deps, commands };
 }
 
+test('baseline creation and comparison capture only within the viewport', async () => {
+  const { deps, commands } = visualHarness();
+  for (const method of ['screenshot.baseline.create', 'screenshot.baseline.compare']) {
+    await captureVisualBaseline(target, method, { selector: '#card' }, deps, 'viewport-only');
+  }
+  assert.deepEqual(
+    commands
+      .filter(({ method }) => method === 'Page.captureScreenshot')
+      .map(({ params }) => params?.captureBeyondViewport),
+    [false, false]
+  );
+});
+
 test('visual capture is lossless, scoped and uses document identity, not tab focus', async () => {
   const harness = visualHarness();
   const result = await captureVisualBaseline(

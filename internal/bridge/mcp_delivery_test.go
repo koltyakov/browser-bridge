@@ -80,6 +80,28 @@ func TestMCPPerformShapesFinalReadLikeStandaloneCall(t *testing.T) {
 	}
 }
 
+func TestMCPPerformShapesChosenReadWithItsOwnBudget(t *testing.T) {
+	text := strings.Repeat("a", 800)
+	for _, tc := range []struct{ name, capture, match, caseField string }{
+		{"exact", "Draft", "exact", `"case":"Draft",`},
+		{"caseInsensitive", "DRAFT", "caseInsensitive", `"case":"Draft",`},
+		{"legacy", "Draft", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := object{"method": value("capture"), "as": value("status"), "selector": value("#status")}
+			if tc.match != "" {
+				capture["match"] = value(tc.match)
+			}
+			result := compactionFixture(t, `{"captures":{"status":"`+tc.capture+`"},"performed":true,"completed":2,"total":2,"lastResult":{`+tc.caseField+`"index":1,"method":"dom.get_text","truncated":false,"result":{"value":"`+text+`","length":800,"truncated":false}}}`)
+			params := compactionFixture(t, `{"steps":[`+string(value(capture))+`,{"type":"choose","params":{"from":"status","cases":{"Draft":{"method":"dom.get_text","selector":"#draft","textBudget":800},"Returned":{"method":"dom.get_text","params":{"selector":"#other","textBudget":4}}}}}],"returnLastResult":true}`)
+			evidence := mcpResponse(success("p", result), "input.perform", params).object("structuredContent").object("evidence")
+			if got := evidence.object("lastResult").object("result").text("text"); got != text {
+				t.Fatalf("chosen read returned %d of 800 requested characters", len(got))
+			}
+		})
+	}
+}
+
 func TestMCPNetworkEvidenceOmitsIdleCounters(t *testing.T) {
 	result := compactionFixture(t, `{"entries":[],"count":0,"total":0,"filteredTotal":0,"dropped":0,"abandoned":0,"inflight":0,"ownershipHeld":false,"armed":true,"source":"fetch-xhr","captureState":"instrumented","truncated":false}`)
 	evidence := mcpResponse(success("n", result), "page.get_network", object{}).object("structuredContent")["evidence"]

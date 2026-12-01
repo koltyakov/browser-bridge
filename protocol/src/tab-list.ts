@@ -4,6 +4,7 @@ export type TabPagination = import('./types.js').TabPagination;
 
 /** Preserve unpaged raw listings, while allowing bounded pages when requested. */
 export function normalizeTabListParams(params: Record<string, unknown>): {
+  query?: string;
   offset: number;
   limit: number | null;
 } {
@@ -25,7 +26,14 @@ export function normalizeTabListParams(params: Record<string, unknown>): {
       'tabs.list limit must be an integer from 1 to 100.'
     );
   }
-  return { offset, limit };
+  if (params.query === undefined) return { offset, limit };
+  if (typeof params.query !== 'string' || !params.query.trim() || params.query.length > 2048) {
+    throw new BridgeError(
+      ERROR_CODES.INVALID_REQUEST,
+      'tabs.list query must be a nonblank string of at most 2048 characters.'
+    );
+  }
+  return { offset, limit, query: params.query.trim().toLowerCase() };
 }
 
 export function describeTabPage(
@@ -59,8 +67,13 @@ export function paginateTabList<T>(
   return { tabs: page, pagination: describeTabPage(tabs.length, page.length, offset) };
 }
 
-export function describeTabList(page: TabPagination): string {
+/** A filtered page counts only matches; its next page needs the same query. */
+export function describeTabList(page: TabPagination, filtered = false): string {
+  const noun = filtered ? 'matching tab(s)' : 'tab(s)';
+  const next = filtered
+    ? 'Keep the same query and use tabs.list with limit and offset to retrieve another page.'
+    : 'Use tabs.list with limit and offset to retrieve another page.';
   return page.truncated
-    ? `Bridge listed ${page.totalCount} tab(s); showing ${page.returnedCount} at offset ${page.offset}, ${page.omittedCount} omitted. Use tabs.list with limit and offset to retrieve another page.`
-    : `Bridge listed ${page.totalCount} tab(s).`;
+    ? `Bridge listed ${page.totalCount} ${noun}; showing ${page.returnedCount} at offset ${page.offset}, ${page.omittedCount} omitted. ${next}`
+    : `Bridge listed ${page.totalCount} ${noun}.`;
 }

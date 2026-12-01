@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { ERROR_CODES } from '../../../protocol/src/index.js';
+import { enforceTokenBudget } from '../src/background-helpers.js';
 import { handleCreateTab, handleListTabs } from '../src/background-tabs.js';
 import { makeRequest } from '../../../tests/_helpers/protocolFactories.ts';
 
@@ -156,6 +157,86 @@ test('handleListTabs returns requested pages with explicit omission metadata', a
   assert.equal(result.tabs[0].tabId, 11);
   assert.equal(result.pagination.totalCount, 30);
   assert.equal(result.pagination.nextOffset, 22);
+});
+
+test('tab search matches granted titles and URLs before ranking, counting and paging', async () => {
+  const tabs = [
+    createChromeTab({ id: 1, title: 'Notes [v2]', url: 'about:blank' }),
+    createChromeTab({ id: 2, title: 'Hidden [v2]', url: 'about:blank' }),
+    createChromeTab({ id: 3, url: 'https://example.com/[V2]', active: true }),
+  ];
+  const search = async (query: string, paging: { offset?: number; limit?: number } = {}) => {
+    const response = await handleListTabs(
+      makeRequest('tabs.list', { params: { query, ...paging } }),
+      {
+        enabledWindow: { windowId: 1, tabId: 1, enabledAt: 7 },
+        aiCreatedTabs: { '3': { windowId: 1, enabledAt: 7 } },
+      },
+      { queryTabs: async () => tabs },
+      ACCESS_DENIED_WINDOW_OFF
+    );
+    assert.equal(response.ok, true);
+    return response.result as {
+      filtered: boolean;
+      tabs: { tabId: number }[];
+      pagination?: { totalCount: number; nextOffset: number | null };
+    };
+  };
+  const raw = await search(' [v2] ');
+  assert.equal(raw.filtered, true);
+  assert.deepEqual(
+    raw.tabs.map((tab) => tab.tabId),
+    [1, 3]
+  );
+  assert.equal(raw.pagination, undefined);
+  const first = await search('[V2]', { limit: 1 });
+  assert.deepEqual(
+    first.tabs.map((tab) => tab.tabId),
+    [3]
+  );
+  assert.equal(first.pagination?.totalCount, 2);
+  assert.equal(first.pagination?.nextOffset, 1);
+  const last = await search('[V2]', { offset: 1 });
+  assert.deepEqual(
+    last.tabs.map((tab) => tab.tabId),
+    [1]
+  );
+  assert.equal(last.pagination?.nextOffset, null);
+  assert.deepEqual((await search('Hidden')).tabs, []);
+});
+
+test('paging a broad tab search fits a budget that rejects all matches', async () => {
+  const tabs = Array.from({ length: 250 }, (_, index) =>
+    createChromeTab({ id: index + 1, url: `https://example.com/${index}` })
+  );
+  const search = async (paging: { limit?: number }) => {
+    const response = await handleListTabs(
+      makeRequest('tabs.list', { params: { query: 'https', ...paging } }),
+      { enabledWindow: { windowId: 1 } },
+      { queryTabs: async () => tabs },
+      ACCESS_DENIED_WINDOW_OFF
+    );
+    return enforceTokenBudget('tabs.list', response, 500);
+  };
+  const all = await search({});
+  assert.equal(all.ok, false);
+  assert.equal(all.error.code, ERROR_CODES.RESULT_TOO_LARGE);
+
+  const page = await search({ limit: 5 });
+  assert.equal(page.ok, true);
+  const result = page.result as {
+    filtered: boolean;
+    tabs: { tabId: number }[];
+    pagination: { totalCount: number; nextOffset: number };
+  };
+  assert.equal(result.filtered, true);
+  assert.deepEqual(
+    result.tabs.map((tab) => tab.tabId),
+    [1, 2, 3, 4, 5]
+  );
+  assert.equal(result.pagination.totalCount, 250);
+  assert.equal(result.pagination.nextOffset, 5);
+  assert.equal(page.meta?.budget_truncated, false);
 });
 
 test('handleCreateTab normalizes the request and creates the tab inside the enabled window', async () => {

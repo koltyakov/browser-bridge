@@ -1,13 +1,16 @@
 import {
   BridgeError,
+  captureComparisonText,
   createFailure,
   createSuccess,
   ERROR_CODES,
   getUtf8ByteLength,
   MAX_PERFORM_RESULT_BYTES,
+  MAX_PERFORM_CAPTURE_CHARS,
   normalizeInputPerformParams,
   normalizeWaitForLoadStateParams,
   serializeJsonPayload,
+  storedCaptureText,
 } from '../../../protocol/src/index.js';
 import { requestLifetimes } from './background-request-lifetime.js';
 import { armPerformOutcomes } from './background-outcomes.js';
@@ -19,6 +22,7 @@ export type NormalizedPerformStep = import('../../../protocol/src/types.js').Nor
 export type PerformResult = import('../../../protocol/src/types.js').PerformResult;
 export type PerformStepFailure = import('../../../protocol/src/types.js').PerformStepFailure;
 export type PerformLastResult = import('../../../protocol/src/types.js').PerformLastResult;
+type CaptureParams = import('../../../protocol/src/types.js').NormalizedPerformCaptureParams;
 
 export type PerformDependencies = {
   captureAccess?: () => () => void;
@@ -77,6 +81,112 @@ const SETTLE_RETRY_CODES = new Set<string>([
 /** How long a step after an action keeps waiting for its target. */
 const SETTLE_WAIT_MS = 5_000;
 const SETTLE_POLL_MS = 150;
+const CAPTURE_POLL_MS = 100;
+
+function captureReadParams(capture: CaptureParams) {
+  return { target: capture.target, textBudget: MAX_PERFORM_CAPTURE_CHARS };
+}
+
+function completeCaptureText(response: BridgeResponse): string | null {
+  const text = response.result as { value?: unknown; length?: number; truncated?: boolean } | null;
+  return response.ok &&
+    typeof text?.value === 'string' &&
+    text.truncated === false &&
+    text.length === text.value.length &&
+    text.length <= MAX_PERFORM_CAPTURE_CHARS &&
+    !response.meta?.budget_truncated
+    ? text.value
+    : null;
+}
+
+function captureCondition(
+  capture: CaptureParams,
+  steps: NormalizedPerformStep[],
+  baseline: string | null
+): (observed: string) => boolean {
+  if (capture.until === 'changed') return (observed) => observed !== baseline;
+  if (capture.until !== 'expected') return (observed) => observed !== '';
+  const expected = new Set<string>();
+  if (capture.equals !== undefined)
+    expected.add(captureComparisonText(capture.equals, capture.match));
+  for (const step of steps) {
+    if (step.method === 'choose' && step.params.from === capture.as) {
+      for (const key of Object.keys(step.params.cases))
+        expected.add(captureComparisonText(key, capture.match));
+    }
+  }
+  return (observed) => expected.has(observed);
+}
+
+async function waitForCapture(
+  capture: CaptureParams,
+  matches: (observed: string) => boolean,
+  {
+    deadline,
+    now,
+    sleep,
+    read,
+    settle,
+    id,
+  }: {
+    deadline: number;
+    now: () => number;
+    sleep: (ms: number) => Promise<void>;
+    read: (suffix: string) => Promise<BridgeResponse>;
+    settle: () => Promise<void>;
+    id: string;
+  }
+): Promise<BridgeResponse> {
+  let observed: string | null = null;
+  const timeout = () =>
+    createFailure(
+      id,
+      ERROR_CODES.TIMEOUT,
+      `Capture "${capture.as}" timed out waiting for ${capture.until}.`,
+      { as: capture.as, until: capture.until, timeoutMs: capture.timeoutMs, observed }
+    );
+  let expired = false;
+  async function poll() {
+    await settle();
+    for (let attempt = 0; !expired && now() < deadline; attempt++) {
+      const response = await read(attempt ? `:poll${attempt}` : '');
+      if (expired) break;
+      if (response.ok) {
+        const text = completeCaptureText(response);
+        if (text === null) return response; // Caller reports RESULT_TRUNCATED.
+        observed = captureComparisonText(text, capture.match);
+        if (now() <= deadline && matches(observed)) return response;
+      } else if (SETTLE_RETRY_CODES.has(response.error.code)) {
+        observed = null;
+      } else {
+        if (response.error.code === ERROR_CODES.TIMEOUT && now() >= deadline) break;
+        return response;
+      }
+      const remaining = deadline - now();
+      if (remaining <= 0) break;
+      await sleep(Math.min(CAPTURE_POLL_MS, remaining));
+    }
+    return timeout();
+  }
+  // A suspended content script can leave even a single read unanswered.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      poll(),
+      new Promise<BridgeResponse>((resolve) => {
+        timer = setTimeout(
+          () => {
+            expired = true;
+            resolve(timeout());
+          },
+          Math.max(0, deadline - now())
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -117,6 +227,11 @@ export async function executeInputPerform(
   const startedAtMs: number[] = [];
 
   const failures: PerformStepFailure[] = [];
+  const captures = new Map<string, string>();
+  const captureMatches = new Map<string, CaptureParams['match']>();
+  let baseline: string | null = null;
+  const capturedEvidence = () => (captures.size ? { captures: Object.fromEntries(captures) } : {});
+  let previousMethod = '';
 
   let lastResult: PerformLastResult | undefined;
   let lastCompletedResult: PerformLastResult | undefined;
@@ -136,6 +251,7 @@ export async function executeInputPerform(
         total,
         elapsedMs: Math.round(now() - startedAt),
         startedAtMs,
+        ...capturedEvidence(),
         ...(failedStep ? { failedStep } : {}),
         ...(failures.length ? { failures } : {}),
         ...(lastCompletedResult ? { lastResult: lastCompletedResult } : {}),
@@ -172,7 +288,8 @@ export async function executeInputPerform(
       )
     : null;
   try {
-    for (const [index, step] of params.steps.entries()) {
+    for (const [index, planned] of params.steps.entries()) {
+      let step = planned;
       const timeout = () =>
         fail(
           ERROR_CODES.TIMEOUT,
@@ -196,7 +313,51 @@ export async function executeInputPerform(
       }
       startedAtMs.push(Math.round(stepStartedAt - startedAt));
 
-      const dispatchStep = (method: string, stepParams: Record<string, unknown>, suffix = '') => {
+      const stopStep = (code: ErrorCode, message: string) =>
+        fail(code, message, { index, method: planned.method, code, message });
+      let caseKey: string | undefined;
+      if (planned.method === 'choose') {
+        const { from: name, cases } = planned.params;
+        const observed = captures.get(name);
+        const match = captureMatches.get(name);
+        if (observed !== undefined && match) {
+          const comparison = captureComparisonText(observed, match);
+          caseKey = Object.keys(cases).find(
+            (key) => captureComparisonText(key, match) === comparison
+          );
+        }
+        if (caseKey === undefined) {
+          return stopStep(
+            ERROR_CODES.OUTCOME_NOT_MET,
+            `No case matched capture "${name}" at step ${index}. No branch ran.`
+          );
+        }
+        step = cases[caseKey];
+      } else if (planned.method === 'capture') {
+        step = {
+          ...planned,
+          method: 'dom.get_text',
+          params: captureReadParams(planned.params),
+        };
+      }
+
+      const waiting = planned.method === 'capture' && planned.params.until ? planned.params : null;
+      const stepDeadline =
+        waiting?.timeoutMs !== undefined
+          ? Math.min(deadline, stepStartedAt + waiting.timeoutMs)
+          : deadline;
+      const dispatchStep = async (
+        method: string,
+        stepParams: Record<string, unknown>,
+        suffix = ''
+      ) => {
+        try {
+          assertAccess();
+        } catch (error) {
+          if (error instanceof BridgeError)
+            return createFailure(request.id, error.code, error.message);
+          throw error;
+        }
         const startedMs = now();
         return dependencies.dispatch({
           id: `${request.id}#${index}${suffix}`,
@@ -207,12 +368,12 @@ export async function executeInputPerform(
             ...request.meta,
             deadline_ms: Math.min(
               typeof request.meta?.deadline_ms === 'number' ? request.meta.deadline_ms : Infinity,
-              Date.now() + Math.max(0, deadline - startedMs)
+              Date.now() + Math.max(0, stepDeadline - startedMs)
             ),
           },
         });
       };
-      const followsAction = index > 0 && ACTION_STEP_METHODS.has(params.steps[index - 1].method);
+      const followsAction = ACTION_STEP_METHODS.has(previousMethod);
       // A read right after an action that started a navigation, such as a
       // submit click, must observe the next document rather than the old one.
       const settleNavigation = async (): Promise<boolean> => {
@@ -220,26 +381,55 @@ export async function executeInputPerform(
         let status = await dependencies.getTabStatus(target.tabId).catch(() => undefined);
         // A submit's navigation can start a few milliseconds after the click
         // returns, while the old document still reads complete. Look again.
-        if (status !== 'loading' && NAVIGATING_STEP_METHODS.has(params.steps[index - 1].method)) {
-          await new Promise((resolve) => setTimeout(resolve, NAVIGATION_ARMING_MS));
+        if (status !== 'loading' && NAVIGATING_STEP_METHODS.has(previousMethod)) {
+          await sleep(Math.min(NAVIGATION_ARMING_MS, Math.max(0, stepDeadline - now())));
           status = await dependencies.getTabStatus(target.tabId).catch(() => undefined);
         }
-        if (status !== 'loading') return false;
+        if (status !== 'loading' || now() >= stepDeadline) return false;
         await dispatchStep(
           'page.wait_for_load_state',
-          { ...normalizeWaitForLoadStateParams({ timeoutMs: Math.max(500, deadline - now()) }) },
+          { ...normalizeWaitForLoadStateParams({ timeoutMs: stepDeadline - now() }) },
           ':load'
         );
         return true;
       };
-      if (followsAction && READ_STEP_METHODS.has(step.method)) await settleNavigation();
+      const settleBeforeRead = async () => {
+        if (followsAction && READ_STEP_METHODS.has(step.method)) await settleNavigation();
+      };
+      if (!waiting) await settleBeforeRead();
 
-      let response = await dispatchStep(
-        step.method,
-        capStepTimeout(step, deadline - stepStartedAt)
-      );
-      let failure = getStepFailure(response, step, index);
-      if (failure && followsAction && SETTLE_RETRY_CODES.has(failure.code)) {
+      const next = params.steps[index + 1];
+      const runStep = async (suffix = '') => {
+        if (next?.method === 'capture' && next.params.until === 'changed') {
+          const before = await dispatchStep(
+            'dom.get_text',
+            captureReadParams(next.params),
+            `${suffix}:baseline`
+          );
+          const text = completeCaptureText(before);
+          baseline = text === null ? null : captureComparisonText(text, next.params.match);
+          if (now() >= deadline)
+            return createFailure(
+              request.id,
+              ERROR_CODES.TIMEOUT,
+              'Sequence deadline elapsed during the capture baseline read.'
+            );
+        }
+        return dispatchStep(step.method, capStepTimeout(step, deadline - now()), suffix);
+      };
+
+      let response = waiting
+        ? await waitForCapture(waiting, captureCondition(waiting, params.steps, baseline), {
+            deadline: stepDeadline,
+            now,
+            sleep,
+            read: (suffix) => dispatchStep(step.method, step.params, suffix),
+            settle: settleBeforeRead,
+            id: request.id,
+          })
+        : await runStep();
+      let failure = getStepFailure(response, waiting ? planned : step, index);
+      if (!waiting && failure && followsAction && SETTLE_RETRY_CODES.has(failure.code)) {
         if (READ_STEP_METHODS.has(step.method)) {
           // Reads do not auto-wait for their target: poll briefly, settling
           // any navigation first.
@@ -248,25 +438,42 @@ export async function executeInputPerform(
           while (failure && SETTLE_RETRY_CODES.has(failure.code) && now() < settleUntil) {
             if (!(await settleNavigation())) await sleep(SETTLE_POLL_MS);
             attempt += 1;
-            response = await dispatchStep(
-              step.method,
-              capStepTimeout(step, deadline - now()),
-              `:retry${attempt}`
-            );
+            response = await runStep(`:retry${attempt}`);
             failure = getStepFailure(response, step, index);
           }
         } else if (failure.code === ERROR_CODES.ELEMENT_NOT_FOUND && (await settleNavigation())) {
           // An action target already waited; retry once only on the document
           // the previous action navigated to. It was never dispatched.
-          response = await dispatchStep(
-            step.method,
-            capStepTimeout(step, deadline - now()),
-            ':retry1'
-          );
+          response = await runStep(':retry1');
           failure = getStepFailure(response, step, index);
         }
       }
+      previousMethod = step.method;
       if (!failure) {
+        if (planned.method === 'capture') {
+          const text = completeCaptureText(response);
+          if (text === null) {
+            return stopStep(
+              ERROR_CODES.RESULT_TRUNCATED,
+              `Capture at step ${index} requires complete text of at most ${MAX_PERFORM_CAPTURE_CHARS} characters. Narrow its target.`
+            );
+          }
+          const { as: name, match, equals } = planned.params;
+          captures.set(name, storedCaptureText(text, match));
+          captureMatches.set(name, match);
+          if (
+            equals !== undefined &&
+            captureComparisonText(text, match) !== captureComparisonText(equals, match)
+          ) {
+            return stopStep(
+              ERROR_CODES.OUTCOME_NOT_MET,
+              `Capture "${name}" did not equal its expected text at step ${index}.`
+            );
+          }
+          // returnLastResult refers to the named capture without repeating it.
+          response = createSuccess(response.id, { as: name });
+          step = planned;
+        }
         if (params.returnLastResult) {
           const byteLength = getUtf8ByteLength(serializeJsonPayload(response.result));
           lastCompletedResult =
@@ -285,6 +492,7 @@ export async function executeInputPerform(
                   truncated: true,
                   maxBytes: MAX_PERFORM_RESULT_BYTES,
                 };
+          if (caseKey !== undefined) lastCompletedResult.case = caseKey;
           if (index === total - 1) lastResult = lastCompletedResult;
         }
         continue;
@@ -292,7 +500,9 @@ export async function executeInputPerform(
       if (!params.continueOnError || failure.code === ERROR_CODES.DIALOG_BLOCKED) {
         return fail(
           failure.code as ErrorCode,
-          `Step ${index} (${step.method}) failed: ${failure.message}`,
+          // A waiting capture dispatches dom.get_text reads, but its failure
+          // names the planned capture step, as failedStep does.
+          `Step ${index} (${failure.method}) failed: ${failure.message}`,
           failure
         );
       }
@@ -332,6 +542,7 @@ export async function executeInputPerform(
       elapsedMs: Math.round(now() - startedAt),
       startedAtMs,
       failures,
+      ...capturedEvidence(),
       ...(lastResult ? { lastResult } : {}),
       ...(outcomes ? { verified: true, outcomes } : {}),
     };

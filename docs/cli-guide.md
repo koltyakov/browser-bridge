@@ -57,6 +57,13 @@ Use `bbx tabs` to preview tabs in the enabled window, then
 `bbx tab-activate <tabId>` to bring one of them to the foreground when the
 wrong tab is routed. The tab ID must be an integer from `bbx tabs` output.
 
+Use `bbx tabs 'release notes'` or `bbx call tabs.list '{"query":"example.com/docs"}'`
+to find a tab by a case-insensitive literal substring of its title or URL.
+Several words form one phrase, joined by single spaces: `bbx tabs ARVO SharePoint`
+does not match the title `ARVO | SharePoint`, because the words are not searched
+separately. Counts and offsets apply to matches only. Keep the same query on
+subsequent pages.
+
 The preview shows up to 30 tabs and reports total, returned, and omitted counts
 in `pagination`. MCP tab discovery also defaults to 30 tabs. Follow
 `pagination.nextOffset` until it is null before concluding a requested URL is
@@ -81,8 +88,11 @@ Browser/profile names work only when they uniquely match a connection. Tab IDs
 are profile-local, so `--tab` alone cannot select a profile. Ambiguous calls
 fail before reaching a page. Never disable unrelated windows to fix routing,
 and rediscover connection IDs after a reconnect. Unscoped MCP `tabs.list`
-discovers tabs across enabled profiles automatically; CLI calls require an
-explicit selector when more than one connection matches.
+discovers tabs across enabled profiles automatically. Its default page has up to
+30 matches, including in `browser_call` data mode. On a partial result, counts
+include only profiles that were listed successfully. Check the profile or
+destination errors before treating a missing match as evidence that a tab is
+closed. CLI calls require an explicit selector when more than one connection matches.
 
 Generated profile labels persist across browser restarts. Existing session labels
 are migrated automatically. Labels do not grant access, and connection IDs still
