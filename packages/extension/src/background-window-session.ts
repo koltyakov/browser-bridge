@@ -170,26 +170,32 @@ export function createWindowSessionController(
     });
   }
 
-  function clearEnabledWindowOnBrowserStartup(): Promise<void> {
+  async function clearEnabledWindowOnBrowserStartup(): Promise<void> {
     // Set synchronously so an overlapping update cannot restore an old grant.
     browserStarting = true;
-    return enqueueWindowTransition(async () => {
-      const access = state.enabledWindow;
-      state.enabledWindow = null;
-      deps.sendAccessUpdate(false);
-      await clearStoredEnabledWindow();
-      await syncEarlyConsoleCapture(false, chrome);
-      try {
-        if (access) {
-          deps.cancelNavigationWaitsForWindow(access.windowId);
-          await deps.clearWindowBridgeState(access.windowId, access);
+    try {
+      await enqueueWindowTransition(async () => {
+        const access = state.enabledWindow;
+        state.enabledWindow = null;
+        deps.sendAccessUpdate(false);
+        await clearStoredEnabledWindow();
+        await syncEarlyConsoleCapture(false, chrome);
+        try {
+          if (access) {
+            deps.cancelNavigationWaitsForWindow(access.windowId);
+            await deps.clearWindowBridgeState(access.windowId, access);
+          }
+        } finally {
+          await chrome.alarms.clear(KEEPALIVE_ALARM_NAME);
         }
-      } finally {
-        await chrome.alarms.clear(KEEPALIVE_ALARM_NAME);
-        await deps.refreshActionIndicators();
-        await deps.emitUiState();
-      }
-    });
+      });
+    } finally {
+      // onStartup can run before the startup restore is queued. UI state
+      // waits for that restore, which waits for this transition, so awaiting
+      // it inside the transition would block every bridge request forever.
+      await deps.refreshActionIndicators();
+      await deps.emitUiState();
+    }
   }
 
   async function primeEnabledWindowInstrumentation(): Promise<void> {
