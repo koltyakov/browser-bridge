@@ -229,6 +229,7 @@
         "settings": {
           "allowCreatingTabs": false,
           "allowClosingUserTabs": false,
+          "allowSwitchingActiveTabs": false,
           "closeAiTabsWhenDone": false,
           "allowOffDomainNavigation": false,
           "allowResponseBodyReads": false,
@@ -398,6 +399,7 @@
         "settings": {
           "allowCreatingTabs": false,
           "allowClosingUserTabs": false,
+          "allowSwitchingActiveTabs": false,
           "closeAiTabsWhenDone": false,
           "allowOffDomainNavigation": false,
           "allowResponseBodyReads": false,
@@ -494,6 +496,7 @@
       "settings": {
         "allowCreatingTabs": false,
         "allowClosingUserTabs": false,
+        "allowSwitchingActiveTabs": false,
         "closeAiTabsWhenDone": false,
         "allowOffDomainNavigation": false,
         "allowResponseBodyReads": false,
@@ -523,6 +526,7 @@
     "input": {
       "allowCreatingTabs": false,
       "allowClosingUserTabs": false,
+      "allowSwitchingActiveTabs": false,
       "closeAiTabsWhenDone": false,
       "allowOffDomainNavigation": false,
       "allowResponseBodyReads": false,
@@ -1045,6 +1049,7 @@
       "settings": {
         "allowCreatingTabs": false,
         "allowClosingUserTabs": false,
+        "allowSwitchingActiveTabs": false,
         "closeAiTabsWhenDone": false,
         "allowOffDomainNavigation": false,
         "allowResponseBodyReads": false,

@@ -29,6 +29,7 @@ function harness(overrides: Partial<CapabilityDependencies> = {}) {
       settings: {
         allowCreatingTabs: false,
         allowClosingUserTabs: false,
+        allowSwitchingActiveTabs: true,
         closeAiTabsWhenDone: true,
         allowOffDomainNavigation: false,
         allowResponseBodyReads: false,
@@ -36,6 +37,7 @@ function harness(overrides: Partial<CapabilityDependencies> = {}) {
       },
     }),
     ownsTab: () => false,
+    restoresFocus: () => false,
     debuggerReason: () => null,
     downloadsAvailable: true,
     ...overrides,
@@ -219,6 +221,45 @@ test('runtime policy settings distinguish AI-owned closes and off-domain navigat
   assert.equal(result.operations[3]?.reason, 'allowOffDomainNavigation_disabled');
   const denied = await harness().discover([{ method: 'tabs.close', params: { tabId: 7 } }]);
   assert.equal(denied.operations[0]?.reason, 'allowClosingUserTabs_disabled');
+});
+
+test('runtime policy settings distinguish user-tab activation from agent tabs', async () => {
+  const calls: RuntimeCapabilityCall[] = [
+    { method: 'tabs.activate', params: { tabId: 7 } },
+    { method: 'tabs.activate', params: { tabId: 8 } },
+    { method: 'tabs.activate' },
+  ];
+  const switchingOff = (overrides: Partial<CapabilityDependencies> = {}) => {
+    const h = harness(overrides);
+    const original = h.dependencies.settings;
+    h.dependencies.settings = () => ({
+      ...original(),
+      settings: { ...original().settings, allowSwitchingActiveTabs: false },
+    });
+    return h;
+  };
+  const inactive = { getTab: async () => ({ active: false, windowId: 2 }) };
+
+  const userTab = await switchingOff(inactive).discover(calls);
+  assert.deepEqual(
+    userTab.operations.map((op) => [op.status, op.reason]),
+    [
+      ['unavailable', 'allowSwitchingActiveTabs_disabled'],
+      ['unknown', 'different_target_requires_discovery'],
+      ['unknown', 'activate_target_required'],
+    ]
+  );
+  const agentTab = await switchingOff({ ...inactive, ownsTab: () => true }).discover(calls);
+  assert.equal(agentTab.operations[0]?.status, 'available');
+  const restore = await switchingOff({
+    ...inactive,
+    restoresFocus: (tabId) => tabId === 7,
+  }).discover([calls[0] as RuntimeCapabilityCall]);
+  assert.equal(restore.operations[0]?.status, 'available', 'switching back is allowed');
+  const alreadyActive = await switchingOff().discover([calls[0] as RuntimeCapabilityCall]);
+  assert.equal(alreadyActive.operations[0]?.status, 'available');
+  const allowed = await harness(inactive).discover([calls[0] as RuntimeCapabilityCall]);
+  assert.equal(allowed.operations[0]?.status, 'available');
 });
 
 test('gated sensitive sources report the sensitive data setting; storage sources do not', async () => {

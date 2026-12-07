@@ -195,6 +195,13 @@ soon as they finish with them. Whatever the setting, a tab an agent opened on it
 behind closes after 15 minutes without agent requests; active, pinned, and busy tabs stay open.
 A tab you ask an agent to open stays until you close it, and tabs you opened are never closed.
 
+Agents work in background tabs. They bring a tab to the front only when you ask or when a page
+needs it, such as an app that ignores input while hidden, and then switch back to the tab you
+were on. If you switch tabs yourself, they leave your choice alone. **Allow switching active
+tabs** is on by default. Turn it off to stop agents from bringing tabs you opened to the front;
+they can still switch to tabs they opened themselves, and back to the tab you were on if you
+haven't changed tabs since.
+
 ## 5. Use it
 
 **MCP mode** - tools are auto-discovered by the client. Just ask naturally:

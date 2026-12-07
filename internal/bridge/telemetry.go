@@ -375,9 +375,18 @@ func normalizeAccessSettingsSnapshot(source object) *protocol.AccessSettingsSnap
 			return nil
 		}
 	}
+	// Extensions older than the tab-switching gate always allow activation, so
+	// absence decodes as true. A present value must be boolean.
+	switching, hasSwitching := settings["allowSwitchingActiveTabs"]
+	if hasSwitching && !jsonBoolean(switching) {
+		return nil
+	}
 	var snapshot protocol.AccessSettingsSnapshot
 	if json.Unmarshal(value(source), &snapshot) != nil {
 		return nil
+	}
+	if !hasSwitching {
+		snapshot.Settings.AllowSwitchingActiveTabs = true
 	}
 	snapshot.Extra = nil
 	snapshot.Settings.Extra = nil

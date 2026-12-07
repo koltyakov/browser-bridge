@@ -550,6 +550,9 @@
         "allowClosingUserTabs": {
           "type": "boolean"
         },
+        "allowSwitchingActiveTabs": {
+          "type": "boolean"
+        },
         "closeAiTabsWhenDone": {
           "type": "boolean"
         },
@@ -566,6 +569,7 @@
       "required": [
         "allowCreatingTabs",
         "allowClosingUserTabs",
+        "allowSwitchingActiveTabs",
         "closeAiTabsWhenDone",
         "allowOffDomainNavigation",
         "allowResponseBodyReads",

@@ -23,7 +23,7 @@ Browser Bridge reads and drives the tabs the user already has open in Chrome thr
 1. Check readiness: MCP `browser_call` method `health.ping`; CLI `bbx status`. Stop if no extension is connected (`bbx doctor` explains why).
 2. Find a known tab with `tabs.list {"query":"title or URL substring"}`. Keep `query` when following `pagination.nextOffset`. Reuse its `tabId`, plus `extensionId` when several profiles are connected and `destinationId` (`--remote <name>`) for a remote browser, on every call and every batch item.
 3. Work in existing tabs. Open one with `tabs.create` only when the user asks or the task needs a fresh page. New tabs open in the background.
-4. Keep working in the target tab when the user switches tabs; background reads, input, navigation, and screenshots work. Activate a tab only when you opened it and the active tab is also yours, or with the user's permission.
+4. Keep working in the target tab when the user switches tabs; background reads, input, navigation, and screenshots work. Activate a tab only when the user asks or the page truly needs focus (for example, an SPA ignores background input). Note the active tab first and switch back when done; if the user changes tabs, respect their choice. See [tab focus](references/access-and-recovery.md#tab-focus).
 5. If window access is off, call `access.request` once, ask the user to click **Enable** in the Browser Bridge popup or side panel, then retry once. `ACCESS_DENIED` with `details.reason: "policy_setting_disabled"` is a user setting to change, never to bypass; `access.wait_for_change {revision, timeoutMs}` waits for it.
 
 ## Read, cheapest first

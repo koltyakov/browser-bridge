@@ -34,6 +34,8 @@ export type CapabilityDependencies = {
   probeFrame: (tabId: number, frameId: number) => Promise<CapabilityProbe>;
   settings: () => AccessSettingsSnapshot;
   ownsTab: (tabId: number) => boolean;
+  /** Whether activating tabId would switch back from this agent's own focus switch. */
+  restoresFocus: (tabId: number) => boolean;
   debuggerReason: (tabId: number) => string | null;
   downloadsAvailable: boolean;
 };
@@ -217,6 +219,12 @@ export async function discoverRuntimeCapabilities(
       if (args.tabId !== tab.tabId) return answer('unknown', 'different_target_requires_discovery');
       if (!dependencies.ownsTab(args.tabId))
         return answer('unavailable', 'allowClosingUserTabs_disabled');
+    }
+    if (method === 'tabs.activate' && !settings.settings.allowSwitchingActiveTabs) {
+      if (typeof args.tabId !== 'number') return answer('unknown', 'activate_target_required');
+      if (args.tabId !== tab.tabId) return answer('unknown', 'different_target_requires_discovery');
+      if (!active && !dependencies.ownsTab(args.tabId) && !dependencies.restoresFocus(args.tabId))
+        return answer('unavailable', 'allowSwitchingActiveTabs_disabled');
     }
     if (method === 'sensitive.read' && isGatedSensitiveSource(args.source)) {
       if (args.source !== 'response_body' && args.source !== 'indexeddb')

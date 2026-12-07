@@ -4,7 +4,7 @@ Load when access is denied by a setting, several browser profiles are connected,
 
 ## Access settings
 
-The side panel can grant access to just one tab and control tab creation, user-tab closing, direct cross-domain navigation, closing AI-created tabs when access ends, and reading response bodies. These settings take effect on new Bridge commands without reconnecting. Work already dispatched may finish. They are Bridge-command policies, not a browser-wide firewall for page scripts, link clicks, or redirects.
+The side panel can grant access to just one tab and control tab creation, user-tab closing, switching to user tabs, direct cross-domain navigation, closing AI-created tabs when access ends, and reading response bodies. These settings take effect on new Bridge commands without reconnecting. Work already dispatched may finish. They are Bridge-command policies, not a browser-wide firewall for page scripts, link clicks, or redirects.
 
 New tabs opened from an authorized tab inherit its tab-only access within the same window. This also applies to links opened from those new tabs. Unrelated tabs remain outside the grant, and linked user tabs are not AI-owned or automatically closed when access ends. Group membership alone never grants access.
 
@@ -48,7 +48,7 @@ Browser Bridge access is window-scoped. The user turns it on once for the curren
 
 ### Settings and profiles (summary)
 
-The side panel can limit access to one tab and disable tab creation, user-tab closing, or cross-domain navigation. A denied policy returns `ACCESS_DENIED` with `details.reason=policy_setting_disabled` and `dispatched:false`: ask the user to change the setting instead of re-requesting access or bypassing it. With several profiles connected, pass the `extensionId` and `tabId` from `tabs.list` on every call; `TAB_MISMATCH` with `reason: ambiguous_browser_target` means pick one connection. Never disable unrelated windows to fix routing. Details: [access and recovery](#access-settings).
+The side panel can limit access to one tab and disable tab creation, user-tab closing, switching to user tabs, or cross-domain navigation. A denied policy returns `ACCESS_DENIED` with `details.reason=policy_setting_disabled` and `dispatched:false`: ask the user to change the setting instead of re-requesting access or bypassing it. With several profiles connected, pass the `extensionId` and `tabId` from `tabs.list` on every call; `TAB_MISMATCH` with `reason: ambiguous_browser_target` means pick one connection. Never disable unrelated windows to fix routing. Details: [access and recovery](#access-settings).
 
 To request access, call `access.request` (via `bbx access-request`, `browser_access` MCP tool, or `bbx call access.request`). This surfaces an Enable cue in the extension popup/side panel for the focused window.
 
@@ -73,11 +73,24 @@ After access is enabled:
 
 ### Tab focus
 
-Switching to a tab you opened for the current task needs no new permission while the currently active tab is also one you are using for that task. Check `tabs.list` active state before switching. Track tabs you opened from your own `tabs.create` results; `working:true` identifies the routed tab, not ownership or foreground focus.
+Work in background tabs. Targeting a tab with `tabId` never activates it, and new tabs open in the background. Activate a tab (`tabs.activate`, `tabs.create` with `active:true`, or an equivalent focus API) only when:
 
-If the user has switched to their own tab, continue in the background. Activate only at their request or with their permission. If something cannot work while the target tab is inactive, explain why and ask whether you may activate it. A timeout alone does not establish that activation is needed. Permission for one activation does not allow repeatedly taking focus back after the user switches away.
+- the user asks you to bring a tab forward or open one in front, or
+- the step actually needs the tab in front. For example, an SPA ignores or reverts input while hidden, or native input fails with `inactive_native_keyboard_target` or `inactive_native_pointer_target` and DOM input cannot do the step. Try background options first. A timeout or a different `active_tab_id` alone does not show that focus is needed.
 
-These rules apply to `tabs.activate`, `active:true` on creation, and equivalent focus APIs. New tabs open in the background by default.
+When you switch for a step that needs focus:
+
+1. Note the tab that is active now; `tabs.list` marks it `active: true`.
+2. Do only the work that needs the foreground, then switch back to that tab with `tabs.activate`. Switch back before closing a tab you brought forward.
+3. Before switching back, check `tabs.list` again. If the active tab is no longer the one you brought forward, the user has moved; leave focus where they put it.
+
+When the user asked to see a tab, leave it in front.
+
+If the user switches tabs while you work, respect it: continue in the background and do not take focus back. If the remaining step cannot run in the background, tell the user what it needs instead of switching again.
+
+Track tabs you opened from your own `tabs.create` results; `working:true` identifies the routed tab, not ownership or foreground focus.
+
+**Allow switching active tabs** (`allowSwitchingActiveTabs` in `health.ping` `accessSettings.settings`, on by default) decides whether you may bring the user's tabs forward at all. When it is off, `tabs.activate` on a background user tab returns a `policy_setting_disabled` denial. Tabs you created, `tabs.create` with `active:true`, and the tab that is already active are unaffected. You may also switch back to the tab that was active before your own switch, as long as the user has not changed tabs since; switching among your own tabs in between keeps that return. Any tab change by the user, even back to your tab, cancels it, as does an extension restart. When it is on, the rules above still decide when to switch.
 
 ## Error recovery
 

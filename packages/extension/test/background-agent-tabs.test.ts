@@ -206,7 +206,9 @@ test('all recent targets survive worker restarts and revisits without truncation
 /**
  * Two tabs in enabled window 7: the agent's page (81) and the user's mail (82).
  */
-async function loadTwoTabBackground(label: string) {
+async function loadTwoTabBackground(label: string, options: { emitActivated?: boolean } = {}) {
+  // Like Chrome, report activation while tabs.update/create is still pending.
+  let emitActivated: (tabId: number) => void = () => {};
   const tabs = new Map<number, chrome.tabs.Tab>([
     [81, { id: 81, index: 0, windowId: 7, active: true, title: 'App', url: 'https://app.test/' }],
     [
@@ -226,6 +228,7 @@ async function loadTwoTabBackground(label: string) {
           for (const existing of tabs.values()) existing.active = false;
         }
         tabs.set(tabId, tab);
+        if (tab.active) emitActivated(tabId);
         return { ...tab };
       },
       async update(tabId: number, properties: chrome.tabs.UpdateProperties) {
@@ -236,6 +239,7 @@ async function loadTwoTabBackground(label: string) {
           for (const existing of tabs.values()) existing.active = existing.id === tabId;
         }
         Object.assign(tab, properties);
+        if (properties.active) emitActivated(tabId);
         return { ...tab };
       },
       async query(queryInfo: chrome.tabs.QueryInfo = {}) {
@@ -271,10 +275,19 @@ async function loadTwoTabBackground(label: string) {
     enabledWindow: { windowId: number; title: string; enabledAt: number } | null;
   };
   state.enabledWindow = { windowId: 7, title: 'Enabled', enabledAt: Date.now() };
+  if (options.emitActivated) {
+    const onActivated = (
+      loaded.chrome as unknown as {
+        tabs: { onActivated: { dispatch: (...args: unknown[]) => void } };
+      }
+    ).tabs.onActivated;
+    emitActivated = (tabId) => onActivated.dispatch({ tabId, windowId: 7 });
+  }
 
-  /** @param {number} tabId */
+  /** The user brings a tab forward. */
   const activate = (tabId: number) => {
     for (const tab of tabs.values()) tab.active = tab.id === tabId;
+    emitActivated(tabId);
   };
   const remove = (tabId: number) => {
     tabs.delete(tabId);
@@ -481,6 +494,113 @@ test('tabs.activate moves the calling agent to the activated tab', async () => {
   assert.equal(tabs.get(82)?.active, true);
   assert.equal((await call(loaded, 'navigation.reload')).ok, true);
   assert.deepEqual(reloads, [81, 82]);
+});
+
+test('tabs.activate respects the switching setting for user tabs only', async () => {
+  const { loaded, tabs, updates } = await loadTwoTabBackground('agent-tabs-activate-policy');
+  const state = loaded.module.getStateForTest() as ExtensionState;
+  state.accessSettings.allowSwitchingActiveTabs = false;
+
+  const denied = await call(loaded, 'tabs.activate', { params: { tabId: 82 } });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.error?.code, 'ACCESS_DENIED');
+  const details = denied.error?.details as Record<string, unknown>;
+  assert.equal(details.reason, 'policy_setting_disabled');
+  assert.equal(details.setting, 'allowSwitchingActiveTabs');
+  assert.equal(details.dispatched, false);
+  assert.deepEqual(updates, [], 'a denied switch never touches the tab');
+  assert.equal(tabs.get(81)?.active, true);
+
+  // The user's current tab is already in front, so binding to it takes no focus.
+  assert.equal((await call(loaded, 'tabs.activate', { params: { tabId: 81 } })).ok, true);
+
+  const created = await call(loaded, 'tabs.create', { params: { url: 'https://app.test/next' } });
+  assert.equal(created.ok, true);
+  const createdTabId = (created.result as { tabId: number }).tabId;
+  assert.equal(tabs.get(createdTabId)?.active, false);
+  const switched = await call(loaded, 'tabs.activate', { params: { tabId: createdTabId } });
+  assert.equal(switched.ok, true, 'agents can still switch to tabs they created');
+  assert.equal(tabs.get(createdTabId)?.active, true);
+  assert.equal(tabs.get(82)?.active, false);
+});
+
+function assertSwitchingDenied(response: BridgeResponse, message: string) {
+  assert.equal(response.ok, false, message);
+  const details = response.error?.details as Record<string, unknown>;
+  assert.equal(details.reason, 'policy_setting_disabled', message);
+  assert.equal(details.setting, 'allowSwitchingActiveTabs', message);
+}
+
+test('with switching off, an agent can switch back to the tab it moved focus from', async () => {
+  const { loaded, tabs } = await loadTwoTabBackground('agent-tabs-focus-restore', {
+    emitActivated: true,
+  });
+  const state = loaded.module.getStateForTest() as ExtensionState;
+  state.accessSettings.allowSwitchingActiveTabs = false;
+  const session = 'focus-agent';
+
+  const first = await call(loaded, 'tabs.create', {
+    session,
+    params: { url: 'https://app.test/one', active: true },
+  });
+  assert.equal(first.ok, true);
+  const second = await call(loaded, 'tabs.create', {
+    session,
+    params: { url: 'https://app.test/two' },
+  });
+  assert.equal(second.ok, true);
+  const secondTabId = (second.result as { tabId: number }).tabId;
+  // Hopping between the agent's own tabs keeps tab 81 as the place to return to.
+  assert.equal(
+    (await call(loaded, 'tabs.activate', { session, params: { tabId: secondTabId } })).ok,
+    true
+  );
+
+  assertSwitchingDenied(
+    await call(loaded, 'tabs.activate', { session, params: { tabId: 82 } }),
+    'other user tabs stay restricted'
+  );
+  assertSwitchingDenied(
+    await call(loaded, 'tabs.activate', { session: 'other-agent', params: { tabId: 81 } }),
+    'another agent cannot use this switch'
+  );
+  assert.equal(tabs.get(secondTabId)?.active, true);
+
+  const restored = await call(loaded, 'tabs.activate', { session, params: { tabId: 81 } });
+  assert.equal(restored.ok, true);
+  assert.equal(tabs.get(81)?.active, true);
+
+  assertSwitchingDenied(
+    await call(loaded, 'tabs.activate', { session, params: { tabId: 82 } }),
+    'a restore does not open other user tabs'
+  );
+});
+
+test('with switching off, a user tab change cancels the switch back', async () => {
+  const {
+    loaded,
+    tabs,
+    activate: userActivates,
+  } = await loadTwoTabBackground('agent-tabs-focus-user-moved', { emitActivated: true });
+  const state = loaded.module.getStateForTest() as ExtensionState;
+  state.accessSettings.allowSwitchingActiveTabs = false;
+  const session = 'focus-agent';
+
+  const created = await call(loaded, 'tabs.create', {
+    session,
+    params: { url: 'https://app.test/one', active: true },
+  });
+  assert.equal(created.ok, true);
+  const agentTabId = (created.result as { tabId: number }).tabId;
+
+  // The user looks at another tab, then comes back to the agent's tab.
+  userActivates(82);
+  userActivates(agentTabId);
+  assertSwitchingDenied(
+    await call(loaded, 'tabs.activate', { session, params: { tabId: 81 } }),
+    'the user changed tabs after the agent switched'
+  );
+  assert.equal(tabs.get(agentTabId)?.active, true, 'focus stays where the user left it');
 });
 
 test('panel shows both targets for one alternating agent and stays scoped to its own tab', async () => {

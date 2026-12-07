@@ -102,6 +102,8 @@ export interface AccessRequestParams {
 export interface AccessSettings {
   allowCreatingTabs: boolean;
   allowClosingUserTabs: boolean;
+  /** Bring user tabs to the foreground. Agent-created tabs can always be activated. */
+  allowSwitchingActiveTabs: boolean;
   closeAiTabsWhenDone: boolean;
   allowOffDomainNavigation: boolean;
   /** Independent opt-ins for captured response bodies and IndexedDB record values. */

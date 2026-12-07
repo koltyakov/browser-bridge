@@ -111,9 +111,9 @@ Uses CDP device emulation - the page re-renders at the new size immediately.
 
 Always start with `tabs.list` to find an appropriate existing tab before considering `tabs.create`.
 
-Reads, input, navigation, and screenshots can target background tabs by `tabId`. New tabs open in the background by default. A tab you open for your own work is a scratch tab: when the user's "Close BBX tabs when done" setting is on (`closeAiTabsWhenDone` in `health.ping` `accessSettings.settings`, on by default), close it with `tabs.close` as soon as you finish the work it was for. Whatever the setting, BBX closes a tab you opened after 15 minutes without your calls to it, as cleanup for tabs left behind; pass `idleTtlMs` to `tabs.create` for another timeout (`300000` to `86400000`). When the user asks you to open a tab, they mean to keep it: pass `idleTtlMs: 0`, which BBX never closes, and do not close it yourself. The result echoes `idleTtlMs`. Idle cleanup leaves open a tab with a running request, that the user is viewing, or that the user pinned. Tabs the user opened are never closed, even ones you worked in; they leave the BBX tab group after 15 idle minutes. Switching to a tab you opened for this task needs no new permission while the active tab is also one you are using for this task. Check `tabs.list` active state before switching, and track opened tabs from your own `tabs.create` results. `working:true` identifies routing, not ownership or foreground focus.
+Reads, input, navigation, and screenshots can target background tabs by `tabId`. New tabs open in the background by default. A tab you open for your own work is a scratch tab: when the user's "Close BBX tabs when done" setting is on (`closeAiTabsWhenDone` in `health.ping` `accessSettings.settings`, on by default), close it with `tabs.close` as soon as you finish the work it was for. Whatever the setting, BBX closes a tab you opened after 15 minutes without your calls to it, as cleanup for tabs left behind; pass `idleTtlMs` to `tabs.create` for another timeout (`300000` to `86400000`). When the user asks you to open a tab, they mean to keep it: pass `idleTtlMs: 0`, which BBX never closes, and do not close it yourself. The result echoes `idleTtlMs`. Idle cleanup leaves open a tab with a running request, that the user is viewing, or that the user pinned. Tabs the user opened are never closed, even ones you worked in; they leave the BBX tab group after 15 idle minutes. Track opened tabs from your own `tabs.create` results. `working:true` identifies routing, not ownership or foreground focus.
 
-If the user switches to their own tab, continue in the background. Activate only at their request or with their permission. If an operation cannot work while the tab is inactive, explain why and ask whether activation is allowed. A timeout or a different `active_tab_id` alone does not justify activation. Permission for one activation does not allow repeatedly taking focus back after the user switches away. Apply these rules to `tabs.activate`, `active:true`, and equivalent focus APIs.
+Activate a tab (`tabs.activate`, `active:true`, or an equivalent focus API) only when the user asks or the step actually needs the tab in front, such as an SPA that ignores input while hidden. Try background options first; a timeout or a different `active_tab_id` alone does not justify activation. Note the active tab in `tabs.list` before switching, and switch back to it when the step is done unless the user has since moved to another tab. If the user switches tabs while you work, continue in the background and do not take focus back. Details: [tab focus](access-and-recovery.md#tab-focus).
 
 ```bash
 bbx tabs                                 # list available tabs (start here)
@@ -315,7 +315,9 @@ Native CDP key events require an active tab. This includes `cdp.dispatch_key_eve
 targets fail before dispatch with `INPUT_UNSUPPORTED` and reason
 `inactive_native_keyboard_target`. Plain native text insertion without clearing
 or submit remains available in the background. The bridge never activates a tab
-to satisfy this check.
+to satisfy this check. Prefer DOM input; if the step truly needs trusted input,
+follow the [tab focus](access-and-recovery.md#tab-focus) rules and switch back
+afterward.
 
 Native replacement also reads the exact target after clearing, before inserting
 text. If the read-back is missing, belongs to another target, or is nonempty,

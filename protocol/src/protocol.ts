@@ -326,7 +326,7 @@ function getRoutingRecovery(
     return {
       retry: false,
       alternativeMethod: 'page.get_state',
-      hint: "Chrome produced no frame for this background tab after several fresh debugger sessions. Use structured reads, or capture after the tab is in front with the user's permission.",
+      hint: 'Chrome produced no frame for this background tab after several fresh debugger sessions. Use structured reads. If the capture is truly needed, bring the tab forward under the tab focus rules and switch back afterward.',
     };
   }
   if (code === ERROR_CODES.ACCESS_DENIED && reason === 'no_enabled_browser_profiles') {

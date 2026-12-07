@@ -140,6 +140,9 @@ const enableTabAccess = document.getElementById('enable-tab-access') as HTMLButt
 const accessSettingInputs = {
   allowCreatingTabs: document.getElementById('allow-creating-tabs') as HTMLInputElement,
   allowClosingUserTabs: document.getElementById('allow-closing-user-tabs') as HTMLInputElement,
+  allowSwitchingActiveTabs: document.getElementById(
+    'allow-switching-active-tabs'
+  ) as HTMLInputElement,
   closeAiTabsWhenDone: document.getElementById('close-ai-tabs-when-done') as HTMLInputElement,
   allowOffDomainNavigation: document.getElementById(
     'allow-off-domain-navigation'

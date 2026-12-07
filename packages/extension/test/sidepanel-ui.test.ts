@@ -790,6 +790,7 @@ test('access options show defaults, update settings and enable only this tab', a
     const options = document.getElementById('access-options') as HTMLDetailsElement;
     const create = document.getElementById('allow-creating-tabs') as HTMLInputElement;
     const close = document.getElementById('allow-closing-user-tabs') as HTMLInputElement;
+    const switching = document.getElementById('allow-switching-active-tabs') as HTMLInputElement;
     const cleanup = document.getElementById('close-ai-tabs-when-done') as HTMLInputElement;
     const offDomain = document.getElementById('allow-off-domain-navigation') as HTMLInputElement;
     const sensitive = document.getElementById('allow-response-body-reads') as HTMLInputElement;
@@ -801,6 +802,13 @@ test('access options show defaults, update settings and enable only this tab', a
     assert.equal(options.querySelectorAll('svg circle[cy="9"]').length, 3);
     assert.equal(create.checked, true);
     assert.equal(close.checked, false);
+    assert.equal(switching.checked, true, 'tab switching defaults on');
+    assert.equal(switching.parentElement?.textContent?.trim(), 'Allow switching active tabs');
+    assert.equal(
+      close.parentElement?.nextElementSibling,
+      switching.parentElement,
+      'switching follows the close setting'
+    );
     assert.equal(cleanup.checked, true);
     assert.equal(offDomain.checked, false);
     assert.equal(sensitive.checked, false, 'sensitive data reads default off');
@@ -817,12 +825,22 @@ test('access options show defaults, update settings and enable only this tab', a
       settings: {
         allowCreatingTabs: true,
         allowClosingUserTabs: true,
+        allowSwitchingActiveTabs: true,
         closeAiTabsWhenDone: true,
         allowOffDomainNavigation: false,
         allowResponseBodyReads: false,
         allowIndexedDBReads: false,
       },
     });
+    switching.checked = false;
+    switching.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(
+      (pair.left.postedMessages.at(-1) as { settings: { allowSwitchingActiveTabs: boolean } })
+        .settings.allowSwitchingActiveTabs,
+      false
+    );
+    switching.checked = true;
+    switching.dispatchEvent(new window.Event('change', { bubbles: true }));
     sensitive.checked = true;
     sensitive.dispatchEvent(new window.Event('change', { bubbles: true }));
     assert.deepEqual(pair.left.postedMessages.at(-1), {
@@ -830,6 +848,7 @@ test('access options show defaults, update settings and enable only this tab', a
       settings: {
         allowCreatingTabs: true,
         allowClosingUserTabs: true,
+        allowSwitchingActiveTabs: true,
         closeAiTabsWhenDone: true,
         allowOffDomainNavigation: false,
         allowIndexedDBReads: false,
@@ -839,6 +858,7 @@ test('access options show defaults, update settings and enable only this tab', a
     const settings = {
       allowCreatingTabs: false,
       allowClosingUserTabs: true,
+      allowSwitchingActiveTabs: false,
       closeAiTabsWhenDone: false,
       allowOffDomainNavigation: true,
       allowIndexedDBReads: true,
@@ -848,6 +868,7 @@ test('access options show defaults, update settings and enable only this tab', a
       createSidepanelStateSync(false, null, null, [], { accessSettings: settings })
     );
     assert.equal(create.checked, false);
+    assert.equal(switching.checked, false);
     assert.equal(cleanup.checked, false);
     assert.equal(offDomain.checked, true);
     assert.equal(sensitive.checked, true);

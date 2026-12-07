@@ -18,6 +18,11 @@ import { isGrantedTab, normalizeStoredEnabledWindow } from '../src/background-ac
 
 test('access settings persist with safe defaults and ignore invalid values', async () => {
   assert.deepEqual(normalizeAccessSettings(null), DEFAULT_ACCESS_SETTINGS);
+  assert.equal(DEFAULT_ACCESS_SETTINGS.allowSwitchingActiveTabs, true);
+  assert.equal(
+    normalizeAccessSettings({ allowSwitchingActiveTabs: 'false' }).allowSwitchingActiveTabs,
+    true
+  );
   assert.deepEqual(
     normalizeAccessSettings({ allowClosingUserTabs: 'true' }),
     DEFAULT_ACCESS_SETTINGS
@@ -29,6 +34,7 @@ test('access settings persist with safe defaults and ignore invalid values', asy
   const settings = {
     allowCreatingTabs: false,
     allowClosingUserTabs: true,
+    allowSwitchingActiveTabs: false,
     closeAiTabsWhenDone: false,
     allowOffDomainNavigation: false,
     allowResponseBodyReads: false,
@@ -340,6 +346,11 @@ test('sensitive data reads default off, persist, bump the revision, and wake wai
   await controller.restore();
   assert.equal(state.accessSettings.allowResponseBodyReads, false);
   assert.equal(state.accessSettings.allowIndexedDBReads, false);
+  assert.equal(
+    state.accessSettings.allowSwitchingActiveTabs,
+    true,
+    'settings saved before the switching gate keep activation allowed'
+  );
   const before = state.accessSettingsRevision;
   const waiting = controller.waitForChange(before, 25_000);
   await controller.update({ ...state.accessSettings, allowResponseBodyReads: true });

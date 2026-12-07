@@ -149,6 +149,7 @@ import {
 import { createDomBaselineController } from './background-dom-baselines.js';
 import { createDomBaselineRequestHandler } from './background-dom-baseline-requests.js';
 import { createAgentTabLeaseStore, normalizeAgentSession } from './background-agent-tabs.js';
+import { createFocusReturnTracker } from './background-focus-return.js';
 import { createIdleTabSweeper, idleCloseLogEntry } from './background-idle-tabs.js';
 import { createAgentTabGroupController } from './background-agent-groups.js';
 import { createWebMcpController } from './background-webmcp.js';
@@ -214,6 +215,7 @@ const resourceOwners: Map<number, string> = new Map();
 const agentTabs = createAgentTabLeaseStore({
   storage: chrome.storage?.session ?? null,
 });
+const focusReturn = createFocusReturnTracker();
 const reportedSettingsRevisions = new Map<string, string>();
 let pendingTabAccess: Promise<void> = Promise.resolve();
 const agentGroups = createAgentTabGroupController(chrome, {
@@ -1189,7 +1191,8 @@ chrome.runtime.onStartup.addListener(() => {
   void clearActionLog().then(emitUiState).catch(reportAsyncError);
 });
 
-chrome.tabs.onActivated.addListener(({ tabId }) => {
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  focusReturn.observeActivated(tabId, windowId);
   void agentGroups.sync().catch(reportAsyncError);
   sendActivityUpdate();
   void updateActionIndicatorForTab(tabId).catch(reportAsyncError);
@@ -1582,6 +1585,14 @@ async function dispatchBridgeRequest(request: BridgeRequest): Promise<BridgeResp
             owner.enabledAt === state.enabledWindow?.enabledAt
           );
         },
+        restoresFocus: (tabId) =>
+          state.enabledWindow !== null &&
+          focusReturn.canRestore({
+            session: normalizeAgentSession(request.meta?.agent_session),
+            windowId: state.enabledWindow.windowId,
+            enabledAt: state.enabledWindow.enabledAt,
+            tabId,
+          }),
         debuggerReason: (tabId) => {
           if (typeof chrome.debugger?.attach !== 'function') return 'debugger_api_unavailable';
           try {
@@ -1882,7 +1893,16 @@ async function handleCreateTab(request: BridgeRequest): Promise<BridgeResponse> 
     {
       createTab: async (properties) => {
         assertGrant();
-        const tab = await chrome.tabs.create(properties);
+        const fromTabId =
+          properties.active && grant ? await getActiveTabId(grant.windowId) : undefined;
+        const focus = properties.active ? focusReturn.begin() : null;
+        let tab: chrome.tabs.Tab;
+        try {
+          tab = await chrome.tabs.create(properties);
+        } catch (error) {
+          focus?.abort();
+          throw error;
+        }
         try {
           assertGrant();
           if (grant && typeof tab.id === 'number') {
@@ -1890,8 +1910,20 @@ async function handleCreateTab(request: BridgeRequest): Promise<BridgeResponse> 
             idleTabs.touch(tab.id);
           }
           assertGrant();
+          if (focus && grant && typeof tab.id === 'number' && fromTabId !== undefined) {
+            focus.commitSwitch({
+              session: normalizeAgentSession(request.meta?.agent_session),
+              windowId: grant.windowId,
+              enabledAt: grant.enabledAt,
+              fromTabId,
+              toTabId: tab.id,
+            });
+          } else {
+            focus?.abort();
+          }
           return tab;
         } catch (error) {
+          focus?.abort();
           if (typeof tab.id === 'number') await chrome.tabs.remove(tab.id);
           throw error;
         }
@@ -2017,10 +2049,17 @@ async function handleFetchInterceptRequest(request: BridgeRequest) {
 
 /**
  * Bring a tab to the foreground (make it the active tab in its window).
- * Agents may switch to tabs they opened while the active tab is in use for
- * their task; otherwise they need a user request or permission to take focus.
- * Tab-targeted operations do not normally require activation.
+ * Agents activate only when the user asks or a step needs the foreground, and
+ * switch back afterward; the skill's tab focus rules carry that guidance.
+ * With allowSwitchingActiveTabs off, only agent-created tabs can be activated,
+ * plus the tab this agent moved focus away from while the user has not
+ * changed tabs since. Tab-targeted operations do not normally require activation.
  */
+
+async function getActiveTabId(windowId: number): Promise<number | undefined> {
+  const [active] = await chrome.tabs.query({ active: true, windowId });
+  return typeof active?.id === 'number' ? active.id : undefined;
+}
 
 async function handleActivateTab(request: BridgeRequest) {
   const assertGrant = captureWindowGrant(state);
@@ -2053,7 +2092,57 @@ async function handleActivateTab(request: BridgeRequest) {
       { method: request.method }
     );
   }
-  await chrome.tabs.update(tabId, { active: true });
+  const grant = state.enabledWindow;
+  const session = normalizeAgentSession(request.meta?.agent_session);
+  const activeTabId = tab.active ? tabId : await getActiveTabId(tab.windowId);
+  assertGrant();
+  // Switching back to the tab this agent moved focus away from, while the
+  // user has not changed tabs since.
+  const restoring =
+    !tab.active &&
+    activeTabId !== undefined &&
+    focusReturn.canRestore({
+      session,
+      windowId: grant.windowId,
+      enabledAt: grant.enabledAt,
+      tabId,
+      activeTabId,
+    });
+  // An already-active tab only moves the agent's routing; it takes no focus.
+  if (
+    !state.accessSettings.allowSwitchingActiveTabs &&
+    !tab.active &&
+    !state.aiCreatedTabs[String(tabId)] &&
+    !restoring
+  ) {
+    return createFailure(
+      request.id,
+      ERROR_CODES.ACCESS_DENIED,
+      'Switching to user tabs is disabled in access settings.',
+      getAccessPolicyDenial(state, 'allowSwitchingActiveTabs'),
+      { method: request.method }
+    );
+  }
+  const focus = tab.active ? null : focusReturn.begin();
+  try {
+    await chrome.tabs.update(tabId, { active: true });
+  } catch (error) {
+    focus?.abort();
+    throw error;
+  }
+  if (focus && restoring) {
+    focus.commitRestore();
+  } else if (focus && activeTabId !== undefined) {
+    focus.commitSwitch({
+      session,
+      windowId: grant.windowId,
+      enabledAt: grant.enabledAt,
+      fromTabId: activeTabId,
+      toTabId: tabId,
+    });
+  } else {
+    focus?.abort();
+  }
   await bindWorkingTab(request, tabId, tab.windowId);
   await emitUiState();
   return createSuccess(

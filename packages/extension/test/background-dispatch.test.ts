@@ -247,8 +247,8 @@ test('background dispatch routes health.ping through the native reply path', asy
   for (const key of ['loadedBuild', 'debugger', 'capture', 'domBaselines', 'recovery']) {
     assert.equal(Object.hasOwn(result, key), false, `compact ping included ${key}`);
   }
-  // Keep the compact ping small, including all six access settings.
-  assert(Number(response.meta?.transport_approx_tokens) < 118);
+  // Keep the compact ping small, including all seven access settings.
+  assert(Number(response.meta?.transport_approx_tokens) < 126);
 });
 
 test('background health diagnostics are explicit and leave compact activity costs small', async () => {
@@ -278,7 +278,7 @@ test('background health diagnostics are explicit and leave compact activity cost
     const entry = state.actionLog.filter((action) => action.method === 'health.ping').at(-1);
     assert(entry);
     assert.equal(entry.approxTokens, response.meta?.text_approx_tokens);
-    if (!diagnostics) assert(entry.approxTokens < 118);
+    if (!diagnostics) assert(entry.approxTokens < 126);
   }
 });
 

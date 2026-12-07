@@ -1,6 +1,6 @@
 {
   "name": "@browserbridge/bbx",
-  "version": "2.6.4",
+  "version": "2.6.5",
   "private": false,
   "keywords": [
     "agent-tools",
@@ -72,7 +72,7 @@
   "overrides": {
     "c8": {
       "glob": "^15.0.2",
-      "minimatch": "^11.0.10"
+      "minimatch": "^11.0.11"
     }
   },
   "engines": {

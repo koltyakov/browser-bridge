@@ -1,15 +1,26 @@
 package bridge
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
 func accessSettingsFixture(revision string, create bool) object {
-	return object{"settingsRevision": value(revision), "settings": value(object{
+	return object{"settingsRevision": value(revision), "settings": value(accessSettingsFields(create))}
+}
+
+func accessSettingsFields(create bool) object {
+	return object{
 		"allowCreatingTabs": value(create), "allowClosingUserTabs": value(false),
 		"closeAiTabsWhenDone": value(true), "allowOffDomainNavigation": value(false),
-	})}
+	}
+}
+
+func accessSettingsWithSwitching(revision string, switching json.RawMessage) object {
+	settings := accessSettingsFields(true)
+	settings["allowSwitchingActiveTabs"] = switching
+	return object{"settingsRevision": value(revision), "settings": value(settings)}
 }
 
 func TestAccessSettingsAreLiveInDaemonHealthAndAgentOutput(t *testing.T) {
@@ -46,10 +57,22 @@ func TestAccessSettingsAreLiveInDaemonHealthAndAgentOutput(t *testing.T) {
 }
 
 func TestAccessSettingsNormalizationRejectsPartialOrUnboundedState(t *testing.T) {
-	for _, policy := range []object{nil, accessSettingsFixture("invalid", true), accessSettingsFixture(strings.Repeat("x", 129), true), {"settingsRevision": value("00000000-0000-4000-8000-000000000001"), "settings": value(object{"allowCreatingTabs": value("true")})}} {
+	invalidSwitching := accessSettingsWithSwitching("00000000-0000-4000-8000-000000000001", value("false"))
+	for _, policy := range []object{nil, accessSettingsFixture("invalid", true), accessSettingsFixture(strings.Repeat("x", 129), true), {"settingsRevision": value("00000000-0000-4000-8000-000000000001"), "settings": value(object{"allowCreatingTabs": value("true")})}, invalidSwitching} {
 		if normalizeAccessSettingsSnapshot(policy) != nil {
 			t.Fatal("invalid access settings accepted")
 		}
+	}
+}
+
+func TestAccessSettingsSwitchingDefaultsOnForOlderExtensions(t *testing.T) {
+	revision := "00000000-0000-4000-8000-000000000001"
+	legacy := normalizeAccessSettingsSnapshot(accessSettingsFixture(revision, true))
+	if legacy == nil || !legacy.Settings.AllowSwitchingActiveTabs {
+		t.Fatalf("an extension without the switching gate must report activation as allowed: %+v", legacy)
+	}
+	if snapshot := normalizeAccessSettingsSnapshot(accessSettingsWithSwitching(revision, value(false))); snapshot == nil || snapshot.Settings.AllowSwitchingActiveTabs {
+		t.Fatalf("an explicit false switching setting was not preserved: %+v", snapshot)
 	}
 }
 

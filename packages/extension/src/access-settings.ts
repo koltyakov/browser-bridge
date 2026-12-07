@@ -36,6 +36,7 @@ export function isNavigationAllowed(
 export const DEFAULT_ACCESS_SETTINGS: Readonly<AccessSettings> = Object.freeze({
   allowCreatingTabs: true,
   allowClosingUserTabs: false,
+  allowSwitchingActiveTabs: true,
   closeAiTabsWhenDone: true,
   allowOffDomainNavigation: false,
   allowResponseBodyReads: false,

@@ -146,7 +146,7 @@ export async function assertNativeKeyboardTargetActive(
   if (!(await getTab(tabId)).active) {
     throw new BridgeError(
       ERROR_CODES.INPUT_UNSUPPORTED,
-      'Native keyboard events require an active tab. No tab was activated. Use DOM input when trusted input is unnecessary, or ask permission to activate the target.',
+      'Native keyboard events require an active tab. No tab was activated. Use DOM input when trusted input is unnecessary. If the step truly needs it, activate the target under the tab focus rules and switch back afterward.',
       { reason: 'inactive_native_keyboard_target', tabId }
     );
   }

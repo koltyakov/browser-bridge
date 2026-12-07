@@ -164,10 +164,10 @@ const BRIDGE_METHOD_DESCRIPTIONS: Readonly<Record<import('./types.js').BridgeMet
     'tabs.list':
       'Find tabs in the enabled window by case-insensitive title or URL substring (query). Pagination counts only matches; keep query when following pagination.nextOffset.',
     'tabs.create':
-      "Create a background tab in the enabled window. Set active:true when the current active tab is in use for this task, or at the user's request or with their permission.",
+      'Create a background tab in the enabled window. Set active:true only when the user asks or the page truly needs focus; note the active tab first and switch back when done.',
     'tabs.close': 'Close a tab in the enabled window.',
     'tabs.activate':
-      "Bring a tab forward at the user's request or with their permission, or switch to a tab you opened for this task while the active tab is also in use for this task. Check active state first; if background work needs activation outside this case, ask. Targeting tabId does not require activation.",
+      'Bring a tab forward only when the user asks or the page truly needs focus, such as an SPA that ignores background input. Note the active tab first, switch back when done, and never take focus back after the user changes tabs. Targeting tabId does not require activation.',
     'skill.get_runtime_context': 'Return runtime method groups, budgets, and limits.',
     'setup.get_status': 'Return MCP and skill setup status.',
     'setup.install': 'Install or uninstall MCP or skill integration targets.',

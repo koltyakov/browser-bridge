@@ -5,7 +5,7 @@ Prefer non-debugger methods first. `chrome.debugger`-backed methods (marked **CD
 ## Access Model
 
 1. The user turns Browser Bridge on for one browser window.
-2. The first page call binds to the active tab in that enabled window. Later calls keep the working tab when the user switches tabs. You may activate tabs you opened for this task while the active tab is also in use for this task; check active state first. Otherwise, target background tabs without activating them unless the user requests or permits activation. If background work requires activation, explain why and ask.
+2. The first page call binds to the active tab in that enabled window. Later calls keep the working tab when the user switches tabs. Target background tabs without activating them. Activate only when the user asks or the page truly needs focus, then switch back to the tab that was active; see [tab focus](access-and-recovery.md#tab-focus).
 3. Use `tabId` only when you intentionally need a different tab in the same enabled window.
 4. Turning Browser Bridge off removes access immediately.
 

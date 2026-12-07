@@ -166,7 +166,7 @@ export function createBackgroundInputController(dependencies: {
     if (requiresNativePointer(request.method) && !(await dependencies.getTab(tab.tabId)).active) {
       throw new BridgeError(
         ERROR_CODES.INPUT_UNSUPPORTED,
-        'Chrome does not deliver native pointer input to an inactive tab. Use executionMode=dom when trusted input is unnecessary, or ask permission to activate this tab before using CDP input.',
+        'Chrome does not deliver native pointer input to an inactive tab. Use executionMode=dom when trusted input is unnecessary. If the step truly needs CDP input, activate this tab under the tab focus rules and switch back afterward.',
         { reason: 'inactive_native_pointer_target', tabId: tab.tabId }
       );
     }
