@@ -1,4 +1,5 @@
 import {
+  AGENT_CONNECT_PROMPT,
   PUBLISHED_EXTENSION_ID,
   createSetupInstallMessage,
   formatTabActivityAge,
@@ -222,6 +223,14 @@ const setupStatusSummaryNote = document.getElementById(
   'setup-status-summary-note'
 ) as HTMLSpanElement;
 const setupStatusMatrix = document.getElementById('setup-status-matrix') as HTMLDivElement;
+const setupConnectPrompt = document.getElementById('setup-connect-prompt') as HTMLButtonElement;
+const setupConnectPromptDone = setupConnectPrompt.querySelector(
+  '.setup-copy-link-done'
+) as HTMLSpanElement;
+const setupConnectPromptStatus = document.getElementById(
+  'setup-connect-prompt-status'
+) as HTMLSpanElement;
+let setupConnectPromptResetTimer: ReturnType<typeof setTimeout> | null = null;
 const activitySection = document.getElementById('activity-section') as HTMLElement;
 const activityHistogram = document.getElementById('activity-histogram') as HTMLDivElement;
 const activityHistogramBars = document.getElementById('activity-histogram-bars') as HTMLDivElement;
@@ -480,6 +489,26 @@ function copySetupText(target: HTMLElement, text: string): void {
       // Ignore clipboard failures; prompt chips expose a dedicated copy button.
     });
 }
+
+// Both labels share one grid cell, so the swap never changes the link width.
+function flashSetupConnectPromptLabel(label: string): void {
+  setupConnectPromptDone.textContent = label;
+  setupConnectPromptStatus.textContent = label;
+  setupConnectPrompt.dataset.copied = 'true';
+  if (setupConnectPromptResetTimer !== null) clearTimeout(setupConnectPromptResetTimer);
+  setupConnectPromptResetTimer = setTimeout(() => {
+    setupConnectPromptResetTimer = null;
+    setupConnectPrompt.dataset.copied = 'false';
+    setupConnectPromptStatus.textContent = '';
+  }, 1500);
+}
+
+setupConnectPrompt.addEventListener('click', () => {
+  navigator.clipboard.writeText(AGENT_CONNECT_PROMPT).then(
+    () => flashSetupConnectPromptLabel('Copied ✓'),
+    () => flashSetupConnectPromptLabel('Copy failed')
+  );
+});
 
 let port: chrome.runtime.Port;
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  AGENT_CONNECT_PROMPT,
   buildSetupMatrixRows,
   createSetupInstallMessage,
   formatTabActivityAge,
@@ -29,6 +30,22 @@ import {
 } from '../src/sidepanel-helpers.js';
 
 type SetupStatus = NonNullable<Parameters<typeof getSetupStatusView>[0]>;
+
+test('generic agent setup prompt is short and orders managed MCP, custom MCP, then the CLI skill', () => {
+  const prompt = AGENT_CONNECT_PROMPT;
+  // The read-only status call lists every supported client before any install.
+  const list = prompt.indexOf('`bbx call setup.get_status`');
+  const managed = prompt.indexOf('`bbx install-mcp <key>`');
+  assert.ok(list > 0 && list < managed, prompt);
+  const custom = prompt.indexOf('["mcp", "serve"]');
+  const skill = prompt.indexOf('`bbx install-skill agents`');
+  assert.ok(managed > 0 && managed < custom && custom < skill, prompt);
+  assert.match(prompt, /`bbx status`/);
+  assert.match(prompt, /not npx or a shim/);
+  assert.match(prompt, /manual-setup\.md#4-custom-agent-mcp-wiring/);
+  assert.match(prompt, /Set up one, not both\./);
+  assert.ok(prompt.length < 800, `prompt grew to ${prompt.length} characters`);
+});
 
 test('npm setup targets the extension major-minor release line', () => {
   assert.equal(getNpmInstallCommand('2.3.4'), 'npm install -g @browserbridge/bbx@2.3');

@@ -180,7 +180,7 @@ unfamiliar parameters, call `protocol.describe` through `browser_call` with a `m
 adding another MCP tool schema.
 
 There are no tool-surface profiles or profile configuration. `BBX_MCP_TOOLSET` is ignored, and
-`bbx install-mcp` / `bbx mcp config` do not accept `--profile`. Reinstalling Browser Bridge MCP
+`bbx install-mcp` does not accept `--profile`. Reinstalling Browser Bridge MCP
 config removes a stale selector from the managed server entry.
 
 ## Code mode and shared MCP connections

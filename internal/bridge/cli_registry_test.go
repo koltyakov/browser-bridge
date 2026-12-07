@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -75,6 +76,38 @@ func TestCLIHelpShowsShortcutUsage(t *testing.T) {
 	}
 	if got := strings.Count(shortcuts, usageIndent); got != want {
 		t.Fatalf("help shows %d shortcut usage lines, want %d", got, want)
+	}
+}
+
+// Regression: help advertised `mcp config` after the Go runtime dropped it.
+// Every subcommand help lists must reach dispatch instead of the usage error.
+func TestCLIHelpListsOnlyDispatchedMCPSubcommands(t *testing.T) {
+	cliUpdateTestHome(t)
+	// An invalid policy stops `mcp serve` at preflight, before it reads stdin.
+	t.Setenv("BBX_AUTO_UPDATE", "invalid-test-policy")
+
+	var out bytes.Buffer
+	writeCLIUsage(&out)
+	help := out.String()
+	const line = "\n  mcp serve | mcp http-status\n"
+	if !strings.Contains(help, line) || strings.Contains(help, "mcp config") {
+		t.Fatalf("help misreports mcp subcommands:\n%s", help)
+	}
+	usageError := "usage: bbx " + strings.TrimSpace(line)
+
+	for _, alternative := range strings.Split(strings.TrimSpace(line), " | ") {
+		args := strings.Fields(alternative)
+		if len(args) != 2 || args[0] != "mcp" {
+			t.Fatalf("unexpected help alternative %q", alternative)
+		}
+		if err := run(context.Background(), args); err != nil && err.Error() == usageError {
+			t.Fatalf("help lists %q but dispatch rejects it", alternative)
+		}
+	}
+	for _, args := range [][]string{{"mcp", "config"}, {"mcp"}, {"mcp", "serve", "extra"}} {
+		if err := run(context.Background(), args); err == nil || err.Error() != usageError {
+			t.Fatalf("%v: got %v, want %q", args, err, usageError)
+		}
 	}
 }
 

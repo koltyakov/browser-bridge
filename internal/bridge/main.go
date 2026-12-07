@@ -135,7 +135,7 @@ func run(ctx context.Context, args []string) error {
 			return mcpHTTPStatus(c)
 		}
 		if len(args) != 2 || args[1] != "serve" {
-			return errors.New("usage: bbx mcp serve | mcp http-status")
+			return errors.New("usage: bbx " + mcpCommandUsage)
 		}
 		if handled, err := prepareNativeClient(ctx, c, invocation); handled || err != nil {
 			return cliForwardError(err)

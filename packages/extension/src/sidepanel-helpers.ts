@@ -743,6 +743,19 @@ export function getPromptExamplesRenderGroups(
   );
 }
 
+/** Prompt for an agent missing from the Connect agent list. The agent wires
+Browser Bridge into itself: managed MCP if bbx knows it, custom MCP next, and
+the generic CLI skill only when it cannot use MCP. */
+export const AGENT_CONNECT_PROMPT = [
+  'Connect yourself to Browser Bridge (bbx). It is installed on this computer and connected to my browser; `bbx status` confirms it.',
+  '',
+  '1. Run `bbx call setup.get_status` to list supported clients (`mcpClients[].key` and `label`). If you are one of them, run `bbx install-mcp <key>` and stop.',
+  '2. If you support MCP, add a stdio server named "browser-bridge" to your user config. Command: the absolute path of the bbx executable (not npx or a shim). Args: ["mcp", "serve"]. Examples: https://github.com/koltyakov/browser-bridge/blob/main/docs/manual-setup.md#4-custom-agent-mcp-wiring',
+  '3. Otherwise, run `bbx install-skill agents` and load the skill it writes to ~/.agents/skills/browser-bridge.',
+  '',
+  'Set up one, not both. Show me config edits before saving, and tell me if you need a restart.',
+].join('\n');
+
 /** Diagnostic shown when the native host connection keeps dropping and
 reconnecting (crash-looping daemon) instead of being merely offline. */
 export function getUnstableConnectionDiagnostic(): string {

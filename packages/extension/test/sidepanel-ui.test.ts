@@ -2220,6 +2220,30 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     assert.equal(examplesSection.open, false);
 
     portPairs[0].left.dispatchMessage(createSidepanelStateSync(false, createRichSetupStatus()));
+    const connectPrompt = document.getElementById('setup-connect-prompt');
+    const connectPromptStatus = document.getElementById('setup-connect-prompt-status');
+    assert.ok(connectPrompt instanceof HTMLButtonElement);
+    assert.ok(connectPromptStatus instanceof HTMLElement);
+    // The prompt gets its own guidance paragraph right after the Details one.
+    const promptParagraph = connectPrompt.closest('.setup-status-guidance');
+    assert.ok(promptParagraph?.closest('#installation-section'));
+    assert.match(promptParagraph?.textContent ?? '', /^\s*Agent not listed\?\s+Copy setup prompt/);
+    assert.match(promptParagraph?.previousElementSibling?.textContent ?? '', /Details ↗\s*$/);
+    // Both labels stay mounted, so the copied state keeps the link width.
+    const idleLabel = connectPrompt.querySelector('.setup-copy-link-idle');
+    const doneLabel = connectPrompt.querySelector('.setup-copy-link-done');
+    assert.equal(idleLabel?.textContent, 'Copy setup prompt');
+    assert.equal(doneLabel?.getAttribute('aria-hidden'), 'true');
+    connectPrompt.click();
+    await flushMicrotasks();
+    assert.match(clipboardWrites.at(-1) ?? '', /^Connect yourself to Browser Bridge \(bbx\)\./);
+    assert.equal(connectPrompt.dataset.copied, 'true');
+    assert.equal(doneLabel?.textContent, 'Copied ✓');
+    assert.equal(idleLabel?.textContent, 'Copy setup prompt');
+    assert.equal(connectPromptStatus.textContent, 'Copied ✓');
+    runNextTimeout(1500);
+    assert.equal(connectPrompt.dataset.copied, 'false');
+    assert.equal(connectPromptStatus.textContent, '');
     assert.match(setupStatusMatrix.textContent ?? '', /Devin Desktop/);
     assert.doesNotMatch(setupStatusMatrix.textContent ?? '', /\(beta\)/);
     assert.match(setupStatusMatrix.textContent ?? '', /Custom/);

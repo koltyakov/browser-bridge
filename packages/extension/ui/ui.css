@@ -935,6 +935,58 @@ summary {
   line-height: 1.45;
 }
 
+/* Links inside guidance text match its size instead of the 12px link default. */
+.setup-status-guidance .setup-link {
+  font-size: inherit;
+}
+
+.setup-status-guidance.setup-connect-prompt {
+  margin-top: 6px;
+}
+
+/* A link-styled button. Both labels share one grid cell, so swapping to
+"Copied" keeps the width of the wider label and the text never shifts. */
+.setup-copy-link {
+  display: inline-grid;
+  justify-items: start;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-family: inherit;
+  font-weight: inherit;
+  text-align: left;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
+.setup-copy-link:hover {
+  background: none;
+  text-decoration: underline;
+}
+
+.setup-copy-link > span {
+  grid-area: 1 / 1;
+}
+
+.setup-copy-link-done,
+.setup-copy-link[data-copied='true'] .setup-copy-link-idle {
+  visibility: hidden;
+}
+
+.setup-copy-link[data-copied='true'] .setup-copy-link-done {
+  visibility: visible;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .setup-status-matrix {
   width: 100%;
   border-collapse: separate;

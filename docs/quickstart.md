@@ -127,7 +127,7 @@ bbx install-mcp windsurf
 bbx install-skill windsurf
 ```
 
-After installing the extension and Browser Bridge, finish setup from **Connect agent** in the extension side panel. Terminal users can use `bbx install-mcp` / `bbx install-skill` below. With no target argument, the CLI prompts in interactive shells; in non-interactive shells it prefers already configured or detected clients before falling back to all supported clients.
+After installing the extension and Browser Bridge, finish setup from **Connect agent** in the extension side panel. If your agent is not listed, click **Copy setup prompt** there and paste it into the agent: it connects itself over MCP, or installs the CLI skill if it cannot use MCP. Terminal users can use `bbx install-mcp` / `bbx install-skill` below. With no target argument, the CLI prompts in interactive shells; in non-interactive shells it prefers already configured or detected clients before falling back to all supported clients.
 
 > **Recommendation:** MCP and the CLI skill are not meant to be installed together by default. If your agent supports both, start with MCP. The bridge protocol and browser data are the same either way; the difference is integration style. MCP fits agent tool systems better because it is structured, validated, and does not depend on shell access. Choose the CLI skill when you specifically want direct `bbx` control for shell-driven workflows such as setup, debugging, scripting, or raw protocol calls. If CLI mode is unreliable because the agent runs in a sandboxed shell, such as GitHub Copilot, use MCP instead.
 

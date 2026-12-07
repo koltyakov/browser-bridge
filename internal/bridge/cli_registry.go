@@ -121,7 +121,7 @@ var cliCommands = []cliCommandDefinition{
 	{name: "uninstall", localOnly: true, category: "Setup", usage: "uninstall"},
 	{name: "install-skill", localOnly: true, category: "Setup", usage: "install-skill [targets] [--global|--local]"},
 	{name: "install-mcp", localOnly: true, category: "Setup", usage: "install-mcp [targets] [--global|--local]"},
-	{name: "mcp", localOnly: true, category: "Setup", usage: "mcp serve | mcp config | mcp http-status"},
+	{name: "mcp", localOnly: true, category: "Setup", usage: mcpCommandUsage},
 	{name: "doctor", localOnly: true, category: "Setup", usage: "doctor"},
 	{name: "restart", localOnly: true, category: "Setup", usage: "restart"},
 	{name: "update", localOnly: true, category: "Updates", usage: "update [check|apply|install|repair|rollback|status] (default: apply)"},
@@ -146,6 +146,10 @@ var cliCommands = []cliCommandDefinition{
 	{name: "--version", localOnly: true}, {name: "-v", localOnly: true}, {name: "--self-test", localOnly: true},
 	{name: "--bridge-daemon", localOnly: true}, {name: "--native-host", localOnly: true},
 }
+
+// mcpCommandUsage lists exactly the `bbx mcp` subcommands run dispatches.
+// Help and the dispatcher's usage error share it so they cannot drift.
+const mcpCommandUsage = "mcp serve | mcp http-status"
 
 func cliCommandByName(name string) *cliCommandDefinition {
 	for i := range cliCommands {
