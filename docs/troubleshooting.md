@@ -38,6 +38,14 @@ error text, or internal method/tab groups.
 - If macOS reports `operation not permitted` for a browser directory, review the terminal or agent's macOS privacy permissions and complete the browser's first launch. Retry after granting the required access. Do not use `sudo` to work around per-user browser-data protection.
 - On Ubuntu, the default Chromium package is usually a strict snap, and Flatpak Chromium is similarly sandboxed. If `bbx doctor` shows a sandboxed Chromium manifest and the extension still disconnects, use Google Chrome, Brave, or Edge from a non-sandboxed package and run `bbx install --browser <browser>`.
 
+## `bbx status` says the extension is connected but not responding
+
+The browser's native connection is live, but the extension did not answer `health.ping` within 5 seconds. The daemon reports `extension: "unresponsive"` instead of waiting for the full request timeout, and `bbx doctor` reports `extension_unresponsive`. Browser calls to that profile time out until it recovers.
+
+- Reload the extension in that browser profile. In Chrome, turn Browser Bridge off and on in `chrome://extensions`.
+- Restarting the daemon or reinstalling the native host does not help, because the extension's service worker stays alive while its native connection is open.
+- If it happens again, include the extension service worker console from `chrome://extensions` in a bug report.
+
 ## The agent gets `ACCESS_DENIED`
 
 - The first `ACCESS_DENIED` call automatically surfaces an Enable prompt in the extension UI.

@@ -74,7 +74,16 @@ type pendingRequest struct {
 	params       object
 	visual       *visualBaseline
 	visualEpoch  uint64
+	// unresponsive marks a health.ping the daemon answered itself because the
+	// routed extension stayed silent past healthResponseBudget.
+	unresponsive bool
 }
+
+// healthResponseBudget bounds how long health.ping waits for the routed
+// extension. A connected extension whose service worker stopped answering would
+// otherwise hold every status check for the full request timeout; the daemon
+// answers with its own health and reports the extension as unresponsive.
+var healthResponseBudget = 5 * time.Second
 
 type daemon struct {
 	mu                                sync.Mutex
@@ -774,6 +783,18 @@ func (d *daemon) health(result object, diagnostics bool) object {
 	return result
 }
 
+// unresponsiveHealth is the daemon's own health for a ping whose routed
+// extension stayed silent. Its native connection is still live, so it stays in
+// connectedExtensions; extension "unresponsive" replaces the extension's "ok".
+func (d *daemon) unresponsiveHealth(pending *pendingRequest, waited time.Duration) object {
+	result := d.health(nil, pending.params.boolean("diagnostics"))
+	result["extension"] = value("unresponsive")
+	// Unknown, not the daemon's versions: readers fall back to those otherwise.
+	result["extension_supported_versions"] = value([]string{})
+	result["unresponsiveExtension"] = value(object{"extensionId": value(pending.target.id), "waitedMs": value(waited.Milliseconds())})
+	return result
+}
+
 func (d *daemon) route(p *peer, request object) {
 	d.initServices()
 	parkedUntil := request.number(parkedUntilKey)
@@ -974,6 +995,9 @@ func (d *daemon) route(p *peer, request object) {
 	meta["transport_owner"] = value(p.owner)
 	meta["artifact_ack"] = value(true)
 	timeout := daemonOperationTimeout(method, params)
+	if method == "health.ping" {
+		timeout = min(timeout, healthResponseBudget)
+	}
 	meta["deadline_ms"] = value(time.Now().Add(timeout).UnixMilli())
 	request["id"], request["meta"] = value(routedID), value(meta)
 	pending := &pendingRequest{owner: p, target: target, original: id, method: method, baselineID: params.text("baselineId"), started: time.Now(), meta: meta}
@@ -1003,6 +1027,12 @@ func (d *daemon) route(p *peer, request object) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if d.pending[routedID] == pending {
+			if pending.method == "health.ping" {
+				pending.unresponsive = true
+				d.cancelBrowserRequest(routedID, pending)
+				d.finish(routedID, success(id, d.unresponsiveHealth(pending, timeout)))
+				return
+			}
 			response := failure(id, "TIMEOUT", "Extension did not respond in time. Inspect postconditions before retrying a mutation.")
 			if d.queuedBehindCanceled(routedID) {
 				err := response.object("error")
@@ -1060,7 +1090,7 @@ func (d *daemon) finish(id string, response object) {
 	if artifactKind(pending.method) != "" {
 		d.cleanupArtifacts(id, "", "", response.boolean("ok"))
 	}
-	d.recordCompletion(pending, response.boolean("ok"))
+	d.recordCompletion(pending, response.boolean("ok") && !pending.unresponsive)
 	response["id"] = value(pending.original)
 	meta := response.object("meta")
 	if meta == nil {

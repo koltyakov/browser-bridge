@@ -286,6 +286,9 @@ func cliSummaryBody(response object, method string, now int64) object {
 				labels = append(labels, label)
 			}
 			extension = fmt.Sprintf("connected (%d: %s)", len(extensions), strings.Join(labels, ", "))
+			if r.text("extension") == "unresponsive" {
+				extension += ", but not responding. Reload the Browser Bridge extension in that browser profile"
+			}
 		}
 		return done("Daemon: "+r.text("daemon")+". Extension: "+extension+"."+accessText, value(cliCompactHealth(r)), true)
 	}

@@ -349,6 +349,9 @@ func (s *mcpSession) status(ctx context.Context, args object, era string) (objec
 			for _, key := range strings.Fields("extensionConnected accessEnabled routeReady routeTabId") {
 				result[key] = report[key]
 			}
+			if report.boolean("extensionUnresponsive") {
+				result["extensionUnresponsive"] = value(true)
+			}
 			if report["accessSettings"] != nil {
 				result["accessSettings"] = report["accessSettings"]
 			}
@@ -373,6 +376,9 @@ func (s *mcpSession) status(ctx context.Context, args object, era string) (objec
 		}
 		if access["reason"] != nil {
 			result["routeReason"] = access["reason"]
+		}
+		if reachable && health.text("extension") == "unresponsive" {
+			result["extensionUnresponsive"] = value(true)
 		}
 		result["health"] = value(mcpResponse(response, "health.ping", object{}).object("structuredContent"))
 		results = append(results, result)
@@ -471,6 +477,8 @@ func destinationStatusSummary(id string, result object) string {
 		return fmt.Sprintf("Destination %q is not reachable. Check the tunnel or proxy, then retry.", id)
 	case !result.boolean("extensionConnected"):
 		return fmt.Sprintf("Destination %q daemon is reachable, but no browser extension is connected.", id)
+	case result.boolean("extensionUnresponsive"):
+		return fmt.Sprintf("Destination %q extension is connected but not responding. Ask the user to reload the Browser Bridge extension in that browser profile; browser calls will time out until then.", id)
 	case !result.boolean("accessEnabled"):
 		return fmt.Sprintf("Destination %q extension is connected, but window access is disabled. Call access.request, then ask the user to click Enable.", id)
 	case !result.boolean("routeReady"):

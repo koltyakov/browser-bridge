@@ -38,6 +38,9 @@ func mcpDoctorResolve(report, health, rawMetrics, logs object, connectionError e
 		report["accessSettings"] = value(snapshot)
 	}
 	report["extensionConnected"], report["accessEnabled"], report["routeReady"] = value(health.boolean("extensionConnected")), value(access.boolean("enabled")), value(access.boolean("routeReady"))
+	if health.text("extension") == "unresponsive" {
+		report["extensionUnresponsive"] = value(true)
+	}
 	for target, source := range map[string]string{"enabledWindowId": "windowId", "routeTabId": "routeTabId"} {
 		report[target] = cliNull
 		if mcpIsNumber(access[source]) {
@@ -153,7 +156,10 @@ func mcpDoctorResolve(report, health, rawMetrics, logs object, connectionError e
 		}
 		steps = append(steps, "Open Chrome and make sure the Browser Bridge extension is installed and active. If Chrome reports a missing native host, run `bbx install --all` and reload the extension.")
 	}
-	if available && report.boolean("extensionConnected") && !report.boolean("accessEnabled") {
+	if available && report.boolean("extensionConnected") && report.boolean("extensionUnresponsive") {
+		// Its access state is unknown, so access advice would mislead.
+		add("extension_unresponsive", "The Browser Bridge extension is connected but did not answer health.ping. Reload the extension in that browser profile (for Chrome, turn it off and on in chrome://extensions), then retry `bbx doctor`. Restarting the daemon does not recover it.")
+	} else if available && report.boolean("extensionConnected") && !report.boolean("accessEnabled") {
 		if reason == "enabled_window_missing" {
 			add(reason, "The previously enabled window no longer exists. Focus the intended Chrome window and click Enable in the Browser Bridge popup or side panel.")
 		} else {

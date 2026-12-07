@@ -126,6 +126,7 @@ actually returned; do not invent missing health fields.
 | Cannot connect to the socket/TCP endpoint | Check daemon availability, bridge home, permissions, and intended local/remote endpoint. |
 | Metrics/setup reply but `health.ping` times out | The daemon answers some requests. Investigate forwarding, native relay, and extension response handling; do not label this simply "daemon not started." |
 | `activeExtensions` or `extensionCount` is positive | A transport connection exists; this does not prove the extension can answer requests. |
+| Health succeeds with `extension: "unresponsive"`, or doctor reports `extension_unresponsive` | The native connection is live, but the extension did not answer within 5 seconds. Ask the user to reload the extension in that profile; restarting the daemon or reinstalling the host does not recover it. Its access state is unknown, so do not request access. |
 | `healthAvailable: false` with `extensionConnected: false`, `accessEnabled: false`, or `profileCount: 0` | These can be fallback values in incomplete reports. Do not diagnose disabled access or a missing profile from them alone. |
 | Health succeeds but access is disabled | Request user-enabled access to the intended scope. This is not an installation failure. |
 | Local CLI works but MCP fails | Inspect the client process and its selected MCP config, scope, environment, and executable. |

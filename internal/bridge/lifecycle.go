@@ -299,6 +299,8 @@ func doctorCLI(ctx context.Context, c config, args []string) error {
 			report["health"] = value(health)
 			if !health.boolean("extensionConnected") {
 				issues = append(issues, "Browser extension is not connected")
+			} else if health.text("extension") == "unresponsive" {
+				issues = append(issues, "Browser extension is connected but did not answer health.ping. Reload the Browser Bridge extension in that browser profile")
 			}
 			if access := health.object("access"); access != nil && !access.boolean("enabled") {
 				issues = append(issues, "Browser window access is not enabled")
