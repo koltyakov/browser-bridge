@@ -25,10 +25,14 @@ const (
 )
 
 type installAgentMCPDefinition struct {
-	format        installConfigFormat
-	key           string
-	keyForPath    func(string, installScope) string
-	entry         object
+	format       installConfigFormat
+	key          string
+	keyForPath   func(string, installScope) string
+	entry        object
+	entryForPath func(string, installScope) object
+	// everyPath reports the client as configured only when every MCP path has
+	// the entry, so setup offers to add a newly supported companion config.
+	everyPath     bool
 	userOnly      bool
 	paths         func(installScope) []string
 	removePaths   func(installScope) []string
@@ -72,10 +76,13 @@ var installAgentLabels map[string]string
 func init() {
 	installAgentRegistry = []installAgentDefinition{
 		{
+			// Claude Code shares this target with the Claude desktop app, whose
+			// chat and Cowork modes load claude_desktop_config.json instead.
+			// Desktop doesn't read file skills; MCP instructions cover it.
 			key: "claude", label: "Claude Code",
-			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(true), paths: installScopedConfigPaths(".claude.json", ".mcp.json")},
+			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(true), entryForPath: installClaudeMCPEntry, everyPath: true, paths: installClaudeMCPPaths},
 			skill:    installAgentSkillDefinition{base: installScopedDirectory(".claude/skills", ".claude/skills")},
-			presence: installAgentPresence{legacy: true, commands: []string{"claude"}, homeHints: []string{".claude", ".claude.json"}},
+			presence: installAgentPresence{legacy: true, commands: []string{"claude"}, homeHints: []string{".claude", ".claude.json"}, apps: []string{"Claude.app"}},
 		},
 		{
 			key: "codex", label: "Codex (OpenAI)", aliases: []string{"openai"},

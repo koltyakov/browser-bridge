@@ -90,10 +90,11 @@ func installCollectStatus(scope installScope) object {
 		if len(paths) > 0 {
 			preferred = paths[0]
 		}
-		exists, configured, stale := false, false, false
+		exists, configured, stale, missing := false, false, false, false
 		for _, path := range paths {
 			data, err := os.ReadFile(path)
 			if err != nil {
+				missing = true
 				continue
 			}
 			if !exists {
@@ -106,7 +107,13 @@ func installCollectStatus(scope installScope) object {
 					stale = installMCPStale(string(data), target, path, scope)
 				}
 				configured = true
+			} else {
+				missing = true
 			}
+		}
+		if agent := installAgentByKey(target); configured && missing && agent.mcp.everyPath {
+			// Offer Install again so the next run adds the missing config.
+			configured, stale = false, false
 		}
 		mcpClients = append(mcpClients, object{"key": value(target), "label": value(installAgentLabels[target]), "detected": value(mcpDetected), "configPath": value(preferred), "configExists": value(exists), "configured": value(configured), "stale": value(stale)})
 		base := installSkillBase(target, scope)

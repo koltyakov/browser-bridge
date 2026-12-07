@@ -550,3 +550,89 @@ func mustRead(t *testing.T, path string) string {
 	}
 	return string(raw)
 }
+
+func TestClaudeTargetCoversClaudeDesktop(t *testing.T) {
+	c, scope := installTestScope(t)
+	t.Setenv("PATH", t.TempDir())
+	code := filepath.Join(scope.home, ".claude.json")
+	desktop := installClaudeDesktopConfig(scope)
+	if paths := installMCPPaths("claude", scope); len(paths) != 1 || paths[0] != code {
+		t.Fatalf("Claude Desktop config advertised before the app created its folder: %v", paths)
+	}
+	claudeStatus := func() object {
+		t.Helper()
+		status, err := setupStatus(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entries []object
+		if err := json.Unmarshal(status["mcpClients"], &entries); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.text("key") == "claude" {
+				return entry
+			}
+		}
+		t.Fatal("missing Claude status")
+		return nil
+	}
+	if _, err := installAgentMCP("claude", scope, false); err != nil {
+		t.Fatal(err)
+	}
+	if installExists(installClaudeDesktopHome(scope)) {
+		t.Fatal("installer created the Claude Desktop folder")
+	}
+	if !claudeStatus().boolean("configured") {
+		t.Fatal("Claude Code-only install not reported as configured")
+	}
+	// The desktop app now exists with its own preferences; an existing Claude
+	// Code install must offer Install again instead of hiding the gap.
+	installTestWrite(t, desktop, `{"preferences":{"keep":true}}`)
+	if paths := installMCPPaths("claude", scope); len(paths) != 2 || paths[1] != desktop {
+		t.Fatalf("Claude Desktop config not targeted: %v", paths)
+	}
+	if claudeStatus().boolean("configured") {
+		t.Fatal("partial Claude install reported as configured")
+	}
+	if _, err := setupInstall(c, object{"kind": value("mcp"), "target": value("claude")}); err != nil {
+		t.Fatal(err)
+	}
+	if !claudeStatus().boolean("configured") {
+		t.Fatal("complete Claude install not reported as configured")
+	}
+	raw, err := os.ReadFile(desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Preferences map[string]bool                       `json:"preferences"`
+		MCPServers  map[string]map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &config); err != nil || !config.Preferences["keep"] {
+		t.Fatalf("desktop preferences lost: %s %v", raw, err)
+	}
+	entry := config.MCPServers["browser-bridge"]
+	if entry == nil || entry["type"] != nil {
+		t.Fatalf("Claude Desktop entry must be command/args/env only: %s", raw)
+	}
+	if launch := installMCPLaunchStrings(string(raw), "claude", desktop, scope); len(launch) != 3 || launch[0] != installTestBinary(t) {
+		t.Fatalf("Claude Desktop must launch the native binary: %v", launch)
+	}
+	codeRaw, _ := os.ReadFile(code)
+	if !strings.Contains(string(codeRaw), `"type": "stdio"`) && !strings.Contains(string(codeRaw), `"type":"stdio"`) {
+		t.Fatalf("Claude Code entry lost its stdio type: %s", codeRaw)
+	}
+	if _, err := setupInstall(c, object{"kind": value("mcp"), "target": value("claude"), "action": value("uninstall")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{code, desktop} {
+		data, _ := os.ReadFile(path)
+		if installMCPConfigured(string(data), "claude", path, scope) {
+			t.Fatalf("uninstall left %s configured", path)
+		}
+	}
+	if got := callerDisplayName("claude-ai"); got != "Claude Desktop" {
+		t.Fatalf("Claude Desktop attribution: %q", got)
+	}
+}

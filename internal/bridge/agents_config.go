@@ -63,10 +63,14 @@ func installMCPKey(client, path string, scope installScope) string {
 	return agent.mcp.key
 }
 
-func installMCPEntry(client string) (object, error) {
+func installMCPEntry(client, path string, scope installScope) (object, error) {
 	entry := object{}
 	if agent := installAgentByKey(client); agent != nil {
-		for key, val := range agent.mcp.entry {
+		template := agent.mcp.entry
+		if agent.mcp.entryForPath != nil {
+			template = agent.mcp.entryForPath(path, scope)
+		}
+		for key, val := range template {
 			entry[key] = append([]byte(nil), val...)
 		}
 	}
@@ -117,7 +121,7 @@ func installUpdateJSONConfig(raw, client, path string, scope installScope, remov
 		return installJSONEdit(raw, keys, nil)
 	}
 	existing := installJSONLookup(root, keys...)
-	entry, err := installMCPEntry(client)
+	entry, err := installMCPEntry(client, path, scope)
 	if err != nil {
 		return "", err
 	}

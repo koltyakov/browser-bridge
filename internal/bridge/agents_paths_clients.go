@@ -18,6 +18,45 @@ func installCodexHome(scope installScope) string {
 	return filepath.Join(scope.home, ".codex")
 }
 
+// installClaudeDesktopHome is the Claude desktop app's data folder. Its chat
+// and Cowork modes read local MCP servers from claude_desktop_config.json
+// there; only its Code tab uses Claude Code's ~/.claude.json.
+func installClaudeDesktopHome(scope installScope) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(scope.home, "Library", "Application Support", "Claude")
+	case "windows":
+		base := os.Getenv("APPDATA")
+		if base == "" {
+			base = filepath.Join(scope.home, "AppData", "Roaming")
+		}
+		return filepath.Join(base, "Claude")
+	}
+	if base := xdgDirectory(os.Getenv, "XDG_CONFIG_HOME", ""); base != "" {
+		return filepath.Join(base, "Claude")
+	}
+	return filepath.Join(scope.home, ".config", "Claude")
+}
+
+func installClaudeDesktopConfig(scope installScope) string {
+	return filepath.Join(installClaudeDesktopHome(scope), "claude_desktop_config.json")
+}
+
+// The Claude target also covers the desktop app's chat and Cowork modes, but
+// only once the app has created its data folder. Never create it speculatively.
+func installClaudeMCPPaths(scope installScope) []string {
+	paths := installScopedConfigPaths(".claude.json", ".mcp.json")(scope)
+	if scope.global && installExists(installClaudeDesktopHome(scope)) {
+		paths = append(paths, installClaudeDesktopConfig(scope))
+	}
+	return paths
+}
+
+// Claude Desktop documents command/args/env entries without a transport type.
+func installClaudeMCPEntry(path string, scope installScope) object {
+	return installStdioEntry(filepath.Clean(path) != installClaudeDesktopConfig(scope))
+}
+
 func installGeminiHome(scope installScope) string {
 	if home := os.Getenv("GEMINI_CLI_HOME"); home != "" {
 		return home

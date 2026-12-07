@@ -12,7 +12,7 @@ Upgrading an existing installation? Follow the [v1 to v2 migration guide](https:
 
 ## Supported Agents
 
-Managed installs support Claude Code, Codex (OpenAI), OpenCode, Cursor / Grok Build, GitHub Copilot, Antigravity, Gemini CLI, Muse Code, Devin Desktop (formerly Windsurf), Cline, Zed, Amp, Factory Droid, Pi, Kilo Code, Qwen Code, Goose, OpenHands, and generic `.agents` layouts for MCP and CLI skills.
+Managed installs support Claude Code and the Claude desktop app, Codex (OpenAI), OpenCode, Cursor / Grok Build, GitHub Copilot, Antigravity, Gemini CLI, Muse Code, Devin Desktop (formerly Windsurf), Cline, Zed, Amp, Factory Droid, Pi, Kilo Code, Qwen Code, Goose, OpenHands, and generic `.agents` layouts for MCP and CLI skills.
 
 <table align="center">
   <tr>
