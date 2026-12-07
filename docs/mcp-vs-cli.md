@@ -373,21 +373,21 @@ Neither path receives a browser-host filesystem path.
 
 ## Client Compatibility Matrix
 
-| Client         | MCP Support              | CLI Skill Support | Recommended Path             |
-| -------------- | ------------------------ | ----------------- | ---------------------------- |
-| Codex (OpenAI) | Yes (TOML config)        | Yes               | MCP preferred                |
-| Claude Code    | Yes                      | Yes               | MCP preferred                |
-| OpenCode       | Yes (local type)         | Yes               | MCP preferred                |
-| GitHub Copilot | Yes (VS Code)            | Limited (sandbox) | **MCP required**             |
-| Cursor         | Yes                      | Yes               | MCP preferred                |
-| Devin Desktop  | Yes                      | Yes               | MCP preferred                |
-| Antigravity    | Yes                      | Yes               | MCP preferred                |
-| Gemini CLI     | Yes                      | Yes               | MCP preferred                |
-| Cline          | Yes (user scope)         | Yes               | MCP preferred                |
-| Zed            | Yes (native agent)       | Yes               | MCP preferred (native agent) |
-| Amp            | Yes                      | Yes               | MCP preferred                |
-| Factory Droid  | Yes                      | Yes               | MCP preferred                |
-| Generic agents | Yes (`.agents/mcp.json`) | `.agents/skills/` | MCP preferred when available |
+| Client              | MCP Support              | CLI Skill Support | Recommended Path             |
+| ------------------- | ------------------------ | ----------------- | ---------------------------- |
+| Claude Code         | Yes                      | Yes               | MCP preferred                |
+| Codex (OpenAI)      | Yes (TOML config)        | Yes               | MCP preferred                |
+| OpenCode            | Yes (local type)         | Yes               | MCP preferred                |
+| Cursor / Grok Build | Yes                      | Yes (desktop app) | MCP preferred                |
+| GitHub Copilot      | Yes (VS Code)            | Limited (sandbox) | **MCP required**             |
+| Antigravity         | Yes                      | Yes               | MCP preferred                |
+| Gemini CLI          | Yes                      | Yes               | MCP preferred                |
+| Devin Desktop       | Yes                      | Yes               | MCP preferred                |
+| Cline               | Yes (user scope)         | Yes               | MCP preferred                |
+| Zed                 | Yes (native agent)       | Yes               | MCP preferred (native agent) |
+| Amp                 | Yes                      | Yes               | MCP preferred                |
+| Factory Droid       | Yes                      | Yes               | MCP preferred                |
+| Generic agents      | Yes (`.agents/mcp.json`) | `.agents/skills/` | MCP preferred when available |
 
 ## Summary
 

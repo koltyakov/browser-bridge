@@ -12,10 +12,18 @@ Upgrading an existing installation? Follow the [v1 to v2 migration guide](https:
 
 ## Supported Agents
 
-Managed installs support Codex (OpenAI), Claude Code, OpenCode, GitHub Copilot, Cursor, Devin Desktop (formerly Windsurf), Antigravity, Gemini CLI, Cline, Zed, Amp, Factory Droid, Pi, Kilo Code, Qwen Code, Goose, OpenHands, Muse Code, Grok Build, and generic `.agents` layouts for MCP and CLI skills. Devin Desktop keeps the `windsurf` setup target for compatibility. Cline, Goose, OpenHands, and Muse MCP setup is user-scope only; their CLI skills also support projects. Zed support targets its native agent; external agents keep their own configuration.
+Managed installs support Claude Code, Codex (OpenAI), OpenCode, Cursor / Grok Build, GitHub Copilot, Antigravity, Gemini CLI, Muse Code, Devin Desktop (formerly Windsurf), Cline, Zed, Amp, Factory Droid, Pi, Kilo Code, Qwen Code, Goose, OpenHands, and generic `.agents` layouts for MCP and CLI skills.
 
 <table align="center">
   <tr>
+    <td align="center" width="140">
+      <a href="https://claude.com/product/claude-code">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="https://unpkg.com/@lobehub/icons-static-png@latest/dark/claude.png" />
+          <img src="https://unpkg.com/@lobehub/icons-static-png@latest/light/claude.png" alt="Claude Code" style="width: 44px; height: 44px; object-fit: contain;" />
+        </picture>
+      </a>
+    </td>
     <td align="center" width="140">
       <a href="https://openai.com/codex/">
         <picture>
@@ -25,10 +33,10 @@ Managed installs support Codex (OpenAI), Claude Code, OpenCode, GitHub Copilot, 
       </a>
     </td>
     <td align="center" width="140">
-      <a href="https://claude.com/product/claude-code">
+      <a href="https://opencode.ai/">
         <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="https://unpkg.com/@lobehub/icons-static-png@latest/dark/claude.png" />
-          <img src="https://unpkg.com/@lobehub/icons-static-png@latest/light/claude.png" alt="Claude Code" style="width: 44px; height: 44px; object-fit: contain;" />
+          <source media="(prefers-color-scheme: dark)" srcset="https://unpkg.com/@lobehub/icons-static-png@latest/dark/opencode.png" />
+          <img src="https://unpkg.com/@lobehub/icons-static-png@latest/light/opencode.png" alt="OpenCode" style="width: 44px; height: 44px; object-fit: contain;" />
         </picture>
       </a>
     </td>
@@ -40,27 +48,19 @@ Managed installs support Codex (OpenAI), Claude Code, OpenCode, GitHub Copilot, 
         </picture>
       </a>
     </td>
+  </tr>
+  <tr>
+    <td align="center">Claude Code</td>
+    <td align="center">OpenAI Codex</td>
+    <td align="center">OpenCode</td>
+    <td align="center">Cursor / Grok Build</td>
+  </tr>
+  <tr>
     <td align="center" width="140">
       <a href="https://github.com/features/copilot">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="https://unpkg.com/@lobehub/icons-static-png@latest/dark/githubcopilot.png" />
           <img src="https://unpkg.com/@lobehub/icons-static-png@latest/light/githubcopilot.png" alt="GitHub Copilot" style="width: 44px; height: 44px; object-fit: contain;" />
-        </picture>
-      </a>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">OpenAI Codex</td>
-    <td align="center">Claude Code</td>
-    <td align="center">Cursor</td>
-    <td align="center">GitHub Copilot</td>
-  </tr>
-  <tr>
-    <td align="center" width="140">
-      <a href="https://opencode.ai/">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="https://unpkg.com/@lobehub/icons-static-png@latest/dark/opencode.png" />
-          <img src="https://unpkg.com/@lobehub/icons-static-png@latest/light/opencode.png" alt="OpenCode" style="width: 44px; height: 44px; object-fit: contain;" />
         </picture>
       </a>
     </td>
@@ -81,14 +81,14 @@ Managed installs support Codex (OpenAI), Claude Code, OpenCode, GitHub Copilot, 
       </a>
     </td>
     <td align="center" width="140">
-      <code>.agents</code>
+      <a href="https://github.com/koltyakov/browser-bridge/blob/main/docs/manual-setup.md#3-managed-setup-for-supported-clients"><strong>…</strong></a>
     </td>
   </tr>
   <tr>
-    <td align="center">OpenCode</td>
+    <td align="center">GitHub Copilot</td>
     <td align="center">Antigravity</td>
     <td align="center">Windsurf</td>
-    <td align="center">Generic agents</td>
+    <td align="center">And more...</td>
   </tr>
 </table>
 

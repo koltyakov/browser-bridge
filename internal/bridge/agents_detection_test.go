@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -34,7 +35,6 @@ func TestAdditionalPackageFingerprints(t *testing.T) {
 		{"pi", `{"name":"@mariozechner/pi-coding-agent"}`},
 		{"kilo", `{"name":"@kilocode/cli"}`},
 		{"qwen", `{"name":"@qwen-code/qwen-code"}`},
-		{"grok", `{"name":"@xai-official/grok"}`},
 	} {
 		t.Run(test.target+test.manifest, func(t *testing.T) {
 			_, scope := installTestScope(t)
@@ -65,7 +65,7 @@ func TestAdditionalDetectionRejectsRetainedFoldersAndNameCollisions(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	for _, target := range []string{"gemini", "cline", "amp", "droid", "pi", "kilo", "qwen", "goose", "openhands", "muse", "grok"} {
+	for _, target := range []string{"gemini", "cline", "amp", "droid", "pi", "kilo", "qwen", "goose", "openhands", "muse"} {
 		if installAgentDetected(target, scope) {
 			t.Fatalf("retained %s config directory counted as an installation", target)
 		}
@@ -83,11 +83,105 @@ func TestAdditionalDetectionRejectsRetainedFoldersAndNameCollisions(t *testing.T
 	if installAgentDetected("amp", scope) {
 		t.Fatal("the unrelated amp editor counted as the coding agent")
 	}
-	for _, target := range []string{"pi", "grok", "muse"} {
+	for _, target := range []string{"pi", "muse"} {
 		installTestWrite(t, filepath.Join(bin, "package.json"), `{"name":"`+target+`-cli"}`)
 		if installAgentDetected(target, scope) {
 			t.Fatal("unofficial package counted as", target)
 		}
+	}
+}
+
+// The Grok Build TUI merged into the cursor target. Its signals keep the
+// standalone target's strictness: a bare grok name or retained ~/.grok folder
+// doesn't count, so community wrappers aren't mistaken for it.
+func TestGrokBuildTUIDetectsCursorTarget(t *testing.T) {
+	isolated := func(t *testing.T) (installScope, string) {
+		t.Helper()
+		_, scope := installTestScope(t)
+		bin := t.TempDir()
+		t.Setenv("PATH", bin)
+		if runtime.GOOS == "windows" {
+			t.Setenv("PATHEXT", ".EXE")
+		}
+		return scope, bin
+	}
+	t.Run("rejects uncorroborated signals", func(t *testing.T) {
+		scope, bin := isolated(t)
+		if err := os.MkdirAll(filepath.Join(scope.home, ".grok", "skills"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if installAgentDetected("cursor", scope) {
+			t.Fatal("retained ~/.grok folder counted as Grok Build")
+		}
+		installTestExecutable(t, filepath.Join(bin, "grok"))
+		if installAgentDetected("cursor", scope) {
+			t.Fatal("bare grok command counted as Grok Build")
+		}
+		installTestWrite(t, filepath.Join(bin, "package.json"), `{"name":"grok-cli"}`)
+		if installAgentDetected("cursor", scope) {
+			t.Fatal("community grok package counted as Grok Build")
+		}
+	})
+	t.Run("official package", func(t *testing.T) {
+		scope, _ := isolated(t)
+		pkg := filepath.Join(scope.home, "package")
+		installTestWrite(t, filepath.Join(pkg, "package.json"), `{"name":"@xai-official/grok"}`)
+		bin := filepath.Join(pkg, "bin")
+		path := installTestExecutable(t, filepath.Join(bin, "grok"))
+		t.Setenv("PATH", bin)
+		if !installAgentDetected("cursor", scope) {
+			t.Fatal("official Grok Build package wasn't detected")
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if installAgentDetected("cursor", scope) {
+			t.Fatal("orphaned Grok Build package manifest counted as installed")
+		}
+	})
+	t.Run("native installer tree", func(t *testing.T) {
+		scope, _ := isolated(t)
+		installTestExecutable(t, filepath.Join(scope.home, ".grok", "bin", "grok"))
+		if !installAgentDetected("cursor", scope) {
+			t.Fatal("Grok Build native tree wasn't detected")
+		}
+	})
+	t.Run("GROK_BIN_DIR", func(t *testing.T) {
+		scope, _ := isolated(t)
+		dir := filepath.Join(scope.home, "custom-grok")
+		t.Setenv("GROK_BIN_DIR", dir)
+		installTestExecutable(t, filepath.Join(dir, "grok"))
+		if !installAgentDetected("cursor", scope) {
+			t.Fatal("GROK_BIN_DIR install wasn't detected")
+		}
+	})
+}
+
+func TestRetiredGrokTargetResolvesToCursor(t *testing.T) {
+	c, scope := installTestScope(t)
+	if installContains(installAgentNames, "grok") {
+		t.Fatal("grok must not be listed as a separate target")
+	}
+	for _, skill := range []bool{false, true} {
+		got, err := installParseTargets("grok,cursor", skill)
+		if err != nil || strings.Join(got, ",") != "cursor" {
+			t.Fatalf("grok didn't merge into cursor: %v %v", got, err)
+		}
+	}
+	result, err := setupInstall(c, object{"kind": value("mcp"), "target": value(" Grok ")})
+	if err != nil || result.text("target") != "cursor" {
+		t.Fatalf("setup.install grok: %v %v", result, err)
+	}
+	// The Grok Build TUI loads Cursor's MCP config, so no ~/.grok file is written.
+	if !installExists(installMCPPath("cursor", scope)) || installExists(filepath.Join(scope.home, ".grok")) {
+		t.Fatal("grok MCP install must write Cursor's config only")
+	}
+	if _, err := setupInstall(c, object{"kind": value("mcp"), "target": value("grok"), "action": value("uninstall")}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(installMCPPath("cursor", scope))
+	if strings.Contains(string(raw), "browser-bridge") {
+		t.Fatal("grok uninstall left the Cursor entry", string(raw))
 	}
 }
 

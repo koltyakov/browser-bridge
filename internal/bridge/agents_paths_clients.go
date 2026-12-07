@@ -129,13 +129,6 @@ func installQwenHome(scope installScope) string {
 	return filepath.Join(scope.home, ".qwen")
 }
 
-func installGrokHome(scope installScope) string {
-	if dir := os.Getenv("GROK_HOME"); dir != "" {
-		return installExpandedHome(dir, scope)
-	}
-	return filepath.Join(scope.home, ".grok")
-}
-
 func installMuseHome(scope installScope) string {
 	base := xdgDirectory(os.Getenv, "XDG_CONFIG_HOME", filepath.Join(scope.home, ".config"))
 	return filepath.Join(base, "muse")

@@ -50,10 +50,21 @@ func callerDisplayName(name string) string {
 		key = "codex"
 	case "claudecodecli":
 		key = "claude"
+	case "grokbuild", "grokbuildtui":
+		key = "cursor"
 	}
 	for _, agent := range installAgentRegistry {
-		if key == compact(agent.key) || key == compact(agent.label) {
-			return agent.label
+		display := agent.label
+		if agent.caller != "" {
+			display = agent.caller
+		}
+		if key == compact(agent.key) || key == compact(agent.label) || key == compact(display) {
+			return display
+		}
+		for _, retired := range agent.retired {
+			if key == compact(retired) {
+				return display
+			}
 		}
 	}
 	return name

@@ -356,7 +356,7 @@ func TestAdditionalSkillParentSymlinksAreDeduplicated(t *testing.T) {
 func TestAdditionalSetupInstallAndStatus(t *testing.T) {
 	c, _ := installTestScope(t)
 	t.Setenv("PATH", t.TempDir())
-	targets := []string{"gemini", "cline", "zed", "amp", "droid", "pi", "kilo", "qwen", "goose", "openhands", "muse", "grok"}
+	targets := []string{"gemini", "cline", "zed", "amp", "droid", "pi", "kilo", "qwen", "goose", "openhands", "muse"}
 	for _, target := range targets {
 		for _, kind := range []string{"mcp", "skill"} {
 			result, err := setupInstall(c, object{"kind": value(kind), "target": value(target)})

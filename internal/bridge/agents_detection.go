@@ -62,15 +62,24 @@ func installPresenceDetected(agent *installAgentDefinition, scope installScope) 
 				return true
 			}
 		}
-		if runtime.GOOS == "darwin" {
+		for _, root := range installApplicationRoots(scope) {
 			for _, app := range presence.apps {
-				if installExists(filepath.Join("/Applications", app)) || installExists(filepath.Join(scope.home, "Applications", app)) {
+				if installExists(filepath.Join(root, app)) {
 					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+// installApplicationRoots lists the macOS application folders searched for app
+// bundles. Tests replace it so apps installed on the host can't affect results.
+var installApplicationRoots = func(scope installScope) []string {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	return []string{"/Applications", filepath.Join(scope.home, "Applications")}
 }
 
 func installExecutableExists(path string) bool {
@@ -200,17 +209,15 @@ func installEditorExtensionDetected(scope installScope, publisher, name string) 
 }
 
 func installZedDetected(scope installScope) bool {
-	if runtime.GOOS == "darwin" {
-		for _, root := range []string{"/Applications", filepath.Join(scope.home, "Applications")} {
-			for _, app := range []string{"Zed.app", "Zed Preview.app"} {
-				bundle := filepath.Join(root, app, "Contents")
-				if !installExecutableExists(filepath.Join(bundle, "MacOS", "zed")) {
-					continue
-				}
-				plist, err := installReadFingerprint(filepath.Join(bundle, "Info.plist"))
-				if err == nil && (strings.Contains(string(plist), "<string>dev.zed.Zed</string>") || strings.Contains(string(plist), "<string>dev.zed.Zed-Preview</string>")) {
-					return true
-				}
+	for _, root := range installApplicationRoots(scope) {
+		for _, app := range []string{"Zed.app", "Zed Preview.app"} {
+			bundle := filepath.Join(root, app, "Contents")
+			if !installExecutableExists(filepath.Join(bundle, "MacOS", "zed")) {
+				continue
+			}
+			plist, err := installReadFingerprint(filepath.Join(bundle, "Info.plist"))
+			if err == nil && (strings.Contains(string(plist), "<string>dev.zed.Zed</string>") || strings.Contains(string(plist), "<string>dev.zed.Zed-Preview</string>")) {
+				return true
 			}
 		}
 	}

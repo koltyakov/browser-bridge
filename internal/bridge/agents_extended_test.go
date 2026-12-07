@@ -13,7 +13,7 @@ func TestExtendedAgentPathsAndOverrides(t *testing.T) {
 	_, scope := installTestScope(t)
 	for target, suffix := range map[string]string{
 		"pi": ".pi/agent/mcp.json", "kilo": ".config/kilo/kilo.jsonc", "qwen": ".qwen/settings.json",
-		"openhands": ".openhands/mcp.json", "muse": ".config/muse/settings.json", "grok": ".grok/config.toml",
+		"openhands": ".openhands/mcp.json", "muse": ".config/muse/settings.json",
 	} {
 		if got := installMCPPath(target, scope); got != filepath.Join(scope.home, filepath.FromSlash(suffix)) {
 			t.Fatalf("%s: %s", target, got)
@@ -21,7 +21,7 @@ func TestExtendedAgentPathsAndOverrides(t *testing.T) {
 	}
 	for _, test := range []struct{ target, env, suffix string }{
 		{"pi", "PI_CODING_AGENT_DIR", "mcp.json"}, {"qwen", "QWEN_HOME", "settings.json"},
-		{"grok", "GROK_HOME", "config.toml"}, {"openhands", "OPENHANDS_PERSISTENCE_DIR", "mcp.json"},
+		{"openhands", "OPENHANDS_PERSISTENCE_DIR", "mcp.json"},
 	} {
 		dir := filepath.Join(scope.home, test.target+"-custom")
 		t.Setenv(test.env, dir)
@@ -51,7 +51,7 @@ func TestExtendedAgentPathsAndOverrides(t *testing.T) {
 		t.Fatal("Muse config/skills must follow XDG_CONFIG_HOME")
 	}
 	scope.global = false
-	for target, suffix := range map[string]string{"pi": ".pi/mcp.json", "kilo": ".kilo/kilo.jsonc", "qwen": ".qwen/settings.json", "grok": ".grok/config.toml"} {
+	for target, suffix := range map[string]string{"pi": ".pi/mcp.json", "kilo": ".kilo/kilo.jsonc", "qwen": ".qwen/settings.json"} {
 		if got := installMCPPath(target, scope); got != filepath.Join(scope.project, filepath.FromSlash(suffix)) {
 			t.Fatalf("project %s inherited user override: %s", target, got)
 		}
@@ -199,41 +199,6 @@ func TestGooseYAMLPreservationAndRejection(t *testing.T) {
 	}
 }
 
-func TestGrokTOMLTransportSafety(t *testing.T) {
-	_, scope := installTestScope(t)
-	path := installMCPPath("grok", scope)
-	raw := "# user config\n[mcp_servers.'browser-bridge']\ncommand = 'old' # preserve\nargs = []\nenabled = false\nstartup_timeout_sec = 123\n[mcp_servers.'browser-bridge'.env]\nKEEP = 'secret'\n"
-	installTestWrite(t, path, raw)
-	if _, err := installAgentMCP("grok", scope, false); err != nil {
-		t.Fatal(err)
-	}
-	updated, _ := os.ReadFile(path)
-	for _, keep := range []string{"# user config", "# preserve", "enabled = false", "KEEP = 'secret'", "startup_timeout_sec = 123", `command = ` + string(value(installTestBinary(t)))} {
-		if !strings.Contains(string(updated), keep) {
-			t.Fatal("lost", keep, string(updated))
-		}
-	}
-	for _, invalid := range []string{
-		"[mcp_servers.browser-bridge]\nurl = 'https://example.com'\n",
-		"mcp_servers = { browser-bridge = { command = 'old' } }\n",
-		"[mcp_servers]\nbrowser-bridge.command = 'old'\n",
-		"mcp_servers.browser-bridge.command = 'old'\n",
-		"[mcp_servers.browser-bridge]\n\"url\" = 'https://example.com'\n",
-		"[mcp_servers.\"browser\\u002dbridge\"]\ncommand = 'old'\n",
-		"[mcp_servers.browser-bridge.transport]\ntype = 'http'\n",
-		"invalid =\n",
-	} {
-		installTestWrite(t, path, invalid)
-		if _, err := installAgentMCP("grok", scope, false); err == nil {
-			t.Fatal("accepted conflicting TOML", invalid)
-		}
-		data, _ := os.ReadFile(path)
-		if string(data) != invalid {
-			t.Fatal("changed conflicting TOML")
-		}
-	}
-}
-
 func TestExtendedSharedSkillOwnershipAndStatus(t *testing.T) {
 	_, scope := installTestScope(t)
 	t.Setenv("PATH", t.TempDir())
@@ -307,11 +272,9 @@ func TestOpenHandsPythonDistributionFingerprint(t *testing.T) {
 func TestExtendedNativeAndExtensionFingerprints(t *testing.T) {
 	_, scope := installTestScope(t)
 	t.Setenv("PATH", t.TempDir())
-	for _, target := range []string{"kilo", "grok", "goose", "muse"} {
+	for _, target := range []string{"kilo", "goose", "muse"} {
 		dir := filepath.Join(scope.home, "."+target, "bin")
 		switch target {
-		case "grok":
-			t.Setenv("GROK_BIN_DIR", dir)
 		case "goose":
 			t.Setenv("GOOSE_BIN_DIR", dir)
 		case "muse":

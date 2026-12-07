@@ -33,7 +33,6 @@ type installAgentMCPDefinition struct {
 	paths         func(installScope) []string
 	removePaths   func(installScope) []string
 	validateScope func(installScope) error
-	validateRaw   func(string) error
 	transport     installTransportPolicy
 	schemaVersion int
 	lockSuffix    string
@@ -47,9 +46,15 @@ type installAgentSkillDefinition struct {
 }
 
 type installAgentDefinition struct {
-	key      string
-	label    string
-	aliases  []string
+	key   string
+	label string
+	// caller overrides label in activity attribution, whose wire names exclude
+	// characters such as "/". Empty means label.
+	caller  string
+	aliases []string
+	// retired lists former target keys merged into this one. Unlike aliases,
+	// they resolve in every setup command, setup.install and BBX_AGENT.
+	retired  []string
 	mcp      installAgentMCPDefinition
 	skill    installAgentSkillDefinition
 	presence installAgentPresence
@@ -67,16 +72,16 @@ var installAgentLabels map[string]string
 func init() {
 	installAgentRegistry = []installAgentDefinition{
 		{
-			key: "codex", label: "Codex (OpenAI)", aliases: []string{"openai"},
-			mcp:      installAgentMCPDefinition{format: installConfigTOML, key: "mcp_servers", paths: installHomeConfigPaths(installCodexHome, "config.toml", ".codex/config.toml")},
-			skill:    installAgentSkillDefinition{base: installScopedDirectory(".codex/skills", ".codex/skills")},
-			presence: installAgentPresence{legacy: true, commands: []string{"codex"}, homeHints: []string{".codex"}},
-		},
-		{
 			key: "claude", label: "Claude Code",
 			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(true), paths: installScopedConfigPaths(".claude.json", ".mcp.json")},
 			skill:    installAgentSkillDefinition{base: installScopedDirectory(".claude/skills", ".claude/skills")},
 			presence: installAgentPresence{legacy: true, commands: []string{"claude"}, homeHints: []string{".claude", ".claude.json"}},
+		},
+		{
+			key: "codex", label: "Codex (OpenAI)", aliases: []string{"openai"},
+			mcp:      installAgentMCPDefinition{format: installConfigTOML, key: "mcp_servers", paths: installHomeConfigPaths(installCodexHome, "config.toml", ".codex/config.toml")},
+			skill:    installAgentSkillDefinition{base: installScopedDirectory(".codex/skills", ".codex/skills")},
+			presence: installAgentPresence{legacy: true, commands: []string{"codex"}, homeHints: []string{".codex"}},
 		},
 		{
 			key: "opencode", label: "OpenCode",
@@ -85,23 +90,19 @@ func init() {
 			presence: installAgentPresence{legacy: true, commands: []string{"opencode"}, homeHints: []string{".config/opencode", ".opencode"}},
 		},
 		{
+			// The Grok Build desktop app (Agents Window) is the renamed Cursor app and
+			// keeps its .cursor paths. The grok TUI target merged here because the
+			// TUI also loads ~/.cursor/mcp.json. It doesn't read .cursor/skills.
+			key: "cursor", label: "Cursor / Grok Build", caller: "Cursor (Grok Build)", retired: []string{"grok"},
+			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(false), paths: installScopedConfigPaths(".cursor/mcp.json", ".cursor/mcp.json")},
+			skill:    installAgentSkillDefinition{base: installScopedDirectory(".cursor/skills", ".cursor/skills")},
+			presence: installAgentPresence{legacy: true, commands: []string{"cursor", "grok-build"}, homeHints: []string{".cursor"}, apps: []string{"Cursor.app", "Grok Build.app"}, packages: []string{"@xai-official/grok"}, nativePaths: installNativePaths("GROK_BIN_DIR", "", ".grok/bin/grok", ".grok/bin/grok"), detect: installGrokTUIDetected},
+		},
+		{
 			key: "copilot", label: "GitHub Copilot",
 			mcp:      installAgentMCPDefinition{keyForPath: installCopilotMCPKey, entry: installStdioEntry(true), paths: installCopilotMCPPaths},
 			skill:    installAgentSkillDefinition{base: installScopedDirectory(".copilot/skills", ".github/skills"), note: installCopilotNote},
 			presence: installAgentPresence{legacy: true, commands: []string{"code"}, homeHints: []string{".vscode"}, apps: []string{"Visual Studio Code.app"}, detect: installCopilotDetected},
-		},
-		{
-			key: "cursor", label: "Cursor",
-			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(false), paths: installScopedConfigPaths(".cursor/mcp.json", ".cursor/mcp.json")},
-			skill:    installAgentSkillDefinition{base: installScopedDirectory(".cursor/skills", ".cursor/skills")},
-			presence: installAgentPresence{legacy: true, commands: []string{"cursor"}, homeHints: []string{".cursor"}, apps: []string{"Cursor.app"}},
-		},
-		{
-			// Keep the target key and paths compatible with existing Windsurf installs.
-			key: "windsurf", label: "Devin Desktop",
-			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(false), paths: installScopedConfigPaths(".codeium/windsurf/mcp_config.json", ".windsurf/mcp_config.json")},
-			skill:    installAgentSkillDefinition{base: installScopedDirectory(".codeium/windsurf/skills", ".windsurf/skills")},
-			presence: installAgentPresence{legacy: true, commands: []string{"devin-desktop", "surf", "windsurf"}, homeHints: []string{".codeium/windsurf"}, apps: []string{"Devin.app", "Windsurf.app"}},
 		},
 		{
 			key: "antigravity", label: "Antigravity", aliases: []string{"google"},
@@ -114,6 +115,19 @@ func init() {
 			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(false), transport: installTransportStdio, paths: installHomeConfigPaths(installGeminiHome, ".gemini/settings.json", ".gemini/settings.json")},
 			skill:    installAgentSkillDefinition{base: installHomeSkillDirectory(installGeminiHome, ".gemini/skills", ".gemini/skills")},
 			presence: installAgentPresence{commands: []string{"gemini"}, packages: []string{"@google/gemini-cli"}},
+		},
+		{
+			key: "muse", label: "Muse Code",
+			mcp:      installAgentMCPDefinition{key: "mcp_servers", entry: object{"transport": value("stdio"), "command": value("bbx"), "args": value([]string{"mcp", "serve"}), "env": value(object{}), "mode": value("optional")}, userOnly: true, paths: installHomeConfigPaths(installMuseHome, "settings.json", ""), transport: installTransportStringStdio, schemaVersion: 1},
+			skill:    installAgentSkillDefinition{base: installHomeSkillDirectory(installMuseHome, "skills", ".agents/skills"), sharedProject: true},
+			presence: installAgentPresence{commands: []string{"muse"}, pathMatch: installMuseLauncherMatches, nativePaths: installNativePaths("MUSE_INSTALL_DIR", "", ".local/bin/muse", ".local/bin/muse"), nativeMatch: installMuseLauncherMatches},
+		},
+		{
+			// Keep the target key and paths compatible with existing Windsurf installs.
+			key: "windsurf", label: "Devin Desktop",
+			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(false), paths: installScopedConfigPaths(".codeium/windsurf/mcp_config.json", ".windsurf/mcp_config.json")},
+			skill:    installAgentSkillDefinition{base: installScopedDirectory(".codeium/windsurf/skills", ".windsurf/skills")},
+			presence: installAgentPresence{legacy: true, commands: []string{"devin-desktop", "surf", "windsurf"}, homeHints: []string{".codeium/windsurf"}, apps: []string{"Devin.app", "Windsurf.app"}},
 		},
 		{
 			key: "cline", label: "Cline",
@@ -168,18 +182,6 @@ func init() {
 			mcp:      installAgentMCPDefinition{key: "mcpServers", entry: installStdioEntry(false), userOnly: true, paths: installHomeConfigPaths(installOpenHandsHome, "mcp.json", ""), transport: installTransportStdio},
 			skill:    installAgentSkillDefinition{base: installScopedDirectory(".agents/skills", ".agents/skills"), sharedUser: true, sharedProject: true},
 			presence: installAgentPresence{commands: []string{"openhands"}, pathMatch: installOpenHandsPythonMatches, nativePaths: installNativePaths("", "", ".local/bin/openhands", ".local/bin/openhands"), nativeMatch: installOpenHandsPythonMatches},
-		},
-		{
-			key: "muse", label: "Muse Code",
-			mcp:      installAgentMCPDefinition{key: "mcp_servers", entry: object{"transport": value("stdio"), "command": value("bbx"), "args": value([]string{"mcp", "serve"}), "env": value(object{}), "mode": value("optional")}, userOnly: true, paths: installHomeConfigPaths(installMuseHome, "settings.json", ""), transport: installTransportStringStdio, schemaVersion: 1},
-			skill:    installAgentSkillDefinition{base: installHomeSkillDirectory(installMuseHome, "skills", ".agents/skills"), sharedProject: true},
-			presence: installAgentPresence{commands: []string{"muse"}, pathMatch: installMuseLauncherMatches, nativePaths: installNativePaths("MUSE_INSTALL_DIR", "", ".local/bin/muse", ".local/bin/muse"), nativeMatch: installMuseLauncherMatches},
-		},
-		{
-			key: "grok", label: "Grok Build",
-			mcp:      installAgentMCPDefinition{format: installConfigTOML, key: "mcp_servers", paths: installHomeConfigPaths(installGrokHome, "config.toml", ".grok/config.toml"), validateRaw: installValidateGrokConfig},
-			skill:    installAgentSkillDefinition{base: installHomeSkillDirectory(installGrokHome, "skills", ".grok/skills")},
-			presence: installAgentPresence{commands: []string{"grok"}, packages: []string{"@xai-official/grok"}, nativePaths: installNativePaths("GROK_BIN_DIR", "", ".grok/bin/grok", ".grok/bin/grok")},
 		},
 		{
 			key: "agents", label: "Generic agents",

@@ -141,7 +141,7 @@ func setupInstall(c config, params object) (object, error) {
 		return nil, errors.New(`setup.install action must be "install" or "uninstall"`)
 	}
 	kind := params.text("kind")
-	target := strings.ToLower(strings.TrimSpace(params.text("target")))
+	target := installResolveRetired(strings.ToLower(strings.TrimSpace(params.text("target"))))
 	if kind != "mcp" && kind != "skill" {
 		return nil, errors.New(`setup.install requires kind to be "mcp" or "skill"`)
 	}
@@ -169,6 +169,16 @@ func setupInstall(c config, params object) (object, error) {
 	return object{"action": value(action), "kind": value(kind), "target": value(target), "paths": value(paths)}, nil
 }
 
+// installResolveRetired maps a former target key to the target it merged into.
+func installResolveRetired(target string) string {
+	for _, agent := range installAgentRegistry {
+		if installContains(agent.retired, target) {
+			return agent.key
+		}
+	}
+	return target
+}
+
 func installSelectsAll(raw string) bool {
 	for _, part := range strings.Split(strings.ToLower(raw), ",") {
 		if strings.TrimSpace(part) == "all" {
@@ -189,6 +199,7 @@ func installParseTargets(raw string, aliases bool) ([]string, error) {
 		if target == "" {
 			continue
 		}
+		target = installResolveRetired(target)
 		if aliases {
 			for _, agent := range installAgentRegistry {
 				if installContains(agent.aliases, target) {

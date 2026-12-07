@@ -160,11 +160,6 @@ func installWriteMCPConfig(client, path string, scope installScope, remove bool)
 	}
 	raw := string(data)
 	var updated string
-	if agent.mcp.validateRaw != nil && !remove {
-		if err := agent.mcp.validateRaw(raw); err != nil {
-			return false, err
-		}
-	}
 	switch agent.mcp.format {
 	case installConfigTOML:
 		updated, err = installUpdateCodex(raw, remove)

@@ -3,6 +3,7 @@ package bridge
 import (
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -20,6 +21,14 @@ func installCopilotDetected(scope installScope) bool {
 		return installExists(filepath.Join(local, "Programs", "Microsoft VS Code"))
 	}
 	return false
+}
+
+// The Grok Build TUI belongs to the cursor target. A grok command on PATH
+// counts only with the official package behind it, so community wrappers with
+// the same name are not mistaken for it. The native tree is a presence path.
+func installGrokTUIDetected(_ installScope) bool {
+	path, err := exec.LookPath("grok")
+	return err == nil && installAgentPackageMatches(path, "cursor")
 }
 
 func installGooseExecutableMatches(path string) bool {

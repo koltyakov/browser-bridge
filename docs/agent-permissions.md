@@ -87,33 +87,6 @@ Notes:
 
 Sources: [Codex config basics](https://developers.openai.com/codex/config-basic), [Codex config reference](https://developers.openai.com/codex/config-reference), [Codex rules](https://developers.openai.com/codex/rules).
 
-## GitHub Copilot In VS Code
-
-VS Code and GitHub Copilot document MCP configuration in workspace `.vscode/mcp.json` or user-profile MCP configuration opened through **MCP: Open User Configuration**. The documented flow asks users to trust the MCP server when it starts, and Copilot may still ask to confirm individual tool invocations.
-
-There is no documented VS Code/Copilot setting equivalent to Claude's `mcp__browser-bridge__*` or Codex's `default_tools_approval_mode = "approve"` for all tools from one MCP server.
-
-Recommended BBX approach:
-
-- Use MCP mode instead of shelling out to `bbx` in Copilot, because Copilot shells are often sandboxed.
-- Let Browser Bridge's MCP instructions steer the agent to `browser_call` in permission-ask contexts so the first approval covers the generic BBX tool rather than each specialized tool.
-- Use VS Code's **Configure Tools** UI to keep only Browser Bridge tools you actually want enabled.
-- If you enable VS Code MCP sandboxing for a local stdio server, VS Code documents that sandboxed tool calls are auto-approved, but the sandbox must still allow the Browser Bridge MCP server to reach the local daemon socket. Test before relying on this.
-
-Sources: [GitHub Copilot MCP docs](https://docs.github.com/en/copilot/customizing-copilot/using-model-context-protocol/extending-copilot-chat-with-mcp), [VS Code MCP servers](https://code.visualstudio.com/docs/copilot/chat/mcp-servers).
-
-## Cursor
-
-Cursor supports MCP, and Browser Bridge can install Cursor MCP config globally or per project. Public Cursor docs are frequently rendered client-side and do not currently expose a documented wildcard permission rule equivalent to Claude's MCP allow syntax in the pages Browser Bridge can verify.
-
-Recommended BBX approach:
-
-- Prefer MCP mode when Cursor exposes Browser Bridge tools.
-- If Cursor prompts per tool, ask it to use `browser_call` for BBX operations so only one Browser Bridge MCP tool needs approval.
-- For CLI-skill mode, configure Cursor's shell-command permissions if your Cursor version exposes them, using a `bbx *` command-prefix allow rule. Verify the exact syntax in Cursor's current settings UI before sharing it with a team.
-
-Source checked: [Cursor docs](https://docs.cursor.com/).
-
 ## OpenCode
 
 OpenCode stores global config at `~/.config/opencode/opencode.json` and project config in `opencode.json`. OpenCode documents `permission` rules with wildcard matching. By default, OpenCode allows most operations; prompts usually appear only after you configure stricter permissions such as `"*": "ask"` or `"bash": "ask"`.
@@ -136,17 +109,34 @@ For MCP mode, OpenCode's public permission docs list built-in permission keys su
 
 Sources: [OpenCode config](https://opencode.ai/docs/config/), [OpenCode permissions](https://opencode.ai/docs/permissions/).
 
-## Devin Desktop
+## Cursor / Grok Build
 
-Devin Desktop is the new name for Windsurf. Browser Bridge retains the `windsurf` setup target and existing Windsurf configuration support. The legacy Windsurf MCP integration uses `~/.codeium/windsurf/mcp_config.json`. Its MCP UI lets users enable or disable individual tools for a server, and team admins can whitelist MCP servers by server id and config pattern. The public docs do not document a user-level wildcard approval rule for all tools from one MCP server.
+The Grok Build desktop app (Agents Window) is the renamed Cursor app and keeps Cursor's `~/.cursor/mcp.json` and `~/.cursor/skills`. The Grok Build terminal UI (`grok`) also loads `~/.cursor/mcp.json`, but not `~/.cursor/skills`. The `cursor` setup target covers both.
+
+Cursor supports MCP, and Browser Bridge can install Cursor MCP config globally or per project. Public Cursor docs are frequently rendered client-side and do not currently expose a documented wildcard permission rule equivalent to Claude's MCP allow syntax in the pages Browser Bridge can verify.
 
 Recommended BBX approach:
 
-- Use the MCP tool toggles to enable the BBX tools you want.
-- In permission-ask workflows, ask the agent to use `browser_call` for Browser Bridge operations to avoid separate prompts for every specialized BBX tool.
-- For team control, whitelist the `browser-bridge` MCP server id and its expected command/args in team settings if your organization restricts MCP servers.
+- Prefer MCP mode when Cursor exposes Browser Bridge tools.
+- If Cursor prompts per tool, ask it to use `browser_call` for BBX operations so only one Browser Bridge MCP tool needs approval.
+- For CLI-skill mode, configure Cursor's shell-command permissions if your Cursor version exposes them, using a `bbx *` command-prefix allow rule. Verify the exact syntax in Cursor's current settings UI before sharing it with a team.
 
-Sources: [Devin Desktop transition FAQ](https://docs.devin.ai/desktop/devin-desktop-faq), [legacy Windsurf MCP docs](https://docs.windsurf.com/windsurf/cascade/mcp).
+Sources checked: [Cursor docs](https://docs.cursor.com/), [Grok Build Agents Window MCP](https://docs.x.ai/build/agents-window/mcp), [Grok Build TUI MCP](https://docs.x.ai/build/features/mcp-servers).
+
+## GitHub Copilot In VS Code
+
+VS Code and GitHub Copilot document MCP configuration in workspace `.vscode/mcp.json` or user-profile MCP configuration opened through **MCP: Open User Configuration**. The documented flow asks users to trust the MCP server when it starts, and Copilot may still ask to confirm individual tool invocations.
+
+There is no documented VS Code/Copilot setting equivalent to Claude's `mcp__browser-bridge__*` or Codex's `default_tools_approval_mode = "approve"` for all tools from one MCP server.
+
+Recommended BBX approach:
+
+- Use MCP mode instead of shelling out to `bbx` in Copilot, because Copilot shells are often sandboxed.
+- Let Browser Bridge's MCP instructions steer the agent to `browser_call` in permission-ask contexts so the first approval covers the generic BBX tool rather than each specialized tool.
+- Use VS Code's **Configure Tools** UI to keep only Browser Bridge tools you actually want enabled.
+- If you enable VS Code MCP sandboxing for a local stdio server, VS Code documents that sandboxed tool calls are auto-approved, but the sandbox must still allow the Browser Bridge MCP server to reach the local daemon socket. Test before relying on this.
+
+Sources: [GitHub Copilot MCP docs](https://docs.github.com/en/copilot/customizing-copilot/using-model-context-protocol/extending-copilot-chat-with-mcp), [VS Code MCP servers](https://code.visualstudio.com/docs/copilot/chat/mcp-servers).
 
 ## Antigravity
 
@@ -165,6 +155,18 @@ Source checked: [Antigravity](https://antigravity.google/).
 Use `bbx install-mcp gemini` or `bbx install-skill gemini`. User and project scope are supported. Keep folder trust, sandbox settings, and MCP tool confirmations under the user's control. Installing BBX does not enable `trust: true` or make an untrusted workspace safe; globally configured stdio servers may also be blocked in untrusted workspaces.
 
 Sources: [Gemini MCP](https://geminicli.com/docs/tools/mcp-server/), [skills](https://geminicli.com/docs/cli/skills/).
+
+## Devin Desktop
+
+Devin Desktop is the new name for Windsurf. Browser Bridge retains the `windsurf` setup target and existing Windsurf configuration support. The legacy Windsurf MCP integration uses `~/.codeium/windsurf/mcp_config.json`. Its MCP UI lets users enable or disable individual tools for a server, and team admins can whitelist MCP servers by server id and config pattern. The public docs do not document a user-level wildcard approval rule for all tools from one MCP server.
+
+Recommended BBX approach:
+
+- Use the MCP tool toggles to enable the BBX tools you want.
+- In permission-ask workflows, ask the agent to use `browser_call` for Browser Bridge operations to avoid separate prompts for every specialized BBX tool.
+- For team control, whitelist the `browser-bridge` MCP server id and its expected command/args in team settings if your organization restricts MCP servers.
+
+Sources: [Devin Desktop transition FAQ](https://docs.devin.ai/desktop/devin-desktop-faq), [legacy Windsurf MCP docs](https://docs.windsurf.com/windsurf/cascade/mcp).
 
 ## Cline
 

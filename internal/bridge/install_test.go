@@ -24,7 +24,7 @@ func installTestScope(t *testing.T) (config, installScope) {
 	t.Setenv("CHROME_CONFIG_HOME", "")
 	t.Setenv("BBX_BROWSER", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
-	for _, key := range []string{"GEMINI_CLI_HOME", "CLINE_DIR", "CLINE_DATA_DIR", "CLINE_MCP_SETTINGS_PATH", "AMP_HOME", "FLATPAK_XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "QWEN_HOME", "GOOSE_PATH_ROOT", "GOOSE_BIN_DIR", "OPENHANDS_PERSISTENCE_DIR", "MUSE_INSTALL_DIR", "GROK_HOME", "GROK_BIN_DIR"} {
+	for _, key := range []string{"GEMINI_CLI_HOME", "CLINE_DIR", "CLINE_DATA_DIR", "CLINE_MCP_SETTINGS_PATH", "AMP_HOME", "FLATPAK_XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "QWEN_HOME", "GOOSE_PATH_ROOT", "GOOSE_BIN_DIR", "OPENHANDS_PERSISTENCE_DIR", "MUSE_INSTALL_DIR", "GROK_BIN_DIR"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv("BROWSER_BRIDGE_HOME", filepath.Join(home, "bridge"))
@@ -33,6 +33,14 @@ func installTestScope(t *testing.T) (config, installScope) {
 	t.Setenv("BBX_TCP_BIND_HOST", "")
 	t.Setenv("BBX_TEST_DETECTED_MCP_CLIENTS", "")
 	t.Setenv("BBX_TEST_DETECTED_SKILL_TARGETS", "")
+	// Replace /Applications with a per-test folder so host apps can't leak in.
+	// Both roots are searched on every OS to exercise bundle lookup everywhere.
+	systemApplications := filepath.Join(home, "SystemApplications")
+	originalRoots := installApplicationRoots
+	installApplicationRoots = func(scope installScope) []string {
+		return []string{systemApplications, filepath.Join(scope.home, "Applications")}
+	}
+	t.Cleanup(func() { installApplicationRoots = originalRoots })
 	return config{home: filepath.Join(home, "bridge")}, installScope{global: true, home: home, project: filepath.Join(home, "project")}
 }
 
@@ -567,9 +575,18 @@ func TestSetupStatusAndInstallContract(t *testing.T) {
 		if len(entries) != len(installAgentNames) {
 			t.Fatal(entries)
 		}
+		// The most common clients lead the setup UI in this priority order.
+		priority := []string{"claude", "codex", "opencode", "cursor", "copilot", "antigravity", "gemini", "muse"}
+		var codex object
 		for i, entry := range entries {
 			if entry.text("key") != installAgentNames[i] {
 				t.Fatal("agent order changed")
+			}
+			if i < len(priority) && entry.text("key") != priority[i] {
+				t.Fatalf("setup priority order changed at %d: %s", i, entry.text("key"))
+			}
+			if entry.text("key") == "codex" {
+				codex = entry
 			}
 			if entry.text("label") != installAgentLabels[installAgentNames[i]] {
 				t.Fatal("agent label does not match setup UI", entry)
@@ -580,12 +597,15 @@ func TestSetupStatusAndInstallContract(t *testing.T) {
 			if entry.text("key") == "windsurf" && entry.text("label") != "Devin Desktop" {
 				t.Fatal("legacy Windsurf target must display the current product name", entry)
 			}
+			if entry.text("key") == "cursor" && entry.text("label") != "Cursor / Grok Build" {
+				t.Fatal("Cursor target must also name the Grok Build desktop app", entry)
+			}
 		}
-		if key == "mcpClients" && !entries[0].boolean("configured") {
-			t.Fatal(entries[0])
+		if key == "mcpClients" && !codex.boolean("configured") {
+			t.Fatal(codex)
 		}
-		if key == "skillTargets" && (!entries[0].boolean("installed") || !entries[0].boolean("managed") || entries[0].boolean("updateAvailable")) {
-			t.Fatal(entries[0])
+		if key == "skillTargets" && (!codex.boolean("installed") || !codex.boolean("managed") || codex.boolean("updateAvailable")) {
+			t.Fatal(codex)
 		}
 	}
 	for _, kind := range []string{"mcp", "skill"} {
@@ -600,40 +620,87 @@ func TestSetupStatusAndInstallContract(t *testing.T) {
 	}
 }
 
+type installDesktopSignals struct {
+	target    string
+	commands  []string
+	apps      []string
+	homeHints []string
+}
+
+func TestCursorGrokBuildDetection(t *testing.T) {
+	testDesktopDetectionSignals(t, installDesktopSignals{
+		target:    "cursor",
+		commands:  []string{"cursor", "grok-build"},
+		apps:      []string{"Cursor.app", "Grok Build.app"},
+		homeHints: []string{".cursor"},
+	})
+}
+
 func TestDevinDesktopDetection(t *testing.T) {
-	for _, command := range []string{"devin-desktop", "surf", "windsurf"} {
-		t.Run(command, func(t *testing.T) {
-			_, scope := installTestScope(t)
-			bin := t.TempDir()
-			t.Setenv("PATH", bin)
-			name := command
-			if runtime.GOOS == "windows" {
-				name += ".exe"
-				t.Setenv("PATHEXT", ".EXE")
-			}
-			path := filepath.Join(bin, name)
-			installTestWrite(t, path, "#!/bin/sh\n")
-			if err := os.Chmod(path, 0755); err != nil {
-				t.Fatal(err)
-			}
-			if !installAgentDetected("windsurf", scope) {
-				t.Fatalf("Devin Desktop not detected from %s", command)
-			}
+	testDesktopDetectionSignals(t, installDesktopSignals{
+		target:    "windsurf",
+		commands:  []string{"devin-desktop", "surf", "windsurf"},
+		apps:      []string{"Devin.app", "Windsurf.app"},
+		homeHints: []string{".codeium/windsurf"},
+	})
+}
+
+// Each case starts from an empty PATH, home and application folders, then adds
+// exactly one signal. Host-installed apps and commands can't satisfy it.
+func testDesktopDetectionSignals(t *testing.T, signals installDesktopSignals) {
+	t.Helper()
+	isolated := func(t *testing.T) (installScope, string) {
+		t.Helper()
+		_, scope := installTestScope(t)
+		bin := t.TempDir()
+		t.Setenv("PATH", bin)
+		if runtime.GOOS == "windows" {
+			t.Setenv("PATHEXT", ".EXE")
+		}
+		return scope, bin
+	}
+	expect := func(t *testing.T, scope installScope, signal string) {
+		t.Helper()
+		if !installAgentDetected(signals.target, scope) {
+			t.Fatalf("%s not detected from %s", signals.target, signal)
+		}
+	}
+	t.Run("no signals", func(t *testing.T) {
+		scope, _ := isolated(t)
+		if installAgentDetected(signals.target, scope) {
+			t.Fatalf("%s detected without any supported signal", signals.target)
+		}
+	})
+	for _, command := range signals.commands {
+		t.Run("command "+command, func(t *testing.T) {
+			scope, bin := isolated(t)
+			installTestExecutable(t, filepath.Join(bin, command))
+			expect(t, scope, command)
 		})
 	}
-	if runtime.GOOS == "darwin" {
-		for _, app := range []string{"Devin.app", "Windsurf.app"} {
-			t.Run(app, func(t *testing.T) {
-				_, scope := installTestScope(t)
-				t.Setenv("PATH", t.TempDir())
-				if err := os.MkdirAll(filepath.Join(scope.home, "Applications", app), 0755); err != nil {
+	for _, app := range signals.apps {
+		for index, rootName := range []string{"system", "user"} {
+			t.Run(rootName+" app "+app, func(t *testing.T) {
+				scope, _ := isolated(t)
+				roots := installApplicationRoots(scope)
+				if len(roots) != 2 || !strings.HasPrefix(roots[index], scope.home) {
+					t.Fatalf("application roots aren't isolated: %v", roots)
+				}
+				if err := os.MkdirAll(filepath.Join(roots[index], app), 0755); err != nil {
 					t.Fatal(err)
 				}
-				if !installAgentDetected("windsurf", scope) {
-					t.Fatalf("Devin Desktop not detected from %s", app)
-				}
+				expect(t, scope, rootName+" "+app)
 			})
 		}
+	}
+	for _, hint := range signals.homeHints {
+		t.Run("home "+hint, func(t *testing.T) {
+			scope, _ := isolated(t)
+			if err := os.MkdirAll(filepath.Join(scope.home, filepath.FromSlash(hint)), 0755); err != nil {
+				t.Fatal(err)
+			}
+			expect(t, scope, "~/"+hint)
+		})
 	}
 }
 

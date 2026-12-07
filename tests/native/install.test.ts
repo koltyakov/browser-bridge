@@ -91,7 +91,6 @@ test(
       GOOSE_BIN_DIR: '',
       OPENHANDS_PERSISTENCE_DIR: '',
       MUSE_INSTALL_DIR: '',
-      GROK_HOME: '',
       GROK_BIN_DIR: '',
       BROWSER_BRIDGE_HOME: path.join(home, 'runtime'),
       BBX_TCP_HOST: '127.0.0.1',
@@ -167,12 +166,16 @@ test(
         : path.join(home, '.config', 'goose', 'config.yaml');
     const goose = await fs.readFile(gooseConfig, 'utf8');
     assert(goose.includes(nativeBinary));
-    assert(
-      (await fs.readFile(path.join(home, '.grok', 'config.toml'), 'utf8')).includes(
-        `command = ${JSON.stringify(nativeBinary)}`
-      )
-    );
+    // The Grok Build TUI merged into the cursor target and loads Cursor's config.
+    const cursor = JSON.parse(
+      await fs.readFile(path.join(home, '.cursor', 'mcp.json'), 'utf8')
+    ) as {
+      mcpServers: Record<string, { command: string }>;
+    };
+    assert.equal(cursor.mcpServers['browser-bridge'].command, nativeBinary);
+    await assert.rejects(fs.stat(path.join(home, '.grok')), { code: 'ENOENT' });
     await run('install-mcp', 'all', '--local');
+    // The retired grok target key still resolves, to cursor.
     await run(
       'install-skill',
       'gemini,cline,zed,amp,droid,pi,kilo,qwen,goose,openhands,muse,grok',
@@ -189,7 +192,7 @@ test(
       '.pi',
       '.kilo',
       '.qwen',
-      '.grok',
+      '.cursor',
     ]) {
       assert.match(
         await fs.readFile(path.join(project, root, 'skills', 'browser-bridge', 'SKILL.md'), 'utf8'),

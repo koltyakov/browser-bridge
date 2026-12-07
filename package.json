@@ -1,6 +1,6 @@
 {
   "name": "@browserbridge/bbx",
-  "version": "2.6.3",
+  "version": "2.6.4",
   "private": false,
   "keywords": [
     "agent-tools",
@@ -64,8 +64,8 @@
     "esbuild": "^0.28.2",
     "har-schema": "^2.0.0",
     "linkedom": "^0.18.15",
-    "oxfmt": "^0.81.0",
-    "oxlint": "^1.96.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },

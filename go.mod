@@ -7,7 +7,6 @@ require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/andybalholm/cascadia v1.3.5
 	github.com/itlightning/dateparse v0.2.1
-	github.com/pelletier/go-toml/v2 v2.4.3
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0

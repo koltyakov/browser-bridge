@@ -17,9 +17,9 @@
       "qwen",
       "goose",
       "openhands",
-      "muse",
-      "grok"
+      "muse"
     ],
+    "merged": { "grok": "cursor" },
     "placement": "After antigravity, before generic agents; existing relative order unchanged",
     "capabilities": [
       "One ordered native registry for all target identities, setup capabilities and installation evidence",
@@ -1306,8 +1306,10 @@
       "exclude": "JavaScript SDK and unrelated Python packages do not establish Muse Code installation"
     },
     {
-      "displayName": "Grok Build",
+      "displayName": "Grok Build TUI",
       "proposedKey": "grok",
+      "mergedInto": "cursor",
+      "mergeReason": "The TUI loads ~/.cursor/mcp.json below its own config.toml, and the Grok Build desktop app is the renamed Cursor app. BBX now writes only the cursor MCP and skill paths; grok resolves to cursor. The ~/.grok paths below describe the TUI, not current BBX writes.",
       "snapshot": { "checkedAt": "2026-10-22", "testedLive": false },
       "mcp": {
         "scopes": { "user": true, "project": true },
@@ -1332,7 +1334,7 @@
           "sources": ["grok-installer"]
         }
       ],
-      "exclude": "Community grok-cli-hurry-mode and other model wrappers are not official Grok Build"
+      "exclude": "Community grok-cli-hurry-mode and other model wrappers are not official Grok Build. The Grok Build desktop app (Agents Window) is the renamed Cursor app and belongs to the cursor target"
     }
   ],
   "sources": {

@@ -16,8 +16,24 @@ func TestAgentRegistryContracts(t *testing.T) {
 			t.Fatalf("empty or duplicate registry identity: %+v", agent)
 		}
 		keys[agent.key] = true
+		// Attribution must survive daemon and extension caller normalization.
+		if display := callerDisplayName(agent.key); !callerNamePattern.MatchString(display) || callerDisplayName(display) != display {
+			t.Fatalf("registry caller name %q is not attribution-safe", display)
+		}
 		if installAgentByKey(agent.key) != agent || installAgentNames[index] != agent.key || installAgentLabels[agent.key] != agent.label {
 			t.Fatal("derived identity/order differs from registry", agent.key)
+		}
+		for _, retired := range agent.retired {
+			if aliases[retired] || installAgentByKey(retired) != nil {
+				t.Fatal("retired key collides with a target or alias", retired)
+			}
+			aliases[retired] = true
+			for _, skill := range []bool{false, true} {
+				got, err := installParseTargets(retired, skill)
+				if err != nil || strings.Join(got, ",") != agent.key {
+					t.Fatalf("retired key %s: %v %v", retired, got, err)
+				}
+			}
 		}
 		for _, alias := range agent.aliases {
 			if aliases[alias] || installAgentByKey(alias) != nil {

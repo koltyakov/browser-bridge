@@ -190,7 +190,7 @@ test('getSetupStatusView summarizes scope, install errors, and auto-expand state
     mcpClients: [
       {
         key: 'cursor',
-        label: 'Cursor',
+        label: 'Cursor / Grok Build',
         detected: true,
         configPath: '/configs/cursor.json',
         configured: false,
@@ -199,7 +199,7 @@ test('getSetupStatusView summarizes scope, install errors, and auto-expand state
     skillTargets: [
       {
         key: 'cursor',
-        label: 'Cursor',
+        label: 'Cursor / Grok Build',
         detected: true,
         basePath: '/skills/cursor',
         installed: false,
@@ -221,7 +221,7 @@ test('getSetupStatusView summarizes scope, install errors, and auto-expand state
     rows: [
       {
         key: 'cursor',
-        label: 'Cursor',
+        label: 'Cursor / Grok Build',
         mcpClient: setupStatus.mcpClients[0],
         skillTarget: setupStatus.skillTargets[0],
       },
@@ -243,7 +243,7 @@ test('buildSetupMatrixRows filters unsupported entries and preserves native regi
         },
         {
           key: 'cursor',
-          label: 'Cursor',
+          label: 'Cursor / Grok Build',
           detected: true,
           configPath: '/configs/cursor.json',
           configured: false,
@@ -317,14 +317,15 @@ test('buildSetupMatrixRows filters unsupported entries and preserves native regi
 
 test('agent setup rows use the native registry order without a separate client list', () => {
   const keys = [
-    'codex',
     'claude',
+    'codex',
     'opencode',
-    'copilot',
     'cursor',
-    'windsurf',
+    'copilot',
     'antigravity',
     'gemini',
+    'muse',
+    'windsurf',
     'cline',
     'zed',
     'amp',
@@ -334,8 +335,6 @@ test('agent setup rows use the native registry order without a separate client l
     'qwen',
     'goose',
     'openhands',
-    'muse',
-    'grok',
     'agents',
   ];
   const rows = buildSetupMatrixRows({
@@ -410,10 +409,10 @@ test('getMcpSetupCellState covers agents fallback, installed badges, and pending
     getMcpSetupCellState(
       {
         key: 'cursor',
-        label: 'Cursor',
+        label: 'Cursor / Grok Build',
         mcpClient: {
           key: 'cursor',
-          label: 'Cursor',
+          label: 'Cursor / Grok Build',
           detected: true,
           configPath: '/configs/cursor.json',
           configured: true,
@@ -442,7 +441,7 @@ test('getMcpSetupCellState covers agents fallback, installed badges, and pending
 test('getSkillSetupCellState covers custom, installed, update, and install variants', () => {
   const baseRow = {
     key: 'cursor',
-    label: 'Cursor',
+    label: 'Cursor / Grok Build',
     mcpClient: null,
   };
 
@@ -452,7 +451,7 @@ test('getSkillSetupCellState covers custom, installed, update, and install varia
         ...baseRow,
         skillTarget: {
           key: 'cursor',
-          label: 'Cursor',
+          label: 'Cursor / Grok Build',
           detected: true,
           basePath: '/skills/custom',
           installed: true,
@@ -485,7 +484,7 @@ test('getSkillSetupCellState covers custom, installed, update, and install varia
         ...baseRow,
         skillTarget: {
           key: 'cursor',
-          label: 'Cursor',
+          label: 'Cursor / Grok Build',
           detected: true,
           basePath: '/skills/cursor',
           installed: true,
@@ -521,7 +520,7 @@ test('getSkillSetupCellState covers custom, installed, update, and install varia
         ...baseRow,
         skillTarget: {
           key: 'cursor',
-          label: 'Cursor',
+          label: 'Cursor / Grok Build',
           detected: true,
           basePath: '/skills/cursor',
           installed: true,
@@ -561,7 +560,7 @@ test('getSkillSetupCellState covers custom, installed, update, and install varia
         ...baseRow,
         skillTarget: {
           key: 'cursor',
-          label: 'Cursor',
+          label: 'Cursor / Grok Build',
           detected: true,
           basePath: '/skills/cursor',
           installed: false,

@@ -130,7 +130,7 @@ function createUnconfiguredSetupStatus(): SetupStatus {
     mcpClients: [
       {
         key: 'cursor',
-        label: 'Cursor',
+        label: 'Cursor / Grok Build',
         detected: true,
         configPath: '/configs/cursor.json',
         configExists: false,
@@ -140,7 +140,7 @@ function createUnconfiguredSetupStatus(): SetupStatus {
     skillTargets: [
       {
         key: 'cursor',
-        label: 'Cursor',
+        label: 'Cursor / Grok Build',
         detected: true,
         basePath: '/skills/cursor',
         installed: false,
@@ -168,7 +168,7 @@ function createRichSetupStatus(): SetupStatus {
       },
       {
         key: 'cursor',
-        label: 'Cursor',
+        label: 'Cursor / Grok Build',
         detected: true,
         configPath: '/configs/cursor.json',
         configExists: false,
@@ -206,7 +206,7 @@ function createRichSetupStatus(): SetupStatus {
       },
       {
         key: 'cursor',
-        label: 'Cursor',
+        label: 'Cursor / Grok Build',
         detected: true,
         basePath: '/skills/cursor',
         installed: true,

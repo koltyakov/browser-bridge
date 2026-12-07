@@ -164,7 +164,6 @@ async function fixture(t: TestContext) {
     'GOOSE_BIN_DIR',
     'OPENHANDS_PERSISTENCE_DIR',
     'MUSE_INSTALL_DIR',
-    'GROK_HOME',
     'GROK_BIN_DIR',
   ]);
   for (const key of Object.keys(env))
@@ -987,14 +986,15 @@ test(
     assert.deepEqual(
       status.mcpClients.map((entry) => record(entry).key),
       [
-        'codex',
         'claude',
+        'codex',
         'opencode',
-        'copilot',
         'cursor',
-        'windsurf',
+        'copilot',
         'antigravity',
         'gemini',
+        'muse',
+        'windsurf',
         'cline',
         'zed',
         'amp',
@@ -1004,8 +1004,6 @@ test(
         'qwen',
         'goose',
         'openhands',
-        'muse',
-        'grok',
         'agents',
       ]
     );
