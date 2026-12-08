@@ -24,6 +24,7 @@ import { createInputAftermath, inputAftermathError } from './input-aftermath.js'
 import {
   isOutlineComparison,
   mergeOutlineDeltas,
+  mergeOutlineSearch,
   outlineSnapshots,
   type OutlineReadPlan,
   type OutlineSnapshotStore,
@@ -404,7 +405,8 @@ export async function handleTabBoundRequest(
       typeof response === 'object' &&
       'scope' in response &&
       response.scope &&
-      typeof response.scope === 'object'
+      typeof response.scope === 'object' &&
+      !('boundary' in response.scope && response.scope.boundary === 'tab')
     ) {
       response = { ...response, scope: { ...response.scope, frameId } };
     }
@@ -680,8 +682,13 @@ async function mergeChildFrameResults(
   const isOutline = method === 'dom.get_accessibility_tree';
   const isPageText = method === 'page.get_text';
   const params = message.params as Record<string, unknown>;
-  if (isOutline && (params.selector || params.scope !== undefined || params.find !== undefined))
-    return topResponse;
+  if (isOutline && (params.selector || params.scope !== undefined)) return topResponse;
+  const isSearch = isOutline && typeof params.find === 'string';
+  if (isSearch && (!top.search || !top.completeness))
+    throw new BridgeError(
+      ERROR_CODES.CONTENT_SCRIPT_UNAVAILABLE,
+      'Reload the page for outline search support.'
+    );
   // Children compare with the same base only while the top frame does; a
   // full top outline needs full child outlines.
   const deltaMode = isOutline && typeof params.since === 'string' && isOutlineComparison(top);
@@ -718,7 +725,10 @@ async function mergeChildFrameResults(
           childMessage,
           FRAME_PROBE_TIMEOUT_MS
         );
-        return result && typeof result === 'object' && !('error' in result)
+        return result &&
+          typeof result === 'object' &&
+          !('error' in result) &&
+          (!isSearch || ('search' in result && 'completeness' in result))
           ? { frameId: frame.frameId, result: result as Record<string, unknown> }
           : null;
       } catch {
@@ -765,6 +775,25 @@ async function mergeChildFrameResults(
   }
   if (isOutline) {
     const maxNodes = Number(params.maxNodes) || 150;
+    const format = params.format === 'tree' ? 'tree' : 'outline';
+    const finishSearch = (body: Record<string, unknown>) => {
+      const search = mergeOutlineSearch(
+        [{ frameId: 0, result: top }, ...usable],
+        format,
+        maxNodes,
+        incomplete,
+        deltaMode
+      );
+      if (outline) outline.cut = search.cut;
+      return {
+        ...body,
+        ...search.fields,
+        scanned,
+        frames: usable.length,
+        truncated: sourceTruncated || search.cut,
+        ...frameMetadata,
+      };
+    };
     const baseFrames = outline?.plan.base?.frames ?? [];
     if (outline) {
       // Frames that did not answer keep their earlier lines in the agent's
@@ -781,13 +810,13 @@ async function mergeChildFrameResults(
         children: usable,
         baseFrames,
         incompleteFrames,
-        format: params.format === 'tree' ? 'tree' : 'outline',
+        format,
         maxNodes,
         scanned,
         truncated: sourceTruncated,
         frameMetadata,
       });
-      if (!merged.overflow) return merged.result;
+      if (!merged.overflow) return isSearch ? finishSearch(merged.result) : merged.result;
       // A full read would drop child lines at maxNodes, which a delta cannot
       // express. Read everything again under the same snapshotId.
       const fullMessage = { ...message, params: fullOutlineParams };
@@ -808,6 +837,7 @@ async function mergeChildFrameResults(
         ? { ...full, deltaUnavailable: 'base_truncated' }
         : full;
     }
+    if (isSearch) return finishSearch(top);
     if (params.format === 'tree') {
       const nodes = [
         ...(Array.isArray(top.nodes) ? top.nodes : []),

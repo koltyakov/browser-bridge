@@ -8603,6 +8603,9 @@
         "ref": {
           "type": "string"
         },
+        "frameId": {
+          "type": "number"
+        },
         "role": {
           "type": "string"
         },
@@ -8656,7 +8659,8 @@
         "boundary": {
           "type": "string",
           "enum": [
-            "document"
+            "document",
+            "tab"
           ]
         },
         "frameId": {
@@ -8706,7 +8710,8 @@
               "scanLimit",
               "scopeScanLimit",
               "nameLimit",
-              "deliveryLimit"
+              "deliveryLimit",
+              "frameUnavailable"
             ]
           }
         }
@@ -8835,6 +8840,15 @@
         },
         "count": {
           "type": "number"
+        },
+        "frames": {
+          "type": "number"
+        },
+        "incompleteFrames": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
         },
         "scanned": {
           "type": "number"

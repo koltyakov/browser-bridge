@@ -2332,7 +2332,12 @@ export function normalizeAccessibilityTreeParams(
     selector:
       typeof params.selector === 'string' && params.selector.trim() ? params.selector.trim() : null,
     maxDepth: clampInt(params.maxDepth, 1, 20, DEFAULT_A11Y_MAX_DEPTH),
-    maxNodes: clampInt(params.maxNodes, 10, 5000, DEFAULT_A11Y_MAX_NODES),
+    maxNodes: clampInt(
+      params.maxNodes,
+      params.find !== undefined ? 1 : 10,
+      5000,
+      DEFAULT_A11Y_MAX_NODES
+    ),
     // An outline of unnamed generic and none nodes says nothing, so outlines
     // are compact unless the caller opts out.
     compact: params.compact === true || (params.compact !== false && format === 'outline'),

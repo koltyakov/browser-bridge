@@ -36,7 +36,7 @@ endif
 	generate-readability check-readability \
 	check-release-version check check-extension-zip package-extension package-native \
 	package-native-all package-npm pack pack-dry-run release-check prepublish-check \
-	publish-native publish-release publish-npm fixture-browser fixture-interaction bench-interaction bench-comparative bench-perform-choices bench-iframe-wait \
+	publish-native publish-release publish-npm fixture-browser fixture-interaction bench-interaction bench-comparative bench-perform-choices bench-iframe-wait bench-snapshots \
 	run status daemon install-manifest install sync-version bench-runtime bench-npm-launch test-visual-live test-inspection-live test-mcp-live test-workflows-live test-chaos-live test-arc-live test-input-live test-full-chain-live test-sourcemaps-live
 
 help: ## Show available tasks; the default when running make
@@ -228,6 +228,9 @@ bench-perform-choices: build-extension build-native ## Compare intermediate read
 
 bench-iframe-wait: build-extension build-native ## Measure total and ready-to-match delay; set BBX_BENCH_CHROME, optional ARGS='--runs=30 --target-ms=500'
 	"$(NODE)" --import tsx tests/fixtures/iframe-wait/bench.ts $(ARGS)
+
+bench-snapshots: build-extension build-native ## Measure first-snapshot readiness and multi-agent throughput in disposable Chrome
+	"$(NODE)" --import tsx tests/fixtures/snapshot-benchmark.ts $(ARGS)
 
 bench-runtime: ## Benchmark daemon routing while storage is blocked; optional ARGS='-benchtime=2s'
 	$(GO) test -run '^$$' -bench BenchmarkDaemonHealthWhileStorageBlocked -benchmem $(ARGS) ./internal/bridge

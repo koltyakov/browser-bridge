@@ -12,6 +12,49 @@ local code; only pass modules you trust.
 
 ## Run
 
+### First snapshot and concurrent agents
+
+`make bench-snapshots` runs in a disposable headless browser. Set `BBX_BENCH_CHROME`
+to the absolute Chrome for Testing executable. `ARGS='--runs=25 --loops=100'`
+sets repetitions per readiness case and loops per agent. The runner writes individual
+observations to `samples.json` and distributions to `report.json` in a new
+`dist/snapshot-benchmark/run-*` directory.
+
+The fixture serves a result in the HTML or fetches it after `load` with a 60 or
+240 ms server delay. Each policy gets a fresh document and the order varies by run.
+The first DOM outline must identify the new document; a shell counts as empty
+if it lacks that document's result. An untimed follow-up verifies that a missing
+result eventually appeared. The timed interval starts before `navigation.navigate`
+with `waitForLoad: true` and ends on receipt of the first outline.
+
+Measured on macOS arm64, Chrome for Testing 150.0.7871.24. Each cell is **empty
+shells out of 25 / median milliseconds from navigation through first outline**.
+
+| Result availability | Immediate outline | Fixed 120 ms grace | `dom.wait_for` result, then outline |
+| --- | ---: | ---: | ---: |
+| In initial HTML | 0/25 · 24 | 0/25 · 141 | 0/25 · 27 |
+| Fetch delayed 60 ms | 25/25 · 24 | 0/25 · 143 | 0/25 · 126 |
+| Fetch delayed 240 ms | 25/25 · 28 | 25/25 · 146 | 0/25 · 282 |
+
+Keep the navigation default. A fixed grace cost about 118 ms on already-ready
+pages and still missed the slower fetch. When a workflow knows the result it
+needs, waiting for that element worked in every trial. These controlled delays
+do not estimate how often real sites return shells, or measure a network-idle policy.
+
+The scaling workload uses separate native wire clients, agent sessions and tabs
+on one daemon and browser. Each agent makes two sequential reads per loop:
+`page.get_state` and a DOM outline, verifying its own URL and result. Tab creation,
+connection setup and one warm-up loop per agent are outside timing. Throughput
+counts successful loops; latency includes all attempts. This is bridge latency,
+without an MCP host or model.
+
+| Concurrent agents | Successful loops/s | Loop p95 (ms) | Loop p99 (ms) | Errors / attempts |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 137 | 11.2 | 13.6 | 0/100 |
+| 4 | 322 | 15.8 | 17.8 | 0/400 |
+| 16 | 373 | 58.7 | 61.0 | 0/1,600 |
+| 32 | 546 | 79.9 | 94.0 | 0/3,200 |
+
 ### Intermediate reads and decisions
 
 Set `BBX_BENCH_CHROME` to the absolute path to Chrome for Testing and run

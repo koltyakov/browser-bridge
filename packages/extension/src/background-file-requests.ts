@@ -76,7 +76,9 @@ export function createFileRequestHandler(
             (method, params) => {
               assertScope();
               tabDebugger.assertTaskActive(debugTarget);
-              return chrome.debugger.sendCommand(debugTarget, method, params);
+              return tabDebugger.untilDetached(debugTarget, () =>
+                chrome.debugger.sendCommand(debugTarget, method, params)
+              );
             },
             async () => {
               await assertAccess();
@@ -154,7 +156,9 @@ export function createFileRequestHandler(
               (method, params) => {
                 assertScope();
                 tabDebugger.assertTaskActive(debugTarget);
-                return chrome.debugger.sendCommand(debugTarget, method, params);
+                return tabDebugger.untilDetached(debugTarget, () =>
+                  chrome.debugger.sendCommand(debugTarget, method, params)
+                );
               },
               String(target.selector),
               p.paths as string[]

@@ -1506,7 +1506,7 @@ one step. Hidden elements are skipped. */
     params: Record<string, unknown>,
     forSnapshot: boolean = false
   ): BuiltOutline {
-    const maxNodes = clamp(params.maxNodes ?? 150, 10, 5000);
+    const maxNodes = clamp(params.maxNodes ?? 150, params.find !== undefined ? 1 : 10, 5000);
     const maxDepth = clamp(params.maxDepth ?? 6, 1, 20);
     const interactiveOnly = params.interactiveOnly === true;
     const { root, scope } = resolveOutlineScope(params);
@@ -1747,7 +1747,7 @@ one step. Hidden elements are skipped. */
   function outlineSignature(params: Record<string, unknown>): string {
     return JSON.stringify([
       params.selector ? String(params.selector) : null,
-      clamp(params.maxNodes ?? 150, 10, 5000),
+      clamp(params.maxNodes ?? 150, params.find !== undefined ? 1 : 10, 5000),
       clamp(params.maxDepth ?? 6, 1, 20),
       params.interactiveOnly === true,
       params.scope ?? null,

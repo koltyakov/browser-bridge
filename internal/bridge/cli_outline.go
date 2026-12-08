@@ -6,6 +6,64 @@ import (
 	"strings"
 )
 
+// Keep document order, reserving delivery slots for matches before context.
+func outlineNodeBudget[T any](nodes []T, limit int, matched func(T) bool) []T {
+	if len(nodes) <= limit {
+		return nodes
+	}
+	matches := 0
+	for _, node := range nodes {
+		if matched(node) {
+			matches++
+		}
+	}
+	context := max(0, limit-matches)
+	out := make([]T, 0, limit)
+	for _, node := range nodes {
+		if !matched(node) {
+			if context == 0 {
+				continue
+			}
+			context--
+		}
+		out = append(out, node)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+// If prefix clipping would hide a match, keep the matching lines and
+// their frame headings. The caller still enforces its whole-line text budget.
+func outlineMatchLines(text string) string {
+	lines := []string{}
+	header := ""
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "- iframe [frame ") {
+			header = line
+		} else if strings.HasSuffix(line, " [match]") {
+			if header != "" {
+				lines = append(lines, header)
+				header = ""
+			}
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func clipWholeOutlineLines(text string, limit int) string {
+	if mcpStringLength(text) <= limit {
+		return text
+	}
+	prefix := mcpSlice(text, limit)
+	if end := strings.LastIndexByte(prefix, '\n'); end >= 0 {
+		return prefix[:end]
+	}
+	return ""
+}
+
 // Extraction and delivery completeness are distinct. Compact CLI/MCP formatting
 // must not turn a clipped result into an apparently complete scoped search.
 func cliOutlineEvidenceMeta(result object, evidence json.RawMessage) object {
@@ -29,8 +87,11 @@ func cliOutlineEvidenceMeta(result object, evidence json.RawMessage) object {
 	} else if json.Unmarshal(evidence, &text) == nil {
 		if text != "" {
 			lines := strings.Split(text, "\n")
-			returned = len(lines)
 			for _, line := range lines {
+				if strings.HasPrefix(line, "- iframe [frame ") {
+					continue
+				}
+				returned++
 				if strings.HasSuffix(line, " [match]") {
 					matches++
 				}
@@ -39,7 +100,7 @@ func cliOutlineEvidenceMeta(result object, evidence json.RawMessage) object {
 		limited = text != result.text("outline")
 	}
 	limited = limited || int64(returned) < result.number("count")
-	meta := mcpPick(result, "source format count scanned scope")
+	meta := mcpPick(result, "source format count scanned scope frames incompleteFrames")
 	meta["returnedCount"], meta["truncated"] = value(returned), value(result.boolean("truncated") || limited)
 	completeness := mcpClone(result.object("completeness"))
 	if limited {

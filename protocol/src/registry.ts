@@ -214,7 +214,7 @@ const BRIDGE_METHOD_DESCRIPTIONS: Readonly<Record<import('./types.js').BridgeMet
     'dom.get_html':
       'Read inner or outer HTML for one element; prune drops scripts, styles, SVG, comments, hidden subtrees, and non-semantic attributes.',
     'dom.get_accessibility_tree':
-      'Read an accessibility tree; source=dom returns actionable refs without the debugger. DOM-only scope=auto|modal|main|document opts into document-local scope; selector overrides it. find is literal case-insensitive role/name search with context=0..3. Scoped/search reads never merge other frames and report scope, fallback and completeness. DOM reads return snapshotId; pass it as since to get unchanged, a delta {added, changed, removed}, or the full outline with deltaUnavailable.',
+      'Read an accessibility tree; source=dom returns actionable refs without the debugger. DOM-only scope=auto|modal|main|document opts into document-local scope; selector overrides it. find is literal case-insensitive role/name search with context=0..3. Without scope or selector, find searches child frames with one match-first node budget. DOM reads return snapshotId; pass it as since to get unchanged, a delta {added, changed, removed}, or the full outline with deltaUnavailable.',
     'layout.get_box_model': 'Read the box model for one element.',
     'layout.hit_test': 'Resolve the topmost element at a viewport point.',
     'styles.get_computed':

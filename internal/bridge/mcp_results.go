@@ -729,16 +729,11 @@ func mcpEvidence(raw json.RawMessage, method string, params object, fallback jso
 	}
 	if method == "dom.get_accessibility_tree" && r.text("source") == "dom" && r["scope"] != nil && r["outline"] != nil {
 		text := r.text("outline")
-		limited := mcpStringLength(text) > 4000
-		if limited {
-			text = mcpSlice(text, 4000)
-			if end := strings.LastIndexByte(text, '\n'); end >= 0 {
-				text = text[:end]
-			} else {
-				text = ""
-			}
+		shown := clipWholeOutlineLines(text, 4000)
+		if r["search"] != nil && strings.Contains(text[len(shown):], " [match]") {
+			shown = clipWholeOutlineLines(outlineMatchLines(text), 4000)
 		}
-		return value(text), limited, object{"maxCharacters": value(4000)}
+		return value(shown), shown != text, object{"maxCharacters": value(4000)}
 	}
 	if method == "dom.query" {
 		if evidence, _, limit, truncated, ok := mcpDOMQueryNodes(r, params); ok {
@@ -754,12 +749,16 @@ func mcpEvidence(raw json.RawMessage, method string, params object, fallback jso
 			}
 			limit = min(limit, 100)
 			truncated := len(nodes) > limit || r.boolean("truncated")
-			nodes = nodes[:min(len(nodes), limit)]
+			if r["search"] != nil {
+				nodes = outlineNodeBudget(nodes, limit, func(node object) bool { return node.boolean("matched") })
+			} else {
+				nodes = nodes[:min(len(nodes), limit)]
+			}
 			out := []object{}
 			for _, node := range nodes {
 				if r.text("source") == "dom" {
 					// DOM trees carry actionable refs and states, not CDP node IDs.
-					compact := mcpPick(node, "ref role name depth states matched")
+					compact := mcpPick(node, "ref role name depth states matched frameId")
 					mcpOmitEmpty(compact, "name", "states")
 					out = append(out, compact)
 				} else {

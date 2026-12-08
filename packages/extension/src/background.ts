@@ -294,12 +294,9 @@ const activeNativePort = () => getActiveNativePort(state);
 const tabDebugger = new TabDebuggerCoordinator({
   attach: (target, protocolVersion) => chrome.debugger.attach(target, protocolVersion),
   detach: (target) => chrome.debugger.detach(target),
-  ownsAttachment: (target) =>
-    probeOwnedDebuggerAttachment(target, (debugTarget, method, params) =>
-      chrome.debugger.sendCommand(debugTarget, method, params)
-    ),
+  ownsAttachment: (target) => probeOwnedDebuggerAttachment(target, sendDebuggerCommand),
   initialize: async (target) => {
-    await chrome.debugger.sendCommand(target, 'Page.enable', {});
+    await sendDebuggerCommand(target, 'Page.enable', {});
   },
   protocolVersion: DEBUGGER_PROTOCOL_VERSION,
   recordReattach: (outcome) => recoveryTelemetry.record('debugger_reattach', outcome),
@@ -312,18 +309,27 @@ const tabDebugger = new TabDebuggerCoordinator({
   releaseLingerMs: DEBUGGER_IDLE_DETACH_MS,
 });
 
+function sendDebuggerCommand(
+  target: chrome.debugger.Debuggee,
+  method: string,
+  params?: object
+): Promise<unknown> {
+  return tabDebugger.untilDetached(target, () =>
+    chrome.debugger.sendCommand(target, method, params)
+  );
+}
+
 const cdpNetworkCapture = createCdpNetworkCapture({
   acquireDebugger: (tabId) => tabDebugger.acquire(tabId),
   releaseDebugger: (tabId) => tabDebugger.release(tabId),
   assertDebuggerAvailable: (tabId) => tabDebugger.assertCanStart(tabId),
-  sendCommand: (target, method, params) =>
-    chrome.debugger.sendCommand(target, method, params) as Promise<unknown>,
+  sendCommand: sendDebuggerCommand,
 });
 
 const emulation = createEmulationController({
   acquire: (tabId) => tabDebugger.acquire(tabId),
   release: (tabId) => tabDebugger.release(tabId),
-  send: (tabId, method, params) => chrome.debugger.sendCommand({ tabId }, method, params),
+  send: (tabId, method, params) => sendDebuggerCommand({ tabId }, method, params),
 });
 
 const journals = createJournalTransport(() => activeNativePort());
@@ -365,12 +371,12 @@ const recordings = createRecordingController({
     return cdpNetworkCapture.start(tabId);
   },
   stopNetwork: (tabId) => cdpNetworkCapture.stop(tabId),
-  send: (tabId, method, params) => chrome.debugger.sendCommand({ tabId }, method, params),
+  send: (tabId, method, params) => sendDebuggerCommand({ tabId }, method, params),
   captureFrame: (tabId) =>
     tabDebugger.run(
       tabId,
       async (target) => {
-        const metrics = (await chrome.debugger.sendCommand(target, 'Page.getLayoutMetrics')) as {
+        const metrics = (await sendDebuggerCommand(target, 'Page.getLayoutMetrics')) as {
           cssVisualViewport?: {
             pageX?: number;
             pageY?: number;
@@ -379,7 +385,7 @@ const recordings = createRecordingController({
           };
         };
         const viewport = metrics.cssVisualViewport ?? {};
-        const result = (await chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
+        const result = (await sendDebuggerCommand(target, 'Page.captureScreenshot', {
           format: 'jpeg',
           quality: 45,
           clip: {
@@ -434,12 +440,7 @@ const fetchInterceptor = createFetchInterceptor({
   acquireDebugger: (tabId, init) => tabDebugger.acquire(tabId, init),
   releaseDebugger: (tabId) => tabDebugger.release(tabId),
   assertDebuggerAvailable: (tabId) => tabDebugger.assertCanStart(tabId),
-  sendCommand: (target, method, params) =>
-    chrome.debugger.sendCommand(
-      target,
-      method,
-      params as { [key: string]: unknown }
-    ) as Promise<unknown>,
+  sendCommand: sendDebuggerCommand,
   addEventFilter: (tabId, handler) => fetchEventFilters.set(tabId, handler),
   removeEventFilter: (tabId) => fetchEventFilters.delete(tabId),
 });
@@ -658,12 +659,7 @@ const {
     storeByteArtifact(requestId, bytes, { kind: 'har', mimeType: 'application/json' }),
   runWithDebugger: (tabId, operation, options) => tabDebugger.run(tabId, operation, options),
   runForDialog: (tabId, operation, options) => tabDebugger.runForDialog(tabId, operation, options),
-  sendCommand: (target, method, params) =>
-    chrome.debugger.sendCommand(
-      target,
-      method,
-      params as { [key: string]: unknown }
-    ) as Promise<unknown>,
+  sendCommand: sendDebuggerCommand,
   sendTabMessage: (tabId, message, timeoutMs) => sendTabMessage(tabId, message, timeoutMs),
   contentScriptTimeoutMs: CONTENT_SCRIPT_TIMEOUT_MS,
   waitForDialog: (tabId, timeoutMs) => tabDebugger.waitForDialog(tabId, timeoutMs),
@@ -829,8 +825,7 @@ const { handleNativeInput } = createBackgroundInputController({
   assertCommandActive: (target, method, params) => {
     if (!isNativeInputRelease(method, params)) tabDebugger.assertTaskActive(target);
   },
-  sendCommand: (target, method, params) =>
-    chrome.debugger.sendCommand(target, method, params) as Promise<unknown>,
+  sendCommand: sendDebuggerCommand,
   sendTabMessage: (tabId, message, timeoutMs = CONTENT_SCRIPT_TIMEOUT_MS) =>
     sendTabMessage(tabId, message, timeoutMs),
 });
@@ -1876,8 +1871,7 @@ async function handlePageEvaluate(request: BridgeRequest): Promise<BridgeRespons
     resolveRequestTarget,
     runWithDebugger: (tabId, operation, options) =>
       tabDebugger.runGuarded(tabId, operation, options),
-    sendCommand: (target, method, params) =>
-      chrome.debugger.sendCommand(target, method, params) as Promise<unknown>,
+    sendCommand: sendDebuggerCommand,
     discardDebuggerSession: (tabId) => tabDebugger.discardSession(tabId),
   });
 }

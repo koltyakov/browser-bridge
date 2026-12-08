@@ -148,6 +148,72 @@ function frameSection(frameId: number, lines: unknown[], format: 'tree' | 'outli
   return [`- iframe [frame ${frameId}]`, ...lines.map((line) => `  ${String(line)}`)];
 }
 
+/** All frames share the node budget. Reserve slots for matches before
+ * selecting context, but keep the retained lines in their original order. */
+export function mergeOutlineSearch(
+  frames: FrameResult[],
+  format: 'tree' | 'outline',
+  maxNodes: number,
+  incomplete: boolean,
+  comparison: boolean
+) {
+  const top = frames[0].result;
+  const reasons = new Set<string>();
+  let matchCount = 0;
+  let returnedMatches = 0;
+  let count = 0;
+  for (const { result } of frames) {
+    const search = result.search as import('../../../protocol/types.js').DomOutlineSearch;
+    const completeness =
+      result.completeness as import('../../../protocol/types.js').DomOutlineCompleteness;
+    matchCount += search.matchCount;
+    returnedMatches += search.returnedMatches;
+    count += Number(result.count);
+    for (const reason of completeness.reasons) reasons.add(reason);
+  }
+  if (incomplete) reasons.add('frameUnavailable');
+  if (count > maxNodes) reasons.add('maxNodes');
+  const metadata = {
+    scope: { requested: 'document', resolved: 'document', boundary: 'tab', scanned: 0 },
+    completeness: { complete: reasons.size === 0, reasons: [...reasons] },
+    search: {
+      ...(top.search as object),
+      matchCount,
+      returnedMatches: Math.min(returnedMatches, maxNodes),
+    },
+  };
+  const cut = incomplete || count > maxNodes;
+  if (comparison) return { cut, fields: metadata };
+  let matchesLeft = Math.min(maxNodes, returnedMatches);
+  let contextLeft = maxNodes - matchesLeft;
+  const lines = frames.flatMap(({ frameId, result }) => {
+    const selected = fullLines(result, format).filter((line) => {
+      const matched =
+        typeof line === 'string'
+          ? line.endsWith(' [match]')
+          : (line as { matched?: boolean }).matched;
+      if (matched && matchesLeft > 0) {
+        matchesLeft--;
+        return true;
+      }
+      if (!matched && contextLeft > 0) {
+        contextLeft--;
+        return true;
+      }
+      return false;
+    });
+    return frameId === 0 ? selected : frameSection(frameId, selected, format);
+  });
+  return {
+    cut,
+    fields: {
+      ...metadata,
+      count: Math.min(maxNodes, count),
+      ...(format === 'tree' ? { nodes: lines } : { outline: lines.join('\n') }),
+    },
+  };
+}
+
 /** Merge per-frame comparisons into one tab-level result. A child frame with
 no usable base contributes its full outline as added lines; when the agent
 already held lines from it, the frame is listed in removedFrames. Returns

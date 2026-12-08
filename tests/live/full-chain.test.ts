@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,6 +18,68 @@ function evidence(result: CallToolResult): Record<string, unknown> {
   assert.equal(content.ok, true, JSON.stringify(content));
   return object(content.evidence);
 }
+
+test(
+  'unscoped outline find returns a clickable iframe ref with a one-node budget',
+  { timeout: 60000 },
+  async (t) => {
+    const chrome = process.env.BBX_CHAIN_CHROME;
+    assert(chrome);
+    const server = createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(
+        req.url === '/child'
+          ? '<h2>Checkout</h2><button onclick="this.textContent=\'Paid\'">Pay now</button>'
+          : '<h1>Store</h1><iframe src="/child"></iframe>'
+      );
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const address = server.address();
+    assert(address && typeof address === 'object');
+    const h = new ChaosHarness({ portable: true, headless: true });
+    t.after(() => h.close());
+    await h.start(chrome);
+    const client = h.control;
+    assert(client);
+    await h.call(client, 'navigation.navigate', { url: `http://127.0.0.1:${address.port}/` });
+    const params = { source: 'dom', find: 'Pay now', format: 'tree', maxNodes: 1, context: 3 };
+    const local = await h.call(client, 'dom.get_accessibility_tree', {
+      ...params,
+      scope: 'document',
+    });
+    assert.equal(local.count, 0);
+    const mcp = new ChainClient(h, 'modern');
+    try {
+      await mcp.connect();
+      const result = await mcp.call('dom.get_accessibility_tree', h.tabId, params);
+      assert.notEqual(result.isError, true, JSON.stringify(result));
+      const { evidence: nodes, evidenceMeta } = object(result.structuredContent);
+      assert.equal(object(evidenceMeta).returnedCount, 1);
+      assert(Array.isArray(nodes) && nodes.length === 1);
+      const button = object(nodes[0]);
+      assert.equal(button.name, 'Pay now');
+      assert(typeof button.frameId === 'number' && button.frameId > 0 && button.matched);
+      assert.equal(typeof button.ref, 'string');
+      evidence(
+        await mcp.call('input.click', h.tabId, {
+          target: { elementRef: button.ref },
+          observe: false,
+        })
+      );
+    } finally {
+      await mcp.close();
+    }
+    const after = await h.call(client, 'dom.get_accessibility_tree', { ...params, find: 'Paid' });
+    assert.equal(object(after.search).returnedMatches, 1);
+  }
+);
 
 class ChainClient {
   private readonly transport: StdioClientTransport;

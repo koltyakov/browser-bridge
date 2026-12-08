@@ -410,9 +410,13 @@ func cliSummaryBody(response object, method string, now int64) object {
 	if nodes, ok := arr("nodes"); ok {
 		if r.text("source") == "dom" && r.text("format") == "tree" {
 			e := []object{}
-			for _, raw := range nodes[:min(20, len(nodes))] {
+			shownNodes := nodes[:min(20, len(nodes))]
+			if r["search"] != nil {
+				shownNodes = outlineNodeBudget(nodes, 20, func(raw json.RawMessage) bool { return cliRecord(raw).boolean("matched") })
+			}
+			for _, raw := range shownNodes {
 				n := cliRecord(raw)
-				item := cliPick(n, "ref", "role")
+				item := cliPick(n, "ref", "role", "frameId")
 				if cliTruthy(n["name"]) {
 					item["name"] = n["name"]
 				}

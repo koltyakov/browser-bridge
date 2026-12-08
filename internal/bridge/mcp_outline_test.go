@@ -44,6 +44,21 @@ func TestMCPDOMTreePreservesActionableEvidenceInSingleAndBatchReads(t *testing.T
 	}
 }
 
+func TestOutlineDeliveryRetainsLateFrameMatch(t *testing.T) {
+	context := strings.Repeat("- heading \"Context\" [el_top_1]\n", 150)
+	frame := "- iframe [frame 7]\n  - button \"Pay\" [el_pay_1] [match]"
+	result := object{
+		"source": value("dom"), "format": value("outline"), "outline": value(context + frame),
+		"count": value(151), "scope": value(object{"boundary": value("tab")}),
+		"search": value(object{"matchCount": value(1)}), "completeness": value(object{"complete": value(true)}),
+	}
+	response := mcpResponse(success("outline", result), "dom.get_accessibility_tree", object{}).object("structuredContent")
+	meta := response.object("evidenceMeta")
+	if response.text("evidence") != frame || meta.number("returnedCount") != 1 || meta.object("search").number("returnedMatches") != 1 {
+		t.Fatalf("lost match, frame heading, or accurate delivered counts: %s", value(response))
+	}
+}
+
 func TestScopedDOMOutlinesPreserveMetadataAcrossCLIAndMCPSingleAndBatch(t *testing.T) {
 	for _, format := range []string{"tree", "outline"} {
 		t.Run(format, func(t *testing.T) {

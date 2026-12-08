@@ -9250,6 +9250,7 @@
     "valid": true,
     "input": {
       "ref": "wire-✓",
+      "frameId": 1.25,
       "role": "wire-✓",
       "name": "wire-✓",
       "depth": 1.25,
@@ -9365,6 +9366,7 @@
       "nodes": [
         {
           "ref": "wire-✓",
+          "frameId": 1.25,
           "role": "wire-✓",
           "name": "wire-✓",
           "depth": 1.25,
@@ -9384,6 +9386,10 @@
       ],
       "outline": "wire-✓",
       "count": 1.25,
+      "frames": 1.25,
+      "incompleteFrames": [
+        1.25
+      ],
       "scanned": 1.25,
       "truncated": false,
       "scope": {

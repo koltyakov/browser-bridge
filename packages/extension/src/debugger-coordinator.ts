@@ -69,6 +69,8 @@ export type CleanupBarrier = { count: number; discardPromise: Promise<void> | nu
  * not race on `chrome.debugger.attach`.
  */
 export class TabDebuggerCoordinator {
+  private readonly detachWaiters = new Map<number, Set<() => void>>();
+  private readonly detachedTargets = new WeakSet<object>();
   declare attach: DebuggerAttach;
   declare detach: DebuggerDetach;
   declare initialize: DebuggerInitialize;
@@ -242,13 +244,17 @@ have finished. */
 
       let taskError: unknown = null;
       let detached = false;
+      let taskStarted = false;
 
       try {
         if (!held && !hasBurst && !alreadyAttached) {
           await this._attach(target, generation);
         }
-        result = await this._runTrackedTask(tabId, generation, () =>
-          raceLaneTimeout(task(target), timeoutMs, onLaneTimeout)
+        taskStarted = true;
+        result = await raceLaneTimeout(
+          this._runTrackedTask(target, generation, () => task(target)),
+          timeoutMs,
+          onLaneTimeout
         );
         await this._waitForDialogLane(tabId);
         this._assertCancellationGeneration(tabId, generation);
@@ -272,8 +278,10 @@ have finished. */
                 throw attachError;
               }
               detached = false;
-              result = await this._runTrackedTask(tabId, generation, () =>
-                raceLaneTimeout(task(target), timeoutMs, onLaneTimeout)
+              result = await raceLaneTimeout(
+                this._runTrackedTask(target, generation, () => task(target)),
+                timeoutMs,
+                onLaneTimeout
               );
               await this._waitForDialogLane(tabId);
               this._assertCancellationGeneration(tabId, generation);
@@ -283,7 +291,7 @@ have finished. */
                 : createDebuggerCanceledError();
             }
           } else {
-            taskError = error;
+            taskError = taskStarted ? createDebuggerCanceledError(LOST_COMMAND_REPLY) : error;
           }
         } else {
           taskError = error;
@@ -373,6 +381,7 @@ Dialog handling uses its separate lane to unblock that task. */
   /** Prevent a native multi-command action from issuing its remaining commands
 after an interrupted command resumes, even if the dialog has since closed. */
   assertTaskActive(target: DebuggerTarget): void {
+    if (this.detachedTargets.has(target)) throw createDebuggerCanceledError();
     this.taskGuards.get(target)?.();
   }
 
@@ -413,7 +422,7 @@ Otherwise attachment and Page initialization stay on the normal path. */
       hadBurst = this._consumeBurstTimer(tabId);
       this.dialogOwnersByTab.set(tabId, generation);
       ownsSession = true;
-      const result = await this._runTrackedTask(tabId, generation, () => task(target));
+      const result = await this._runTrackedTask(target, generation, () => task(target));
       this._assertCancellationGeneration(tabId, generation);
       return result;
     } catch (error) {
@@ -422,6 +431,7 @@ Otherwise attachment and Page initialization stay on the normal path. */
       }
       if (isDebuggerDetachedError(error)) {
         this.markDetached(tabId, 'debugger_detached');
+        throw createDebuggerCanceledError(LOST_COMMAND_REPLY);
       }
       // An out-of-band dialog mutation must never be replayed.
       throw error;
@@ -462,7 +472,47 @@ Otherwise attachment and Page initialization stay on the normal path. */
 
   /** Record Chrome's non-sensitive debugger detach category. */
   handleDetach(tabId: number, reason: unknown): void {
+    // Queued operations belong to the session Chrome just closed. In
+    // particular, retryDetached must not reattach after an infobar cancel.
+    if (this.pendingByTab.has(tabId) || this.pendingDialogsByTab.has(tabId)) {
+      this.cancellationGenerationsByTab.set(tabId, this._getCancellationGeneration(tabId) + 1);
+    }
+    this._interruptCommands(tabId);
     this.markDetached(tabId, normalizeDetachReason(reason));
+  }
+
+  private _interruptCommands(tabId: number): void {
+    for (const interrupt of this.detachWaiters.get(tabId) ?? []) interrupt();
+    this.detachWaiters.delete(tabId);
+  }
+
+  /** Chrome can drop a command's callback on detach. Fence the original
+   * target too: a late continuation (including a key release in finally)
+   * must not issue a command on the replacement session. */
+  async untilDetached<T>(
+    target: chrome.debugger.Debuggee,
+    operation: () => Promise<T>
+  ): Promise<T> {
+    const { tabId } = target;
+    if (tabId === undefined) throw new Error('Expected a tab debugger target.');
+    if (this.detachedTargets.has(target)) throw createDebuggerCanceledError();
+    const waiters = this.detachWaiters.get(tabId) ?? new Set<() => void>();
+    this.detachWaiters.set(tabId, waiters);
+    let interrupt!: () => void;
+    try {
+      return await new Promise<T>((resolve, reject) => {
+        interrupt = () => {
+          this.detachedTargets.add(target);
+          reject(createDebuggerCanceledError());
+        };
+        waiters.add(interrupt);
+        operation().then(resolve, reject);
+      });
+    } finally {
+      waiters.delete(interrupt);
+      if (!waiters.size && this.detachWaiters.get(tabId) === waiters)
+        this.detachWaiters.delete(tabId);
+    }
   }
 
   /** Return bounded, non-sensitive runtime state for health diagnostics. */
@@ -650,6 +700,7 @@ against them, so a busy tab is left alone. */
   /** Discard a session the bridge abandoned (a timed-out command) and let CDP
 owners reconcile, as they would after Chrome detached the debugger. */
   async discardSession(tabId: number): Promise<void> {
+    this._interruptCommands(tabId);
     await this.discard(tabId);
     try {
       this.onSessionDiscarded(tabId);
@@ -697,7 +748,7 @@ discarded the session and reconciled its domain-specific owners. */
     target: DebuggerTarget,
     generation = this._getCancellationGeneration(target.tabId)
   ): Promise<void> {
-    const attaching = (async () => {
+    const attaching = this.untilDetached(target, async () => {
       try {
         await this.attach(target, this.protocolVersion);
       } catch (error) {
@@ -711,13 +762,15 @@ discarded the session and reconciled its domain-specific owners. */
         }
         this._assertCancellationGeneration(target.tabId, generation);
         if (!owned) throw error;
+        this.assertTaskActive(target);
         // A worker restart can orphan this extension's burst-retained session.
         // Reset only a proven own session before the first task dispatch.
         await this.detach(target);
         this._assertCancellationGeneration(target.tabId, generation);
+        this.assertTaskActive(target);
         await this.attach(target, this.protocolVersion);
       }
-    })();
+    });
     this.attachingByTab.set(target.tabId, attaching);
     try {
       await attaching;
@@ -737,7 +790,7 @@ discarded the session and reconciled its domain-specific owners. */
     }
     this.attachedTabs.add(target.tabId);
     try {
-      await this._runTrackedTask(target.tabId, generation, () => this.initialize(target));
+      await this._runTrackedTask(target, generation, () => this.initialize(target));
       await this._waitForDialogLane(target.tabId);
       this._assertCancellationGeneration(target.tabId, generation);
     } catch (error) {
@@ -858,15 +911,20 @@ Dialog turns never wait on the normal queue, so this cannot form a cycle. */
     }
   }
 
-  /** Keep the underlying multi-command task tied to its physical debugger
-generation until it really settles. Cleanup may detach it, but a fresh
-session cannot start while stale code could still issue another command. */
-  async _runTrackedTask<T>(tabId: number, generation: number, task: () => Promise<T>): Promise<T> {
+  /** Access cleanup waits for stale tasks to unwind. A Chrome detach instead
+   * fences their targets, so a dropped callback cannot hold the next session. */
+  async _runTrackedTask<T>(
+    target: DebuggerTarget,
+    generation: number,
+    task: () => Promise<T>
+  ): Promise<T> {
+    const { tabId } = target;
+    this._assertCancellationGeneration(tabId, generation);
     const generations = this.inFlightTasksByTab.get(tabId) ?? new Map();
     generations.set(generation, (generations.get(generation) ?? 0) + 1);
     this.inFlightTasksByTab.set(tabId, generations);
     try {
-      return await task();
+      return await this.untilDetached(target, task);
     } finally {
       const remaining = (generations.get(generation) ?? 1) - 1;
       if (remaining > 0) generations.set(generation, remaining);
@@ -899,7 +957,7 @@ tab. Nested holds are reference-counted. */
             await this._attach(target, generation);
             attached = true;
           }
-          await this._runTrackedTask(tabId, generation, () => initialize(target));
+          await this._runTrackedTask(target, generation, () => initialize(target));
           await this._waitForDialogLane(tabId);
           this._assertCancellationGeneration(tabId, generation);
         } catch (error) {
@@ -946,7 +1004,7 @@ tab. Nested holds are reference-counted. */
       this.holdsByTab.delete(tabId);
       let cleanupError = null;
       try {
-        await this._runTrackedTask(tabId, generation, () => cleanup(target));
+        await this._runTrackedTask(target, generation, () => cleanup(target));
       } catch (error) {
         cleanupError = error;
       }
@@ -1038,12 +1096,16 @@ function raceLaneTimeout<T>(
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function createDebuggerCanceledError(): Error {
-  return new BridgeError(
-    ERROR_CODES.REQUEST_CANCELED,
-    'Debugger operation canceled because tab access was cleared or its debugger session was replaced. Inspect the page before retrying.',
-    { stage: 'debugger', outcomeUncertain: true }
-  );
+const LOST_COMMAND_REPLY =
+  'The debugger is not attached. The last command may have run; inspect the page before retrying.';
+
+function createDebuggerCanceledError(
+  message = 'Debugger operation canceled because tab access was cleared or its debugger session was replaced. Inspect the page before retrying.'
+): BridgeError {
+  return new BridgeError(ERROR_CODES.REQUEST_CANCELED, message, {
+    stage: 'debugger',
+    outcomeUncertain: true,
+  });
 }
 
 export function classifyDebuggerFailure(error: unknown): DebuggerReason | null {

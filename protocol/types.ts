@@ -2044,6 +2044,7 @@ export interface NormalizedAccessibilityTreeParams extends BridgeParams {
 
 export interface DomOutlineNode {
   ref: string;
+  frameId?: number;
   role: string;
   name: string;
   depth: number;
@@ -2054,7 +2055,7 @@ export interface DomOutlineNode {
 export interface DomOutlineScope {
   requested: 'auto' | 'modal' | 'main' | 'document' | 'selector';
   resolved: 'modal' | 'main' | 'document' | 'selector';
-  boundary: 'document';
+  boundary: 'document' | 'tab';
   frameId?: number;
   selector?: string;
   rootRef?: string;
@@ -2070,7 +2071,13 @@ export interface DomOutlineScope {
 export interface DomOutlineCompleteness {
   complete: boolean;
   reasons: Array<
-    'maxNodes' | 'maxDepth' | 'scanLimit' | 'scopeScanLimit' | 'nameLimit' | 'deliveryLimit'
+    | 'maxNodes'
+    | 'maxDepth'
+    | 'scanLimit'
+    | 'scopeScanLimit'
+    | 'nameLimit'
+    | 'deliveryLimit'
+    | 'frameUnavailable'
   >;
 }
 
@@ -2115,6 +2122,9 @@ export interface DomOutlineResult {
   outline?: string;
   /** Lines in the current outline, also when only a delta is returned. */
   count: number;
+  /** Number of child frames that answered a tab-wide read. */
+  frames?: number;
+  incompleteFrames?: number[];
   scanned: number;
   truncated: boolean;
   scope?: DomOutlineScope;

@@ -375,7 +375,7 @@ test('TabDebuggerCoordinator can fail detached mutations without replaying them'
       },
       { retryDetached: false }
     ),
-    /not attached/
+    { code: 'REQUEST_CANCELED', details: { stage: 'debugger', outcomeUncertain: true } }
   );
   assert.equal(attachCount, 1);
   assert.equal(taskCount, 1);
@@ -854,6 +854,93 @@ test('a lane task that never settles times out, discards the session, and frees 
   assert.equal(value, 'next', 'later work on the tab runs on a fresh session');
   assert.deepEqual(events.slice(0, 3), ['attach', 'detach', 'attach']);
 });
+
+test(
+  'Chrome detach releases a hung mutation and cancels queued retries without undoing user cancellation',
+  { timeout: 2000 },
+  async () => {
+    const attaches: number[] = [];
+    const coordinator = new TabDebuggerCoordinator({
+      attach: async ({ tabId }) => {
+        attaches.push(tabId);
+      },
+      detach: async () => {
+        assert.fail('Chrome already detached');
+      },
+    });
+    let calls = 0;
+    let resume!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let staleRelease = false;
+    const canceled = {
+      code: 'REQUEST_CANCELED',
+      details: { outcomeUncertain: true, stage: 'debugger' },
+    };
+    const mutation = assert.rejects(
+      coordinator.runGuarded(9, async (target) => {
+        calls++;
+        await delayed;
+        await coordinator.untilDetached(target, async () => {
+          staleRelease = true;
+        });
+      }),
+      canceled
+    );
+    await nextTick();
+    const queued = assert.rejects(
+      coordinator.run(
+        9,
+        async () => {
+          calls++;
+        },
+        { retryDetached: true }
+      ),
+      canceled
+    );
+    coordinator.handleDetach(9, 'canceled_by_user');
+    await Promise.all([mutation, queued]);
+    assert.deepEqual(attaches, [9]);
+    assert.equal(calls, 1);
+    assert.equal(coordinator.pendingByTab.has(9), false);
+    assert.equal(await coordinator.run(9, async () => 'fresh request'), 'fresh request');
+    resume();
+    await nextTick();
+    assert.equal(staleRelease, false);
+  }
+);
+
+test(
+  'detach interrupts pending commands on the normal and dialog lanes of only that tab',
+  { timeout: 2000 },
+  async () => {
+    const coordinator = new TabDebuggerCoordinator({
+      attach: async () => {},
+      detach: async () => {},
+    });
+    const hung = () => new Promise<never>(() => {});
+    const canceled = { code: 'REQUEST_CANCELED' };
+    const normal = assert.rejects(coordinator.run(7, hung, { retryDetached: true }), canceled);
+    let finish!: () => void;
+    const other = coordinator.run(
+      8,
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    await nextTick();
+    const dialog = assert.rejects(coordinator.runForDialog(7, hung), canceled);
+    await nextTick();
+    coordinator.handleDetach(7, 'target_closed');
+    await Promise.all([normal, dialog]);
+    assert.equal(coordinator.pendingDialogsByTab.has(7), false);
+    assert.equal(coordinator.pendingByTab.has(8), true);
+    finish();
+    await other;
+  }
+);
 
 test('canceled debugger work reports REQUEST_CANCELED', async () => {
   const coordinator = new TabDebuggerCoordinator({

@@ -320,7 +320,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "DOM accessibility outlines only. Literal case-insensitive role/name substring; reads one resolved document, not other frames."
+            "description": "DOM accessibility outlines only. Literal case-insensitive role/name substring. Includes child frames unless scope or selector is set. Matches take priority over context."
           },
           "context": {
             "type": "integer",

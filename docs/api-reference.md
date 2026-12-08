@@ -90,6 +90,12 @@ resets such a session only after a read-only command proves this extension
 still owns it. Another debugger's attachment is neither detached nor adopted;
 input is not replayed.
 
+If Chrome detaches during a debugger command, BBX releases that tab's queue
+without waiting for the command timeout. An in-flight action can already have
+taken effect: `REQUEST_CANCELED` carries `outcomeUncertain: true`. Inspect the
+page before retrying. Requests already queued for that session cannot reattach
+after the user cancels it.
+
 ## Daemon wire protocol
 
 The Go transport implementation lives in `internal/bridge/client.go` and
@@ -268,9 +274,9 @@ non-modal dialog does not hide the rest of the page. Main scope excludes global
 header controls outside main.
 
 An explicit `selector` overrides scope and retains existing selector routing,
-including routing to a matching child frame. Scope/search reads only that resolved
-document and never merges unrelated child frames. Calls without these options
-retain existing unscoped frame merging.
+including routing to a matching child frame. An explicit scope or selector searches
+only its resolved document. With neither, `find` searches child frames too; matches
+across frames take priority over context under one `maxNodes` budget (minimum 1 for search).
 
 ```json
 {
@@ -292,7 +298,8 @@ outside scope. Matching nodes take priority when the result budget is exhausted.
 Tree nodes identify matches with `matched`; text outlines append `[match]`.
 
 Opt-in responses include `scope`, optional `search`, and `completeness`.
-`scope.boundary` is `"document"` and `frameId` identifies the resolved frame.
+`scope.boundary` is `"document"` with `frameId` for one document, or `"tab"` for
+a merged search. Unreadable frames appear in `incompleteFrames`.
 Scope discovery and outline traversal are each capped at 20,000 candidates.
 Existing node/depth limits still apply. Search counts are observed counts, not
 exact totals when incomplete. Never treat zero matches as proof of absence when

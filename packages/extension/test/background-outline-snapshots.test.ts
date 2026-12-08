@@ -245,6 +245,39 @@ test('a page whose last child frame went away reports that frame', async () => {
   assert.equal((await read({ since: String(result.snapshotId) })).unchanged, true);
 });
 
+test('tab-wide search deltas carry combined counts and mark an unreadable child incomplete', async () => {
+  let unavailable = false;
+  const { read } = harness(
+    (frameId, params) => {
+      if (frameId && unavailable) throw new Error('Child navigated');
+      return {
+        ...frameOutline(frameId, `- button "Save" [el_${frameId}_1] [match]`, params),
+        search: { query: 'Save', context: 0, matchCount: 1, returnedMatches: 1 },
+        completeness: { complete: true, reasons: [] },
+      };
+    },
+    [0, 7]
+  );
+  const params = { find: 'Save', context: 0, maxNodes: 2 };
+  const base = await read(params);
+  const unchanged = await read({ ...params, since: base.snapshotId });
+  assert.equal(unchanged.unchanged, true);
+  assert.deepEqual(unchanged.search, {
+    query: 'Save',
+    context: 0,
+    matchCount: 2,
+    returnedMatches: 2,
+  });
+  unavailable = true;
+  const partial = await read({ ...params, since: unchanged.snapshotId });
+  assert.deepEqual(partial.incompleteFrames, [7]);
+  assert.deepEqual(partial.completeness, { complete: false, reasons: ['frameUnavailable'] });
+  unavailable = false;
+  const restored = await read({ ...params, since: partial.snapshotId });
+  assert.equal(restored.deltaUnavailable, 'base_truncated');
+  assert.match(String(restored.outline), /el_7_1/);
+});
+
 test('a full top-frame read asks every child for its full outline', async () => {
   const { read, sent } = harness(
     (frameId, params) => {

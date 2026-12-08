@@ -266,8 +266,12 @@ test('selector-scoped DOM outlines route to the owning child frame', async () =>
   assert.equal((response.result as { frameId: number }).frameId, 7);
 });
 
-test('opt-in scope and search never merge or inspect unrelated frames', async () => {
-  for (const params of [{ scope: 'auto' }, { scope: 'document' }, { find: 'Pay now' }]) {
+test('explicit outline scopes never merge or inspect unrelated frames, including during search', async () => {
+  for (const params of [
+    { scope: 'auto' },
+    { scope: 'document' },
+    { scope: 'document', find: 'Pay now' },
+  ]) {
     const { dependencies, sent } = createDependencies();
     dependencies.frames.listFrames = async () => {
       throw new Error('scoped read discovered unrelated frames');
@@ -282,6 +286,50 @@ test('opt-in scope and search never merge or inspect unrelated frames', async ()
       [['dom.get_accessibility_tree', 0]]
     );
     assert.doesNotMatch(JSON.stringify(response), /Pay now/);
+  }
+});
+
+test('unscoped find reserves slots for child matches before top-frame context', async () => {
+  for (const format of ['outline', 'tree']) {
+    const { dependencies } = createDependencies(true, (frameId, method) => {
+      if (method !== 'dom.get_accessibility_tree') return;
+      const nodes =
+        frameId === 0
+          ? [
+              { ref: 'el_top0_2', matched: false },
+              { ref: 'el_top0_1', matched: true },
+            ]
+          : [{ ref: 'el_pay7_1', matched: true }];
+      return {
+        format,
+        count: nodes.length,
+        scanned: 4,
+        truncated: false,
+        completeness: { complete: true, reasons: [] },
+        search: { query: 'Pay', context: 1, matchCount: 1, returnedMatches: 1 },
+        ...(format === 'tree'
+          ? { nodes }
+          : {
+              outline: nodes
+                .map((n) => `- button [${n.ref}]${n.matched ? ' [match]' : ''}`)
+                .join('\n'),
+            }),
+      };
+    });
+    const response = await handleTabBoundRequest(
+      request('dom.get_accessibility_tree', { source: 'dom', find: 'Pay', format, maxNodes: 2 }),
+      dependencies
+    );
+    const result = response.result as Record<string, unknown>;
+    assert.deepEqual(result.search, {
+      query: 'Pay',
+      context: 1,
+      matchCount: 2,
+      returnedMatches: 2,
+    });
+    assert.deepEqual(result.completeness, { complete: false, reasons: ['maxNodes'] });
+    assert.match(JSON.stringify(result), /el_pay7_1/);
+    assert.doesNotMatch(JSON.stringify(result), /el_top0_2/);
   }
 });
 

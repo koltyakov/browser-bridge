@@ -22,6 +22,7 @@ export type TabDebuggerLike = {
   discard?: (tabId: number) => Promise<void>;
   /** Discard and reconcile CDP owners, as after an external detach. */
   discardSession?: (tabId: number) => Promise<void>;
+  untilDetached?: import('./debugger-coordinator.js').TabDebuggerCoordinator['untilDetached'];
 };
 
 /** Chrome can leave Page.captureScreenshot pending indefinitely for a hidden
@@ -233,6 +234,16 @@ export async function handleScreenshot(
     deps.tabDebugger.run(
       target.tabId,
       async (debugTarget) => {
+        const send = (
+          session: chrome.debugger.DebuggerSession,
+          method: string,
+          params?: object
+        ) => {
+          const command = () => deps.chrome.debugger.sendCommand(session, method, params);
+          return deps.tabDebugger.untilDetached
+            ? deps.tabDebugger.untilDetached(debugTarget, command)
+            : command();
+        };
         let pageX = 0;
         let pageY = 0;
         if (frameId !== 0) {
@@ -242,20 +253,19 @@ export async function handleScreenshot(
               'Screenshot target ref is unavailable.',
               { frameId }
             );
-          const bounds = await readChildElementBounds(deps.chrome, debugTarget, elementRef);
+          const bounds = await readChildElementBounds(deps.chrome, debugTarget, elementRef, send);
           clip = { ...bounds, scale: clip.scale };
           assertScreenshotClipWithinLimits(method, clip);
         }
         if (method === 'screenshot.capture_region') {
-          const metrics = (await deps.chrome.debugger.sendCommand(
-            debugTarget,
-            'Page.getLayoutMetrics'
-          )) as { cssVisualViewport?: { pageX?: number; pageY?: number } };
+          const metrics = (await send(debugTarget, 'Page.getLayoutMetrics')) as {
+            cssVisualViewport?: { pageX?: number; pageY?: number };
+          };
           pageX = Number(metrics.cssVisualViewport?.pageX) || 0;
           pageY = Number(metrics.cssVisualViewport?.pageY) || 0;
         }
         const cdpResult = (await withCaptureTimeout(
-          deps.chrome.debugger.sendCommand(debugTarget, 'Page.captureScreenshot', {
+          send(debugTarget, 'Page.captureScreenshot', {
             format,
             ...(quality === null ? {} : { quality }),
             clip: {
@@ -376,7 +386,9 @@ export async function handleScreenshot(
 export async function readChildElementBounds(
   chromeObj: typeof globalThis.chrome,
   debugTarget: chrome.debugger.DebuggerSession,
-  elementRef: string
+  elementRef: string,
+  sendCommand = (session: chrome.debugger.DebuggerSession, method: string, params: object) =>
+    chromeObj.debugger.sendCommand(session, method, params)
 ): Promise<{ x: number; y: number; width: number; height: number }> {
   type Session = { target: chrome.debugger.DebuggerSession; parent?: Session; frameId?: string };
   const root: Session = { target: debugTarget };
@@ -415,7 +427,7 @@ export async function readChildElementBounds(
     if (context?.auxData?.isDefault === false) contexts.push({ id: context.id, session });
   };
   const send = (session: Session, method: string, params: Record<string, unknown>) =>
-    chromeObj.debugger.sendCommand(session.target, method, params);
+    sendCommand(session.target, method, params);
   const attach = async (session: Session) => {
     await send(session, 'Target.setAutoAttach', {
       autoAttach: true,

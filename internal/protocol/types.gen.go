@@ -6764,6 +6764,8 @@ func (v *NormalizedAccessibilityTreeParams) UnmarshalJSON(data []byte) error {
 type DomOutlineNode struct {
 	Ref string `json:"ref"`
 
+	FrameId Optional[float64] `json:"frameId,omitzero"`
+
 	Role string `json:"role"`
 
 	Name string `json:"name"`
@@ -6779,13 +6781,13 @@ type DomOutlineNode struct {
 
 func (v DomOutlineNode) MarshalJSON() ([]byte, error) {
 	type alias DomOutlineNode
-	return marshalOpen(alias(v), v.Extra, []string{"ref", "role", "name", "depth", "states", "matched"})
+	return marshalOpen(alias(v), v.Extra, []string{"ref", "frameId", "role", "name", "depth", "states", "matched"})
 }
 
 func (v *DomOutlineNode) UnmarshalJSON(data []byte) error {
 	type alias DomOutlineNode
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"ref", "role", "name", "depth", "states", "matched"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"ref", "frameId", "role", "name", "depth", "states", "matched"})
 	if err != nil {
 		return err
 	}
@@ -6951,6 +6953,10 @@ type DomOutlineResult struct {
 
 	Count float64 `json:"count"`
 
+	Frames Optional[float64] `json:"frames,omitzero"`
+
+	IncompleteFrames Optional[[]float64] `json:"incompleteFrames,omitzero"`
+
 	Scanned float64 `json:"scanned"`
 
 	Truncated bool `json:"truncated"`
@@ -6974,13 +6980,13 @@ type DomOutlineResult struct {
 
 func (v DomOutlineResult) MarshalJSON() ([]byte, error) {
 	type alias DomOutlineResult
-	return marshalOpen(alias(v), v.Extra, []string{"source", "format", "nodes", "outline", "count", "scanned", "truncated", "scope", "search", "completeness", "snapshotId", "unchanged", "delta", "deltaUnavailable"})
+	return marshalOpen(alias(v), v.Extra, []string{"source", "format", "nodes", "outline", "count", "frames", "incompleteFrames", "scanned", "truncated", "scope", "search", "completeness", "snapshotId", "unchanged", "delta", "deltaUnavailable"})
 }
 
 func (v *DomOutlineResult) UnmarshalJSON(data []byte) error {
 	type alias DomOutlineResult
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"source", "format", "nodes", "outline", "count", "scanned", "truncated", "scope", "search", "completeness", "snapshotId", "unchanged", "delta", "deltaUnavailable"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"source", "format", "nodes", "outline", "count", "frames", "incompleteFrames", "scanned", "truncated", "scope", "search", "completeness", "snapshotId", "unchanged", "delta", "deltaUnavailable"})
 	if err != nil {
 		return err
 	}

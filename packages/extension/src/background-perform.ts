@@ -497,7 +497,11 @@ export async function executeInputPerform(
         }
         continue;
       }
-      if (!params.continueOnError || failure.code === ERROR_CODES.DIALOG_BLOCKED) {
+      if (
+        !params.continueOnError ||
+        failure.code === ERROR_CODES.DIALOG_BLOCKED ||
+        failure.code === ERROR_CODES.REQUEST_CANCELED
+      ) {
         return fail(
           failure.code as ErrorCode,
           // A waiting capture dispatches dom.get_text reads, but its failure

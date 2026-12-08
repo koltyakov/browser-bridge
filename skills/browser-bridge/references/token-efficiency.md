@@ -45,9 +45,9 @@ main. Ambiguous or missing landmarks explicitly fall back to the document.
 
 Add literal `find` for a case-insensitive role/name substring and `context: 0..3`
 for bounded semantic siblings and ancestors, default 1. Keep `maxNodes` and
-`maxDepth` narrow. Scope/search stays in one resolved document, including when
-the selector routes to a child frame; it never merges other frames. Omit these
-options for the existing unscoped, frame-merged overview.
+`maxDepth` narrow. A scope or selector searches one resolved document. Without
+either, `find` includes child frames and spends the shared node budget on matches
+before context. Child refs work directly as input targets.
 
 Read `scope`, `search` and `completeness` in raw results or `evidenceMeta` in
 compact CLI/MCP output. Incomplete capture or delivery cannot prove absence from
