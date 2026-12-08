@@ -252,16 +252,26 @@ test('tab-wide search deltas carry combined counts and mark an unreadable child 
       if (frameId && unavailable) throw new Error('Child navigated');
       return {
         ...frameOutline(frameId, `- button "Save" [el_${frameId}_1] [match]`, params),
+        scope: {
+          requested: 'document',
+          resolved: 'document',
+          boundary: 'document',
+          scanned: frameId ? 6 : 2,
+        },
         search: { query: 'Save', context: 0, matchCount: 1, returnedMatches: 1 },
         completeness: { complete: true, reasons: [] },
       };
     },
     [0, 7]
   );
+  const scopeScanned = (result: Record<string, unknown>) =>
+    (result.scope as { boundary: string; scanned: number }).scanned;
   const params = { find: 'Save', context: 0, maxNodes: 2 };
   const base = await read(params);
+  assert.equal(scopeScanned(base), 8, 'full read totals both frames');
   const unchanged = await read({ ...params, since: base.snapshotId });
   assert.equal(unchanged.unchanged, true);
+  assert.equal(scopeScanned(unchanged), 8, 'delta read totals both frames');
   assert.deepEqual(unchanged.search, {
     query: 'Save',
     context: 0,
@@ -271,6 +281,7 @@ test('tab-wide search deltas carry combined counts and mark an unreadable child 
   unavailable = true;
   const partial = await read({ ...params, since: unchanged.snapshotId });
   assert.deepEqual(partial.incompleteFrames, [7]);
+  assert.equal(scopeScanned(partial), 2, 'an unreadable frame contributes nothing');
   assert.deepEqual(partial.completeness, { complete: false, reasons: ['frameUnavailable'] });
   unavailable = false;
   const restored = await read({ ...params, since: partial.snapshotId });

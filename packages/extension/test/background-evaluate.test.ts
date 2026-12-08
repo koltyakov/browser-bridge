@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { BridgeError, ERROR_CODES } from '../../../protocol/src/index.js';
 import type { BridgeRequest, BridgeResponse } from '../../../protocol/src/types.js';
 import { handlePageEvaluate } from '../src/background-evaluate.js';
+import { requestLifetimes } from '../src/background-request-lifetime.js';
+import { TabDebuggerCoordinator } from '../src/debugger-coordinator.js';
 import { makeRequest } from '../../../tests/_helpers/protocolFactories.ts';
 
 type ResolvedTarget = {
@@ -20,8 +22,10 @@ type PageEvaluateDependencies = {
   ) => Promise<ResolvedTarget>;
   runWithDebugger: (
     tabId: number,
-    operation: (debugTarget: chrome.debugger.Debuggee) => Promise<BridgeResponse>
+    operation: (debugTarget: chrome.debugger.Debuggee) => Promise<BridgeResponse>,
+    options?: { timeoutMs?: number }
   ) => Promise<BridgeResponse>;
+  abandonDebuggerSession?: (debugTarget: chrome.debugger.Debuggee) => void;
   sendCommand: (
     target: chrome.debugger.Debuggee,
     method: string,
@@ -266,4 +270,58 @@ test('handlePageEvaluate defaults missing CDP result fields', async () => {
     value: null,
     type: 'undefined',
   });
+});
+
+test('a canceled evaluation discards only its own session before a queued request runs', async () => {
+  const events: string[] = [];
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => {
+      events.push('attach');
+    },
+    detach: async () => {
+      events.push('detach');
+    },
+    onSessionDiscarded: () => events.push('discarded'),
+  });
+  let evaluation: Promise<unknown> | null = null;
+  let issued!: () => void;
+  const commandIssued = new Promise<void>((resolve) => {
+    issued = resolve;
+  });
+  const request = makeRequest('page.evaluate', {
+    id: `req-eval-abandon-${crypto.randomUUID()}`,
+    params: { expression: 'new Promise(() => {})', awaitPromise: true },
+  });
+  const finish = requestLifetimes.begin(request);
+  try {
+    const response = assert.rejects(
+      handlePageEvaluate(request, {
+        ...createDependencies(),
+        runWithDebugger: (tabId, operation, options) => coordinator.run(tabId, operation, options),
+        abandonDebuggerSession: (debugTarget) => coordinator.abandon(debugTarget),
+        sendCommand(target) {
+          // Like the service worker: every command is fenced by its target.
+          evaluation = coordinator.untilDetached(target, () => new Promise<never>(() => {}));
+          evaluation.catch(() => {});
+          issued();
+          return evaluation;
+        },
+      }),
+      { code: ERROR_CODES.TIMEOUT, message: /canceled before the page answered/ }
+    );
+    await commandIssued;
+    // Another agent's request on the same tab waits behind the evaluation.
+    const queued = coordinator.run(21, async (target) => {
+      events.push('queued');
+      return coordinator.untilDetached(target, async () => 'fresh');
+    });
+    requestLifetimes.cancel(request.id);
+    await response;
+    assert.equal(await queued, 'fresh');
+    assert.deepEqual(events, ['attach', 'detach', 'discarded', 'attach', 'queued']);
+    assert(evaluation);
+    await assert.rejects(evaluation, { code: ERROR_CODES.REQUEST_CANCELED });
+  } finally {
+    finish();
+  }
 });

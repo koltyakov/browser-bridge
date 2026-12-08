@@ -305,6 +305,7 @@ test('unscoped find reserves slots for child matches before top-frame context', 
         count: nodes.length,
         scanned: 4,
         truncated: false,
+        scope: { requested: 'document', resolved: 'document', boundary: 'document', scanned: 0 },
         completeness: { complete: true, reasons: [] },
         search: { query: 'Pay', context: 1, matchCount: 1, returnedMatches: 1 },
         ...(format === 'tree'
@@ -330,6 +331,55 @@ test('unscoped find reserves slots for child matches before top-frame context', 
     assert.deepEqual(result.completeness, { complete: false, reasons: ['maxNodes'] });
     assert.match(JSON.stringify(result), /el_pay7_1/);
     assert.doesNotMatch(JSON.stringify(result), /el_top0_2/);
+  }
+});
+
+test('a tab-wide search totals scope.scanned over answering frames only', async () => {
+  const scanned: Record<number, number> = { 0: 3, 7: 5, 9: 11, 11: 13 };
+  for (const format of ['outline', 'tree']) {
+    const { dependencies } = createDependencies(true, (frameId, method) => {
+      if (method !== 'dom.get_accessibility_tree') return;
+      // Frame 11 predates outline search metadata and cannot join the merge.
+      if (frameId === 11)
+        return { format, count: 1, scanned: 2, truncated: false, outline: '- button [el_11_1]' };
+      const node = { ref: `el_f${frameId}_1`, role: 'button', name: 'Pay', matched: true };
+      return {
+        format,
+        count: 1,
+        scanned: 20 + frameId,
+        truncated: false,
+        scope: {
+          requested: 'document',
+          resolved: 'document',
+          boundary: 'document',
+          scanned: scanned[frameId],
+        },
+        completeness: { complete: true, reasons: [] },
+        search: { query: 'Pay', context: 0, matchCount: 1, returnedMatches: 1 },
+        ...(format === 'tree'
+          ? { nodes: [node] }
+          : { outline: `- button "Pay" [${node.ref}] [match]` }),
+      };
+    });
+    dependencies.frames.listFrames = async () =>
+      [0, 7, 9, 11].map((frameId) => ({ frameId, tag: `f${frameId}` }));
+    const response = await handleTabBoundRequest(
+      request('dom.get_accessibility_tree', { source: 'dom', find: 'Pay', format, context: 0 }),
+      dependencies
+    );
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    const result = response.result as Record<string, unknown>;
+    assert.deepEqual(result.scope, {
+      requested: 'document',
+      resolved: 'document',
+      boundary: 'tab',
+      scanned: 3 + 5 + 11,
+    });
+    assert.equal(result.scanned, 20 + 27 + 29, 'traversal totals stay separate from scope');
+    assert.equal(result.frames, 2);
+    assert.deepEqual(result.incompleteFrames, [11]);
+    assert.deepEqual(result.completeness, { complete: false, reasons: ['frameUnavailable'] });
+    assert.equal((result.search as { matchCount: number }).matchCount, 3);
   }
 });
 

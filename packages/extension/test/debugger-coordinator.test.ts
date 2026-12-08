@@ -855,6 +855,91 @@ test('a lane task that never settles times out, discards the session, and frees 
   assert.deepEqual(events.slice(0, 3), ['attach', 'detach', 'attach']);
 });
 
+test('a lane timeout discards its session within its turn and keeps a queued request', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events: string[] = [];
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => {
+      events.push('attach');
+    },
+    detach: async () => {
+      events.push('detach');
+    },
+    onSessionDiscarded: () => events.push('discarded'),
+  });
+  let stale: { tabId: number } | null = null;
+  const timedOut = assert.rejects(
+    coordinator.run(
+      9,
+      (target) => {
+        stale = target;
+        return new Promise<never>(() => {});
+      },
+      { timeoutMs: 20 }
+    ),
+    { code: 'TIMEOUT' }
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  // Queued while the first request hangs; it must run on a fresh session.
+  const queued = coordinator.run(9, async (target) => {
+    events.push('queued');
+    return coordinator.untilDetached(target, async () => 'fresh');
+  });
+  t.mock.timers.tick(20);
+  await timedOut;
+  assert.equal(await queued, 'fresh');
+  assert.deepEqual(events, ['attach', 'detach', 'discarded', 'attach', 'queued']);
+  assert(stale);
+  await assert.rejects(
+    coordinator.untilDetached(stale, async () => {}),
+    { code: 'REQUEST_CANCELED' },
+    'a late continuation of the timed-out task cannot reach the fresh session'
+  );
+});
+
+test('abandoning a task fences only its own target and keeps the task error', async () => {
+  const events: string[] = [];
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => {
+      events.push('attach');
+    },
+    detach: async () => {
+      events.push('detach');
+    },
+    onSessionDiscarded: () => events.push('discarded'),
+  });
+  let abandonedCommand: Promise<unknown> | null = null;
+  let finishOther!: (value: string) => void;
+  // A command of another owner on the same tab, such as network capture.
+  const other = coordinator.untilDetached(
+    { tabId: 9 },
+    () =>
+      new Promise<string>((resolve) => {
+        finishOther = resolve;
+      })
+  );
+  const abandoned = assert.rejects(
+    coordinator.run(9, async (target) => {
+      abandonedCommand = coordinator.untilDetached(target, () => new Promise<never>(() => {}));
+      abandonedCommand.catch(() => {});
+      coordinator.abandon(target);
+      throw new Error('caller stopped waiting');
+    }),
+    /caller stopped waiting/
+  );
+  const queued = coordinator.run(9, async () => {
+    events.push('queued');
+    return 'fresh';
+  });
+  await abandoned;
+  assert.equal(await queued, 'fresh');
+  assert.deepEqual(events, ['attach', 'detach', 'discarded', 'attach', 'queued']);
+  assert(abandonedCommand);
+  await assert.rejects(abandonedCommand, { code: 'REQUEST_CANCELED' });
+  finishOther('unaffected');
+  assert.equal(await other, 'unaffected');
+});
+
 test(
   'Chrome detach releases a hung mutation and cancels queued retries without undoing user cancellation',
   { timeout: 2000 },

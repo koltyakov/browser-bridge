@@ -19,9 +19,8 @@ export type TabDebuggerLike = {
     callback: (debugTarget: chrome.debugger.Debuggee) => Promise<T>,
     options?: import('./debugger-coordinator.js').DebuggerRunOptions
   ) => Promise<T>;
-  discard?: (tabId: number) => Promise<void>;
-  /** Discard and reconcile CDP owners, as after an external detach. */
-  discardSession?: (tabId: number) => Promise<void>;
+  /** Mark a stalled capture's session abandoned from inside its run() task. */
+  abandon?: (target: chrome.debugger.Debuggee) => void;
   untilDetached?: import('./debugger-coordinator.js').TabDebuggerCoordinator['untilDetached'];
 };
 
@@ -278,7 +277,13 @@ export async function handleScreenshot(
             captureBeyondViewport,
           }),
           captureTimeoutMs
-        )) as { data?: string };
+        ).catch((error: unknown) => {
+          // Still inside this capture's debugger turn: only its own target is
+          // fenced, and the stalled session is detached before the retry or
+          // any later request on the tab starts.
+          if (error instanceof ScreenshotCaptureTimeout) deps.tabDebugger.abandon?.(debugTarget);
+          throw error;
+        })) as { data?: string };
         pageClip = { ...clip, x: Math.max(0, clip.x + pageX), y: Math.max(0, clip.y + pageY) };
         if (!cdpResult?.data) {
           throw new Error('CDP Page.captureScreenshot returned empty data.');
@@ -289,14 +294,8 @@ export async function handleScreenshot(
     );
   let data: string | null = null;
   for (const captureTimeoutMs of captureTimeouts) {
-    data = await capture(captureTimeoutMs).catch(async (error: unknown) => {
+    data = await capture(captureTimeoutMs).catch((error: unknown) => {
       if (!(error instanceof ScreenshotCaptureTimeout)) throw error;
-      // Detaching makes Chrome reject the abandoned command and frees the tab's
-      // debugger lane, so the retry and later requests start a fresh session.
-      const discard = deps.tabDebugger.discardSession
-        ? deps.tabDebugger.discardSession(target.tabId)
-        : deps.tabDebugger.discard?.(target.tabId);
-      await discard?.catch(() => {});
       return null;
     });
     if (data !== null) break;

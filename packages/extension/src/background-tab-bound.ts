@@ -664,6 +664,15 @@ function mergeOffsetPageText(
   };
 }
 
+/** A frame's search result can join a tab-wide merge only with the metadata
+the merge aggregates; content scripts emit scope and completeness together. */
+function hasOutlineSearchMetadata(result: Record<string, unknown>): boolean {
+  const scope = result.scope as { scanned?: unknown } | null | undefined;
+  return Boolean(
+    result.search && result.completeness && scope && typeof scope.scanned === 'number'
+  );
+}
+
 /** Merge frame reads under one response budget. Shell matches must not hide
 application controls in child frames. Scoped outlines use resolveContentFrame instead. */
 async function mergeChildFrameResults(
@@ -684,7 +693,7 @@ async function mergeChildFrameResults(
   const params = message.params as Record<string, unknown>;
   if (isOutline && (params.selector || params.scope !== undefined)) return topResponse;
   const isSearch = isOutline && typeof params.find === 'string';
-  if (isSearch && (!top.search || !top.completeness))
+  if (isSearch && !hasOutlineSearchMetadata(top))
     throw new BridgeError(
       ERROR_CODES.CONTENT_SCRIPT_UNAVAILABLE,
       'Reload the page for outline search support.'
@@ -728,7 +737,7 @@ async function mergeChildFrameResults(
         return result &&
           typeof result === 'object' &&
           !('error' in result) &&
-          (!isSearch || ('search' in result && 'completeness' in result))
+          (!isSearch || hasOutlineSearchMetadata(result as Record<string, unknown>))
           ? { frameId: frame.frameId, result: result as Record<string, unknown> }
           : null;
       } catch {

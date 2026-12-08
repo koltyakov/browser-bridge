@@ -27,8 +27,9 @@ export type PageEvaluateDependencies = {
     operation: (debugTarget: chrome.debugger.Debuggee) => Promise<BridgeResponse>,
     options?: { timeoutMs?: number }
   ) => Promise<BridgeResponse>;
-  /** Detach and reconcile CDP owners after an abandoned evaluation. */
-  discardDebuggerSession?: (tabId: number) => Promise<void>;
+  /** Mark this evaluation's debugger session abandoned. Its lane fences the
+   * target and detaches before the next request on the tab starts. */
+  abandonDebuggerSession?: (debugTarget: chrome.debugger.Debuggee) => void;
   sendCommand: (
     target: chrome.debugger.Debuggee,
     method: string,
@@ -61,7 +62,6 @@ export async function handlePageEvaluate(
   // that never settles would hold the tab's debugger lane forever. Bound the
   // whole command, and release it when the request is canceled.
   const laneTimeoutMs = params.timeoutMs + EVALUATE_GRACE_MS;
-  let abandoned = false;
   let stopTracking = () => {};
   try {
     return await dependencies.runWithDebugger(
@@ -78,7 +78,9 @@ export async function handlePageEvaluate(
         });
         const canceled = new Promise<never>((_resolve, reject) => {
           stopTracking = requestLifetimes.track(request.id, () => {
-            abandoned = true;
+            // Still inside this request's debugger turn: only its own target
+            // is fenced, and the session is detached before the turn ends.
+            dependencies.abandonDebuggerSession?.(debugTarget);
             reject(
               new BridgeError(
                 ERROR_CODES.TIMEOUT,
@@ -96,7 +98,6 @@ export async function handlePageEvaluate(
     );
   } finally {
     stopTracking();
-    if (abandoned) await dependencies.discardDebuggerSession?.(target.tabId).catch(() => {});
   }
 }
 

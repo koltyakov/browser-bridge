@@ -512,6 +512,7 @@ function regionDeps(
   sendCommand: (method: string, params: Record<string, unknown>) => Promise<unknown>,
   discarded: number[] = []
 ) {
+  const runTargets: Array<{ tabId: number }> = [];
   return {
     chrome: {
       debugger: {
@@ -525,10 +526,14 @@ function regionDeps(
     async sendTabMessage() {},
     tabDebugger: {
       async run(_tabId: number, callback: (debugTarget: { tabId: number }) => Promise<unknown>) {
-        return callback({ tabId: 7 });
+        const debugTarget = { tabId: 7 };
+        runTargets.push(debugTarget);
+        return callback(debugTarget);
       },
-      async discard(tabId: number) {
-        discarded.push(tabId);
+      // Called from inside the run() task, with that task's own target.
+      abandon(debugTarget: { tabId: number }) {
+        assert.equal(debugTarget, runTargets.at(-1));
+        discarded.push(debugTarget.tabId);
       },
     },
     async storeArtifact() {

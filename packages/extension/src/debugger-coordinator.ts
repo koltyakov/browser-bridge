@@ -69,8 +69,12 @@ export type CleanupBarrier = { count: number; discardPromise: Promise<void> | nu
  * not race on `chrome.debugger.attach`.
  */
 export class TabDebuggerCoordinator {
-  private readonly detachWaiters = new Map<number, Set<() => void>>();
+  private readonly detachWaiters = new Map<
+    number,
+    Set<{ target: chrome.debugger.Debuggee; interrupt: () => void }>
+  >();
   private readonly detachedTargets = new WeakSet<object>();
+  private readonly abandonedTargets = new WeakSet<object>();
   declare attach: DebuggerAttach;
   declare detach: DebuggerDetach;
   declare initialize: DebuggerInitialize;
@@ -210,18 +214,8 @@ have finished. */
   ): Promise<T> {
     const generation = this._getCancellationGeneration(tabId);
     this._assertCanStartWork(tabId, generation);
-    let laneTimedOut = false;
-    const onLaneTimeout = () => {
-      laneTimedOut = true;
-    };
     const timeoutMs = options.timeoutMs ?? this.laneTimeoutMs;
-    try {
-      return await this._runLane(tabId, generation, task, options, timeoutMs, onLaneTimeout);
-    } finally {
-      // The abandoned command still occupies the session; detaching makes
-      // Chrome reject it, and the next request attaches a fresh session.
-      if (laneTimedOut) await this.discardSession(tabId).catch(() => {});
-    }
+    return this._runLane(tabId, generation, task, options, timeoutMs);
   }
 
   async _runLane<T>(
@@ -229,8 +223,7 @@ have finished. */
     generation: number,
     task: (target: DebuggerTarget) => Promise<T>,
     options: DebuggerRunOptions,
-    timeoutMs: number,
-    onLaneTimeout: () => void
+    timeoutMs: number
   ): Promise<T> {
     return this.runExclusive(tabId, async () => {
       await this._waitForDialogLane(tabId);
@@ -253,8 +246,7 @@ have finished. */
         taskStarted = true;
         result = await raceLaneTimeout(
           this._runTrackedTask(target, generation, () => task(target)),
-          timeoutMs,
-          onLaneTimeout
+          timeoutMs
         );
         await this._waitForDialogLane(tabId);
         this._assertCancellationGeneration(tabId, generation);
@@ -280,8 +272,7 @@ have finished. */
               detached = false;
               result = await raceLaneTimeout(
                 this._runTrackedTask(target, generation, () => task(target)),
-                timeoutMs,
-                onLaneTimeout
+                timeoutMs
               );
               await this._waitForDialogLane(tabId);
               this._assertCancellationGeneration(tabId, generation);
@@ -296,6 +287,13 @@ have finished. */
         } else {
           taskError = error;
         }
+      }
+
+      // The abandoned command still occupies the session. Discard it before
+      // releasing the turn, so no later request can be using the session.
+      if (isLaneTimeoutError(taskError) || this.abandonedTargets.has(target)) {
+        detached = true;
+        await this._discardAbandoned(target);
       }
 
       // Schedule a burst-idle detach instead of detaching immediately.
@@ -481,9 +479,43 @@ Otherwise attachment and Page initialization stay on the normal path. */
     this.markDetached(tabId, normalizeDetachReason(reason));
   }
 
-  private _interruptCommands(tabId: number): void {
-    for (const interrupt of this.detachWaiters.get(tabId) ?? []) interrupt();
-    this.detachWaiters.delete(tabId);
+  /** Reject pending commands. Without a target, every command of the tab is
+   * interrupted, as after Chrome detached; with one, only that target's. */
+  private _interruptCommands(tabId: number, target?: DebuggerTarget): void {
+    const waiters = this.detachWaiters.get(tabId);
+    if (target) this.detachedTargets.add(target);
+    if (!waiters) return;
+    for (const waiter of [...waiters]) {
+      if (!target || waiter.target === target) waiter.interrupt();
+    }
+    if (!target) this.detachWaiters.delete(tabId);
+  }
+
+  /** Mark the session of a running run() task as abandoned, for a command the
+   * task stopped waiting for. The task's lane fences this target and detaches
+   * the session before releasing the tab's turn; later requests, including
+   * queued ones, attach a fresh session. Call only from inside a run() task. */
+  abandon(target: chrome.debugger.Debuggee): void {
+    this.detachedTargets.add(target);
+    this.abandonedTargets.add(target);
+  }
+
+  /** Discard the session of an abandoned or timed-out lane task. Runs within
+   * that task's turn, so it cannot reach a later request's commands. Unlike
+   * access cleanup it keeps the cancellation generation: queued work stays
+   * valid and the fenced target keeps stale continuations out. */
+  private async _discardAbandoned(target: DebuggerTarget): Promise<void> {
+    const { tabId } = target;
+    this.abandonedTargets.delete(target);
+    this._interruptCommands(tabId, target);
+    const wasAttached = this.attachedTabs.has(tabId);
+    this.markDetached(tabId);
+    if (wasAttached) await this.detach({ tabId }).catch(() => {});
+    try {
+      this.onSessionDiscarded(tabId);
+    } catch {
+      // Owner reconciliation is best effort; the session is already gone.
+    }
   }
 
   /** Chrome can drop a command's callback on detach. Fence the original
@@ -496,20 +528,25 @@ Otherwise attachment and Page initialization stay on the normal path. */
     const { tabId } = target;
     if (tabId === undefined) throw new Error('Expected a tab debugger target.');
     if (this.detachedTargets.has(target)) throw createDebuggerCanceledError();
-    const waiters = this.detachWaiters.get(tabId) ?? new Set<() => void>();
+    const waiters =
+      this.detachWaiters.get(tabId) ??
+      new Set<{ target: chrome.debugger.Debuggee; interrupt: () => void }>();
     this.detachWaiters.set(tabId, waiters);
-    let interrupt!: () => void;
+    let waiter!: { target: chrome.debugger.Debuggee; interrupt: () => void };
     try {
       return await new Promise<T>((resolve, reject) => {
-        interrupt = () => {
-          this.detachedTargets.add(target);
-          reject(createDebuggerCanceledError());
+        waiter = {
+          target,
+          interrupt: () => {
+            this.detachedTargets.add(target);
+            reject(createDebuggerCanceledError());
+          },
         };
-        waiters.add(interrupt);
+        waiters.add(waiter);
         operation().then(resolve, reject);
       });
     } finally {
-      waiters.delete(interrupt);
+      waiters.delete(waiter);
       if (!waiters.size && this.detachWaiters.get(tabId) === waiters)
         this.detachWaiters.delete(tabId);
     }
@@ -695,18 +732,6 @@ against them, so a busy tab is left alone. */
     this.cancellationGenerationsByTab.delete(tabId);
     this.inFlightTasksByTab.delete(tabId);
     this.dialogEventsByTab.delete(tabId);
-  }
-
-  /** Discard a session the bridge abandoned (a timed-out command) and let CDP
-owners reconcile, as they would after Chrome detached the debugger. */
-  async discardSession(tabId: number): Promise<void> {
-    this._interruptCommands(tabId);
-    await this.discard(tabId);
-    try {
-      this.onSessionDiscarded(tabId);
-    } catch {
-      // Owner reconciliation is best effort; the session is already gone.
-    }
   }
 
   /** Keep new debugger ownership out until a complete tab cleanup sequence has
@@ -911,8 +936,9 @@ Dialog turns never wait on the normal queue, so this cannot form a cycle. */
     }
   }
 
-  /** Access cleanup waits for stale tasks to unwind. A Chrome detach instead
-   * fences their targets, so a dropped callback cannot hold the next session. */
+  /** Access cleanup waits for stale tasks to unwind. A Chrome detach, lane
+   * timeout or abandonment instead fences their targets, so a dropped callback
+   * cannot hold the next session. */
   async _runTrackedTask<T>(
     target: DebuggerTarget,
     generation: number,
@@ -1069,16 +1095,11 @@ function isLaneTimeoutError(error: unknown): boolean {
 /** Bound one lane task. A task that never settles (a never-resolving
 awaitPromise evaluate, a hung renderer) would otherwise block every later
 debugger-backed call on the tab. */
-function raceLaneTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  onTimeout: () => void
-): Promise<T> {
+function raceLaneTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      onTimeout();
       reject(
         Object.assign(
           new BridgeError(

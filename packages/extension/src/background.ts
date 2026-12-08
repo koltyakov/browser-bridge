@@ -1872,7 +1872,7 @@ async function handlePageEvaluate(request: BridgeRequest): Promise<BridgeRespons
     runWithDebugger: (tabId, operation, options) =>
       tabDebugger.runGuarded(tabId, operation, options),
     sendCommand: sendDebuggerCommand,
-    discardDebuggerSession: (tabId) => tabDebugger.discardSession(tabId),
+    abandonDebuggerSession: (debugTarget) => tabDebugger.abandon(debugTarget),
   });
 }
 

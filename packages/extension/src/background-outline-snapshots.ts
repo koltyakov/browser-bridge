@@ -162,19 +162,24 @@ export function mergeOutlineSearch(
   let matchCount = 0;
   let returnedMatches = 0;
   let count = 0;
+  // Scope-discovery candidates of every answering frame, so the tab total
+  // matches the per-frame values a document-bounded read reports.
+  let scopeScanned = 0;
   for (const { result } of frames) {
     const search = result.search as import('../../../protocol/types.js').DomOutlineSearch;
     const completeness =
       result.completeness as import('../../../protocol/types.js').DomOutlineCompleteness;
+    const scope = result.scope as import('../../../protocol/types.js').DomOutlineScope;
     matchCount += search.matchCount;
     returnedMatches += search.returnedMatches;
     count += Number(result.count);
+    scopeScanned += scope.scanned;
     for (const reason of completeness.reasons) reasons.add(reason);
   }
   if (incomplete) reasons.add('frameUnavailable');
   if (count > maxNodes) reasons.add('maxNodes');
   const metadata = {
-    scope: { requested: 'document', resolved: 'document', boundary: 'tab', scanned: 0 },
+    scope: { requested: 'document', resolved: 'document', boundary: 'tab', scanned: scopeScanned },
     completeness: { complete: reasons.size === 0, reasons: [...reasons] },
     search: {
       ...(top.search as object),

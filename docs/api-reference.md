@@ -299,7 +299,8 @@ Tree nodes identify matches with `matched`; text outlines append `[match]`.
 
 Opt-in responses include `scope`, optional `search`, and `completeness`.
 `scope.boundary` is `"document"` with `frameId` for one document, or `"tab"` for
-a merged search. Unreadable frames appear in `incompleteFrames`.
+a merged search, where `scope.scanned` totals the frames that answered.
+Unreadable frames appear in `incompleteFrames`.
 Scope discovery and outline traversal are each capped at 20,000 candidates.
 Existing node/depth limits still apply. Search counts are observed counts, not
 exact totals when incomplete. Never treat zero matches as proof of absence when
