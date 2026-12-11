@@ -121,7 +121,6 @@ import {
   buildAccessibilityTree,
   fetchBoundedAXNodes,
   formatAccessibilityOutline,
-  scopeAccessibilityNodes,
 } from './background-accessibility.js';
 import { buildHar } from './background-har.js';
 import { resolveWindowScopedTab, selectRequestTabCandidate } from './background-routing.js';
@@ -141,49 +140,6 @@ export type HarEvidenceEntry = import('../../../protocol/src/types.js').HarEvide
 export type CdpPerformanceMetric = import('../../../protocol/src/types.js').CdpPerformanceMetric;
 export type TabRoutingVia = 'explicit' | 'working' | 'active';
 export type TabRouting = { tabId: number; via: TabRoutingVia; activeTabId: number | null };
-
-/** Materialize a selector-scoped AX subtree. Chrome's partial-tree response
-includes relatives and only a shallow child expansion, so fetch each selected
-descendant layer explicitly before applying the existing local depth filter. */
-async function expandAccessibilitySubtree(
-  debugTarget: chrome.debugger.Debuggee,
-  sendCommand: PageRequestControllerDependencies['sendCommand'],
-  partialNodes: Array<Record<string, unknown>>,
-  backendNodeId: number,
-  maxDepth: number
-): Promise<Array<Record<string, unknown>>> {
-  const nodesById = new Map<string, Record<string, unknown>>();
-  for (const node of partialNodes) {
-    const nodeId = String(node.nodeId ?? '');
-    if (nodeId) nodesById.set(nodeId, node);
-  }
-
-  const target = partialNodes.find((node) => Number(node.backendDOMNodeId) === backendNodeId);
-  const targetId = String(target?.nodeId ?? '');
-  if (!targetId) return [...nodesById.values()];
-
-  let frontier = [targetId];
-  const expanded = new Set<string>();
-  for (let depth = 0; depth < maxDepth && frontier.length > 0; depth += 1) {
-    const next = new Set<string>();
-    for (const nodeId of frontier) {
-      if (expanded.has(nodeId)) continue;
-      expanded.add(nodeId);
-      const childResult = (await sendCommand(debugTarget, 'Accessibility.getChildAXNodes', {
-        id: nodeId,
-      })) as { nodes?: Array<Record<string, unknown>> };
-      for (const child of childResult.nodes ?? []) {
-        const childId = String(child.nodeId ?? '');
-        if (!childId) continue;
-        nodesById.set(childId, child);
-        if (!expanded.has(childId)) next.add(childId);
-      }
-    }
-    frontier = [...next];
-  }
-
-  return [...nodesById.values()];
-}
 
 const BOUNDED_AX_ELEMENT_THRESHOLD = 5_000;
 /** How long a load wait on an already-complete tab waits for a navigation
@@ -726,16 +682,13 @@ descriptions, and interactive states. */
               { backendNodeId, fetchRelatives: true }
             );
             const partial = partialResult as { nodes?: Array<Record<string, unknown>> };
-            const expandedNodes = await expandAccessibilitySubtree(
-              debugTarget,
-              dependencies.sendCommand,
-              partial.nodes ?? [],
-              backendNodeId,
-              params.maxDepth
+            bounded = await fetchBoundedAXNodes(
+              (method, commandParams) =>
+                dependencies.sendCommand(debugTarget, method, commandParams),
+              params,
+              { partial: partial.nodes ?? [], backendNodeId }
             );
-            result = {
-              nodes: scopeAccessibilityNodes(expandedNodes, backendNodeId, params.maxDepth),
-            };
+            result = { nodes: bounded.nodes };
           } else if (await isLargeDocument(debugTarget)) {
             bounded = await fetchBoundedAXNodes(
               (method, commandParams) =>

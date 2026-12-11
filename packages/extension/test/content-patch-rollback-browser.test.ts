@@ -67,6 +67,49 @@ async function checkRollbackOrder(): Promise<void> {
   patches.rollbackPatch('f');
   equal(element.className, 'base', 'class restored');
 
+  patches.applyDomPatch({ patchId: 'add', target, operation: 'add_class', value: 'x' });
+  patches.applyDomPatch({
+    patchId: 'replace',
+    target,
+    operation: 'set_attribute',
+    name: 'CLASS',
+    value: 'z',
+  });
+  equal(
+    code(() => patches.rollbackPatch('add')),
+    'INVALID_REQUEST',
+    'HTML CLASS overlaps class'
+  );
+  equal(element.className, 'z', 'rejected rollback preserves replacement');
+  patches.rollbackPatch('replace');
+  patches.rollbackPatch('add');
+  equal(element.className, 'base', 'HTML class restored after mixed-case patches');
+
+  const registry = Reflect.get(globalThis, '__BBX_CONTENT_REGISTRY__') as {
+    rememberElement: (node: Element) => string;
+  };
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  document.body.append(svg);
+  const xml = new DOMParser().parseFromString(
+    '<div xmlns="http://www.w3.org/1999/xhtml"/>',
+    'application/xhtml+xml'
+  ).documentElement;
+  for (const node of [svg, xml]) {
+    const ref = { elementRef: registry.rememberElement(node) };
+    for (const name of ['class', 'CLASS']) {
+      patches.applyDomPatch({
+        patchId: name,
+        target: ref,
+        operation: 'set_attribute',
+        name,
+        value: name,
+      });
+    }
+    equal(patches.rollbackPatch('class').rolledBack, true, 'case-sensitive names are independent');
+    equal(node.getAttribute('CLASS'), 'CLASS', 'uppercase attribute preserved');
+    patches.rollbackPatch('CLASS');
+  }
+
   patches.applyDomPatch({
     patchId: 'h',
     target,

@@ -373,20 +373,23 @@ export async function fetchBoundedAXNodes(
     maxNodes: number;
     maxDepth: number;
     timeBudgetMs?: number;
-  }
+  },
+  scope?: { partial: Array<Record<string, unknown>>; backendNodeId: number }
 ): Promise<{
   nodes: Array<Record<string, unknown>>;
   complete: boolean;
   depthLimited: boolean;
   stopReason: 'maxNodes' | 'timeBudget' | null;
 }> {
-  const rootResult = (await send('Accessibility.getRootAXNode', {})) as {
-    node?: Record<string, unknown>;
-  };
-  if (!rootResult?.node)
-    return { nodes: [], complete: true, depthLimited: false, stopReason: null };
-  const nodes: Array<Record<string, unknown>> = [rootResult.node];
-  const root = simplifyAXNode(rootResult.node);
+  // For a selector, keep the ancestor chain for the result but start the
+  // depth budget at the target. Never expand an ancestor's other children.
+  const chain = scope ? scopeAccessibilityNodes(scope.partial, scope.backendNodeId, 0) : [];
+  const rootRaw = scope
+    ? chain.find((node) => Number(node.backendDOMNodeId) === scope.backendNodeId)
+    : ((await send('Accessibility.getRootAXNode', {})) as { node?: Record<string, unknown> })?.node;
+  if (!rootRaw) return { nodes: [], complete: true, depthLimited: false, stopReason: null };
+  const nodes = scope ? chain : [rootRaw];
+  const root = simplifyAXNode(rootRaw);
   const byId = new Map([[root.nodeId, root]]);
   // Raw children stay unparsed until visited: one wide container can hold
   // thousands of rows, and only the first few reach the result.
@@ -395,10 +398,26 @@ export async function fetchBoundedAXNodes(
   const stack: Array<{ nodeId: string; depth: number }> = [{ nodeId: root.nodeId, depth: 0 }];
   const deadline = Date.now() + (options.timeBudgetMs ?? 2_000);
   let kept = 0;
+  if (scope) {
+    for (const raw of chain) {
+      if (raw === rootRaw) continue;
+      const ancestor = simplifyAXNode(raw);
+      byId.set(ancestor.nodeId, ancestor);
+      for (const id of ancestor.childIds) parentById.set(id, ancestor.nodeId);
+    }
+    for (const ancestor of byId.values()) {
+      if (ancestor === root) continue;
+      const parentId = parentById.get(ancestor.nodeId);
+      if (isKeptAXNode(ancestor, parentId ? byId.get(parentId) : undefined, options)) kept += 1;
+    }
+    // getPartialAXTree can already include the target's immediate children.
+    for (const raw of scope.partial) {
+      const id = String(raw.nodeId ?? '');
+      if (id && !byId.has(id)) pendingRaw.set(id, raw);
+    }
+  }
   let depthLimited = false;
   while (stack.length) {
-    if (kept > options.maxNodes)
-      return { nodes, complete: false, depthLimited, stopReason: 'maxNodes' };
     if (Date.now() > deadline)
       return { nodes, complete: false, depthLimited, stopReason: 'timeBudget' };
     const { nodeId, depth } = stack.pop() as { nodeId: string; depth: number };
@@ -413,6 +432,8 @@ export async function fetchBoundedAXNodes(
     }
     const parentId = parentById.get(nodeId);
     if (isKeptAXNode(node, parentId ? byId.get(parentId) : undefined, options)) kept += 1;
+    if (kept > options.maxNodes)
+      return { nodes, complete: false, depthLimited, stopReason: 'maxNodes' };
     if (!node.childIds.length) continue;
     // Depth counts raw AX edges, including ignored nodes, before filtering.
     if (depth >= options.maxDepth) {
@@ -427,17 +448,21 @@ export async function fetchBoundedAXNodes(
           nodes?: Array<Record<string, unknown>>;
         }
       )?.nodes;
+      if (Date.now() > deadline)
+        return { nodes, complete: false, depthLimited, stopReason: 'timeBudget' };
       for (const raw of Array.isArray(children) ? children : []) {
         const childId = raw.nodeId == null ? '' : String(raw.nodeId);
         if (!childId || byId.has(childId) || pendingRaw.has(childId)) continue;
         pendingRaw.set(childId, raw);
-        parentById.set(childId, raw.parentId == null ? nodeId : String(raw.parentId));
       }
     }
     // Visit children in page order: the stack pops the last push first.
     for (let index = node.childIds.length - 1; index >= 0; index -= 1) {
       const childId = node.childIds[index];
-      if (pendingRaw.has(childId)) stack.push({ nodeId: childId, depth: depth + 1 });
+      if (pendingRaw.has(childId)) {
+        parentById.set(childId, nodeId);
+        stack.push({ nodeId: childId, depth: depth + 1 });
+      }
     }
   }
   return { nodes, complete: true, depthLimited, stopReason: null };

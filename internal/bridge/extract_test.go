@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // These fragments and fixed public results cover the retired Readability
@@ -96,6 +98,60 @@ func TestExtractSettlesAndPreservesMarkdownFence(t *testing.T) {
 	result := response.object("result")
 	if count != 2 || result.object("settlement").boolean("timedOut") || !result.boolean("truncated") || strings.Count(result.text("content"), "```")%2 != 0 {
 		t.Fatalf("bad settlement or truncation: %s", value(result))
+	}
+}
+
+func TestExtractSettlementDeadline(t *testing.T) {
+	for _, scenario := range []string{"slow identical snapshot", "late success", "poll delay", "caller canceled"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				start := time.Now()
+				calls := 0
+				params := object{"includeMetadata": value(false), "consistency": value("settled"), "settleTimeoutMs": value(150)}
+				response, err := extractContentRequest(ctx, params, func(readCtx context.Context, method string, params object) (object, error) {
+					calls++
+					html := "<main>initial</main>"
+					if calls == 2 {
+						switch scenario {
+						case "slow identical snapshot":
+							select {
+							case <-readCtx.Done():
+								return nil, readCtx.Err()
+							case <-time.After(350 * time.Millisecond):
+							}
+						case "late success":
+							// A transport may return a result as the deadline fires.
+							time.Sleep(50 * time.Millisecond)
+						case "poll delay":
+							html = "<main>updated</main>"
+						case "caller canceled":
+							cancel()
+							return nil, readCtx.Err()
+						}
+					}
+					return success("snapshot", object{"html": value(html)}), nil
+				})
+				if scenario == "caller canceled" {
+					if err != context.Canceled {
+						t.Fatalf("caller cancellation lost: %v", err)
+					}
+					return
+				}
+				if elapsed := time.Since(start); elapsed != 150*time.Millisecond || calls != 2 {
+					t.Fatalf("settlement took %v with %d reads", elapsed, calls)
+				}
+				result := response.object("result")
+				want := "initial"
+				if scenario == "poll delay" {
+					want = "updated"
+				}
+				if err != nil || !result.object("settlement").boolean("timedOut") || result.text("content") != want {
+					t.Fatalf("expected timeout with %q, got %s, %v", want, value(response), err)
+				}
+			})
+		})
 	}
 }
 

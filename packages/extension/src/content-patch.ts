@@ -284,7 +284,14 @@ class:<name>, attr:<name>, or text. */
     if (patch.previous.toggledClass && patch.previous.changed !== false) {
       keys.add(`class:${patch.previous.toggledClass}`);
     }
-    for (const name of Object.keys(patch.previous.attributes || {})) keys.add(`attr:${name}`);
+    // DOM attribute APIs fold ASCII case only on HTML elements in HTML documents.
+    const html =
+      patch.element.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+      patch.element.ownerDocument.contentType === 'text/html';
+    for (const name of Object.keys(patch.previous.attributes)) {
+      const key = html ? name.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : name;
+      keys.add(`attr:${key}`);
+    }
     return keys;
   }
 

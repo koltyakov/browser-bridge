@@ -111,7 +111,7 @@ func (d *daemon) grantMutations(target *peer) {
 			continue
 		}
 		pending := d.pending[entry.id]
-		if pending == nil {
+		if pending == nil || !d.peers[pending.owner] {
 			continue
 		}
 		entry.granted = time.Now()
@@ -177,6 +177,9 @@ func (d *daemon) cancelMutation(id string) {
 			d.removeMutation(id, entry.target)
 		}
 	})
+	// A navigation already waiting on this tab can now take over. Ordinary
+	// input still waits for the canceled command to settle.
+	d.grantMutations(entry.target)
 }
 
 // Explain a queued timeout caused by browser work that has not settled.

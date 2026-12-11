@@ -1046,6 +1046,60 @@ test('debugger replay is opt-in only for proven page and CDP reads', async () =>
   ]);
 });
 
+for (const limit of ['maxNodes', 'timeBudget'] as const) {
+  test(`selector-scoped AX traversal stops at ${limit}`, async (t) => {
+    let now = 0;
+    t.mock.method(Date, 'now', () => now);
+    const rows = Array.from({ length: 1000 }, (_, index) => ({
+      nodeId: `row${index}`,
+      role: { value: 'button' },
+      childIds: index === 0 && limit === 'timeBudget' ? ['late'] : [],
+    }));
+    const { controller, commands } = createController({
+      sendCommandResult(method, params) {
+        if (method === 'DOM.getDocument') return { root: { nodeId: 1 } };
+        if (method === 'DOM.querySelectorAll') return { nodeIds: [7] };
+        if (method === 'DOM.describeNode') return { node: { backendNodeId: 42 } };
+        if (method === 'Accessibility.getPartialAXTree') {
+          return {
+            nodes: [
+              { nodeId: 'root', childIds: ['table', 'other'] },
+              { nodeId: 'table', backendDOMNodeId: 42, childIds: rows.map((row) => row.nodeId) },
+              { nodeId: 'other', role: { value: 'button' } },
+            ],
+          };
+        }
+        if (method === 'Accessibility.getChildAXNodes') {
+          if (params.id === 'table') return { nodes: rows };
+          if (params.id === 'row0' && limit === 'timeBudget') {
+            now = 2001;
+            return { nodes: [{ nodeId: 'late', role: { value: 'button' } }] };
+          }
+          assert.fail(`Unexpected child lookup for ${String(params.id)}`);
+        }
+        return {};
+      },
+    });
+    const response = await controller.handleAccessibilityTree(
+      createRequest({
+        id: `scoped-${limit}`,
+        method: 'dom.get_accessibility_tree',
+        params: { selector: '#table', maxDepth: 3, maxNodes: 10, interactiveOnly: true },
+      })
+    );
+    assert(response.ok);
+    const result = response.result as AccessibilityTreeResult;
+    assert.equal(result.truncation.reason, limit);
+    assert.deepEqual(result.truncation.reasons, [limit]);
+    assert.deepEqual(
+      result.nodes.map((node) => node.nodeId),
+      rows.slice(0, limit === 'maxNodes' ? 10 : 1).map((row) => row.nodeId)
+    );
+    assert.equal(result.rawTotal, limit === 'maxNodes' ? 13 : 3);
+    assert.equal(commands.at(-1)?.method, 'Accessibility.disable');
+  });
+}
+
 for (const maxDepth of [2, 20]) {
   test(`AX time-budget responses preserve partial evidence and depth metadata at depth ${maxDepth}`, async (t) => {
     let now = 0;

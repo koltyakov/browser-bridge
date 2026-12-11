@@ -1,6 +1,6 @@
 {
   "name": "@browserbridge/bbx",
-  "version": "2.6.6",
+  "version": "2.7.0",
   "private": false,
   "keywords": [
     "agent-tools",
@@ -53,11 +53,11 @@
     "postinstall": "node packages/npm/bin/postinstall.js"
   },
   "devDependencies": {
-    "@babel/parser": "^8.1.6",
+    "@babel/parser": "^8.1.7",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@modelcontextprotocol/client": "^2.5.0",
     "@types/chrome": "^0.3.10",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "c8": "^12.0.0",

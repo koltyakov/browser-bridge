@@ -168,6 +168,11 @@ func TestMutationSchedulerSlowPreparationDoesNotBlockKnownOtherTabs(t *testing.T
 }
 
 func TestMutationSchedulerNavigationTakesOverCanceledTurn(t *testing.T) {
+	t.Run("reload queued before cancellation", func(t *testing.T) { testNavigationTakeover(t, true) })
+	t.Run("reload queued after cancellation", func(t *testing.T) { testNavigationTakeover(t, false) })
+}
+
+func testNavigationTakeover(t *testing.T, queueFirst bool) {
 	d := serviceTestDaemon(t)
 	extension := serviceTestPeer(t, d, "extension")
 	extension.identity["mutationScheduling"] = value(true)
@@ -181,14 +186,25 @@ func TestMutationSchedulerNavigationTakesOverCanceledTurn(t *testing.T) {
 	}
 	click := route("input.click")
 	serviceNextMessage(t, extension) // grant
-	d.handle(agent, object{"type": value("agent.cancel"), "requestId": value(d.pending[click.text("id")].original)})
-	serviceNextMessage(t, extension) // request_cancelled
-	serviceNextMessage(t, agent)
 	typed := route("input.type")
-	if len(extension.out) != 0 {
-		t.Fatal("input ran beside an unsettled canceled command")
+	var reload object
+	if queueFirst {
+		reload = route("navigation.reload")
+		if len(extension.out) != 0 {
+			t.Fatal("navigation preempted live input")
+		}
 	}
-	reload := route("navigation.reload")
+	d.handle(agent, object{"type": value("agent.cancel"), "requestId": value(d.pending[click.text("id")].original)})
+	if cancel := serviceNextMessage(t, extension); cancel.text("type") != "extension.request_cancelled" {
+		t.Fatal("expected cancellation before navigation grant")
+	}
+	serviceNextMessage(t, agent)
+	if !queueFirst {
+		if len(extension.out) != 0 {
+			t.Fatal("input ran beside an unsettled canceled command")
+		}
+		reload = route("navigation.reload")
+	}
 	if grant := serviceNextMessage(t, extension); grant.text("requestId") != reload.text("id") {
 		t.Fatalf("navigation could not recover the tab: %s", value(grant))
 	}
@@ -201,6 +217,7 @@ func TestMutationSchedulerNavigationTakesOverCanceledTurn(t *testing.T) {
 	if grant := serviceNextMessage(t, extension); grant.text("requestId") != typed.text("id") {
 		t.Fatalf("settled command did not release queued input: %s", value(grant))
 	}
+	d.response(extension, success(typed.text("id"), object{}))
 }
 
 func TestMutationSchedulerReleasesUnsettledCanceledTurn(t *testing.T) {

@@ -2323,9 +2323,6 @@ test('background dispatch returns a uniquely selector-scoped accessibility tree'
           }
           if (method === 'Accessibility.getChildAXNodes') {
             const id = (params as { id?: string })?.id;
-            if (id === 'dialog') {
-              return { nodes: [{ nodeId: 'group', role: { value: 'group' }, childIds: ['save'] }] };
-            }
             if (id === 'group') {
               return {
                 nodes: [{ nodeId: 'save', role: { value: 'button' }, name: { value: 'Save' } }],
@@ -2371,7 +2368,6 @@ test('background dispatch returns a uniquely selector-scoped accessibility tree'
       method: 'Accessibility.getPartialAXTree',
       params: { backendNodeId: 42, fetchRelatives: true },
     },
-    { method: 'Accessibility.getChildAXNodes', params: { id: 'dialog' } },
     { method: 'Accessibility.getChildAXNodes', params: { id: 'group' } },
     { method: 'Accessibility.disable', params: {} },
   ]);

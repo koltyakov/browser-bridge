@@ -64,13 +64,13 @@ func extractContentRequest(ctx context.Context, params object, send func(context
 		}
 		title = response.object("result").text("title")
 	}
-	read := func() (object, error) {
+	read := func(ctx context.Context) (object, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		return send(ctx, "dom.get_html", object{"target": value(object{"selector": value(selector)}), "outer": value(true), "prune": value(true), "maxLength": value(extractSnapshotMaxLength)})
 	}
-	response, err = read()
+	response, err = read(ctx)
 	if err != nil || !response.boolean("ok") {
 		return response, err
 	}
@@ -94,16 +94,29 @@ func extractContentRequest(ctx context.Context, params object, send func(context
 		}
 		timeout = max(100, min(timeout, 10000))
 		deadline := time.Now().Add(time.Duration(timeout) * time.Millisecond)
-		timedOut := false
-		for {
-			timer := time.NewTimer(100 * time.Millisecond)
+		settleCtx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		timedOut := true
+		for time.Now().Before(deadline) {
 			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
+			case <-settleCtx.Done():
+			case <-time.After(100 * time.Millisecond):
 			}
-			next, err := read()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
+			next, err := read(settleCtx)
+			// The caller's cancellation is an error. A settlement timeout
+			// instead returns the last snapshot obtained within the budget.
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
 			if err != nil || !next.boolean("ok") {
 				return next, err
 			}
@@ -114,10 +127,7 @@ func extractContentRequest(ctx context.Context, params object, send func(context
 			same := snapshot.text("html") == nextSnapshot.text("html")
 			snapshot = nextSnapshot
 			if same {
-				break
-			}
-			if !time.Now().Before(deadline) {
-				timedOut = true
+				timedOut = false
 				break
 			}
 		}
