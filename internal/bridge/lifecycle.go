@@ -301,8 +301,7 @@ func doctorCLI(ctx context.Context, c config, args []string) error {
 				issues = append(issues, "Browser extension is not connected")
 			} else if health.text("extension") == "unresponsive" {
 				issues = append(issues, "Browser extension is connected but did not answer health.ping. Reload the Browser Bridge extension in that browser profile")
-			}
-			if access := health.object("access"); access != nil && !access.boolean("enabled") {
+			} else if access := health.object("access"); access != nil && !access.boolean("enabled") {
 				issues = append(issues, "Browser window access is not enabled")
 			}
 		}
@@ -315,6 +314,7 @@ func doctorCLI(ctx context.Context, c config, args []string) error {
 	if len(issues) > 0 {
 		summary = fmt.Sprintf("Browser Bridge has %d readiness issue(s).", len(issues))
 	}
+	summary += doctorCLIProfileHint(report.object("health"))
 	if err = printJSON(object{"ok": value(len(issues) == 0), "summary": value(summary), "evidence": value(report)}); err != nil {
 		return err
 	}
@@ -322,4 +322,12 @@ func doctorCLI(ctx context.Context, c config, args []string) error {
 		return cliPrintedError{}
 	}
 	return nil
+}
+
+func doctorCLIProfileHint(health object) string {
+	if profiles, _ := cliArray(health["connectedExtensions"]); len(profiles) < 2 {
+		return ""
+	}
+	return " Multiple profiles are connected. " + doctorProfileHint(health.text("extension") == "unresponsive", health.object("access").boolean("enabled"),
+		"Use bbx call --extension <extensionId> tabs.list to find the intended tab, then pass --extension and --tab together.")
 }

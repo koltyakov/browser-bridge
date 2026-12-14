@@ -129,6 +129,7 @@ actually returned; do not invent missing health fields.
 | Health succeeds with `extension: "unresponsive"`, or doctor reports `extension_unresponsive` | The native connection is live, but the extension did not answer within 5 seconds. Ask the user to reload the extension in that profile; restarting the daemon or reinstalling the host does not recover it. Its access state is unknown, so do not request access. |
 | `healthAvailable: false` with `extensionConnected: false`, `accessEnabled: false`, or `profileCount: 0` | These can be fallback values in incomplete reports. Do not diagnose disabled access or a missing profile from them alone. |
 | Health succeeds but access is disabled | Request user-enabled access to the intended scope. This is not an installation failure. |
+| `TAB_MISMATCH` with `reason: ambiguous_browser_target` | The daemon rejected the call before browser dispatch. Select the intended connection and tab. A single enabled window does not resolve multiple connected profiles. |
 | Local CLI works but MCP fails | Inspect the client process and its selected MCP config, scope, environment, and executable. |
 
 For a health timeout, request only relevant additional reads:
@@ -271,8 +272,11 @@ Access being revoked after a browser restart is expected; health timing out
 is not. If access is denied by a policy setting, ask for that setting instead
 of repeatedly requesting Enable.
 
-Use `bbx tabs` to discover current connections and tab IDs. Select the intended
-extension/profile and tab explicitly; IDs may change after reconnecting.
+Use MCP `tabs.list` across enabled profiles, or `bbx call health.ping` followed
+by `bbx call --extension <extensionId> tabs.list` in the CLI. Pass the selected
+`extensionId` and `tabId` together. Rediscover them after reconnecting.
+`browserExtensionId` identifies an installation, not a connection. Distinct
+IDs or versions alone don't mean a profile needs removal.
 Do not disable other profiles or activate the user's tab without permission.
 Restricted browser pages cannot be used as ordinary automation targets.
 
@@ -283,6 +287,12 @@ replay the interrupted action. For debugger conflicts, identify the competing
 DevTools/debugger session and ask before closing it.
 
 ### CLI works but MCP or the managed skill does not
+
+Check the affected client's connector log at the time of the alert. Claude
+Desktop chat and Cowork use `claude_desktop_config.json` and
+`mcp-server-browser-bridge.log`. A Claude Code log describes a different client.
+Verify local MCP with `browser_call` method `health.ping`, `destinationId: "local"`.
+An unavailable optional remote does not prevent local calls.
 
 Inspect only the Browser Bridge entry in the client's relevant config. Back up
 custom settings before edits. Generated MCP entries should launch the absolute,

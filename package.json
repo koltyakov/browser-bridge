@@ -1,6 +1,6 @@
 {
   "name": "@browserbridge/bbx",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "private": false,
   "keywords": [
     "agent-tools",
@@ -64,15 +64,15 @@
     "esbuild": "^0.28.2",
     "har-schema": "^2.0.0",
     "linkedom": "^0.18.15",
-    "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
-    "tsx": "^4.23.15",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   },
   "overrides": {
     "c8": {
-      "glob": "^15.0.3",
-      "minimatch": "^11.0.12"
+      "glob": "^15.0.5",
+      "minimatch": "^11.0.13"
     }
   },
   "engines": {

@@ -22,7 +22,7 @@ In MCP, use `browser_call` with method `access.wait_for_change`, those params, a
 
 ## Multiple windows and profiles
 
-Do not disable other windows or profiles to make routing work. `health.ping` returns `connectedExtensions`; its `access` status describes only the profile that answered. A restricted active tab there does not mean the requested page in another profile is unavailable.
+Do not disable other windows or profiles to make routing work. `health.ping` returns `connectedExtensions`. Its top-level `extensionId` identifies the profile that reported `access.routeTabId`, not a default for later calls. Older daemons omit this ID. A restricted active tab there does not mean the requested page in another profile is unavailable.
 
 In MCP, an unscoped `tabs.list` discovers tabs across enabled profiles. Choose the requested page by URL/title, then pass its `extensionId` and `tabId` on every call, including each batch item. Include `destinationId` for a remote machine. `tabId` and element refs are profile-local, so neither identifies a browser profile by itself. `targetBrowser` and `targetProfile` also work when their names uniquely identify a connection; prefer `extensionId` when labels are absent or duplicated.
 

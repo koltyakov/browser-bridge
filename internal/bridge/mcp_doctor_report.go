@@ -162,6 +162,8 @@ func mcpDoctorResolve(report, health, rawMetrics, logs object, connectionError e
 	} else if available && report.boolean("extensionConnected") && !report.boolean("accessEnabled") {
 		if reason == "enabled_window_missing" {
 			add(reason, "The previously enabled window no longer exists. Focus the intended Chrome window and click Enable in the Browser Bridge popup or side panel.")
+		} else if extensions > 1 {
+			add("access_disabled", disabledProfileHint)
 		} else {
 			add("access_disabled", "If a Browser Bridge call returns ACCESS_DENIED, stop requesting access. Ask the user to focus the needed Chrome window and click Enable for the needed window, then tell you when that window is ready.")
 		}
@@ -187,7 +189,12 @@ func mcpDoctorResolve(report, health, rawMetrics, logs object, connectionError e
 	} else if debugger.text("state") == "detached" || stringIn("debugger_detached", causes) {
 		steps = append(steps, "A recent debugger session detached. Keep the target tab open and retry the debugger-backed operation; close competing debuggers if detaches continue.")
 	}
-	if stringIn("wrong_window", causes) {
+	// Historical routing failures do not override the current health diagnosis.
+	canDiscover := available && report.boolean("extensionConnected") && !report.boolean("extensionUnresponsive") && report.boolean("accessEnabled")
+	if canDiscover && (stringIn("ambiguous_browser_target", causes) || stringIn("browser_target_disconnected", causes)) {
+		steps = append(steps, "A recent call could not select a browser profile. Use browser_call method tabs.list and pass the intended page's extensionId and tabId together. Leave other profiles as they are.")
+	}
+	if canDiscover && stringIn("wrong_window", causes) {
 		steps = append(steps, "A recent request targeted the wrong window. Focus the intended Chrome window, click Enable there, and retry without reusing a tabId from another window.")
 	}
 	if report.object("setup").object("mcp").number("stale") > 0 {

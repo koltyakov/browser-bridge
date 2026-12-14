@@ -281,13 +281,135 @@ func TestDaemonHealthCompactAndDiagnosticResponses(t *testing.T) {
 	}
 }
 
+func TestHealthIdentifiesRespondingProfileWithoutPinningIt(t *testing.T) {
+	d := serviceTestDaemon(t)
+	agent := serviceTestPeer(t, d, "agent")
+	first := serviceTestPeer(t, d, "extension")
+	second := serviceTestPeer(t, d, "extension")
+	second.active = 2
+	for _, target := range []*peer{second, first} {
+		meta := object{}
+		if target == first {
+			meta["target_extension"] = value(first.id)
+		}
+		d.route(agent, newRequest("health.ping", nil, meta, 0))
+		ping := serviceNextMessage(t, target).object("request")
+		d.response(target, success(ping.text("id"), object{
+			"extension":   value("ok"),
+			"extensionId": value("forged"),
+			"access":      value(object{"enabled": value(true), "routeReady": value(true), "routeTabId": value(42)}),
+		}))
+		response := serviceNextMessage(t, agent).object("response")
+		mcp := mcpResponse(response, "health.ping", nil)
+		evidence := mcp.object("structuredContent").object("evidence")
+		if evidence.text("extensionId") != target.id || evidence.object("access").number("routeTabId") != 42 || !strings.Contains(string(mcp["content"]), target.id) {
+			t.Fatalf("health did not pair the tab with the responding connection: %s", value(mcp))
+		}
+	}
+	d.route(agent, newRequest("page.get_state", nil, nil, 42))
+	if err := serviceNextMessage(t, agent).object("response").object("error"); err.object("details").text("reason") != "ambiguous_browser_target" {
+		t.Fatalf("health must not implicitly select a profile: %s", value(err))
+	}
+	assertNoPeerMessage(t, first)
+	assertNoPeerMessage(t, second)
+}
+
+func TestProfileRoutingFailuresReachDiagnosticsWithoutBrowserData(t *testing.T) {
+	d := serviceTestDaemon(t)
+	agent := serviceTestPeer(t, d, "agent")
+	enabled := serviceTestPeer(t, d, "extension")
+	disabled := serviceTestPeer(t, d, "extension")
+	disabled.access = false
+	d.identity(enabled, object{"profileLabel": value("private-profile")})
+	meta := object{
+		"source":  value("mcp"),
+		"mcp_era": value("legacy"),
+		"caller":  value(reportedCaller(object{"name": value("local-agent-mode-browser-bridge")})),
+	}
+	// Only one profile has access, but the caller hasn't selected it.
+	fill := object{"target": value(object{"selector": value("#name")}), "value": value("private-input")}
+	params := object{"steps": value([]object{{"method": value("input.fill"), "params": value(fill)}})}
+	d.route(agent, newRequest("input.perform", params, meta, 42))
+	response := serviceNextMessage(t, agent).object("response")
+	err := response.object("error")
+	if err.text("code") != "TAB_MISMATCH" || string(err.object("details")["dispatched"]) != "false" || err.object("recovery").boolean("retry") || !strings.Contains(err.object("recovery").text("hint"), "extensionId") {
+		t.Fatalf("expected profile selection guidance before dispatch: %s", value(err))
+	}
+	mcp := mcpResponse(response, "input.perform", params)
+	if !strings.Contains(string(mcp["content"]), "ambiguous_browser_target") || strings.Contains(string(mcp["content"]), "private-profile") || !strings.Contains(string(mcp["structuredContent"]), enabled.id) {
+		t.Fatalf("routing text should give the reason and keep connections in structured details: %s", value(mcp))
+	}
+	meta["target_extension"] = value("private-expired-connection")
+	d.route(agent, newRequest("page.get_state", nil, meta, 42))
+	serviceNextMessage(t, agent)
+	assertNoPeerMessage(t, enabled)
+	assertNoPeerMessage(t, disabled)
+
+	d.route(agent, newRequest("log.tail", nil, nil, 0))
+	response = serviceNextMessage(t, agent).object("response")
+	logs := response.object("result")
+	if !strings.Contains(string(mcpResponse(response, "log.tail", nil)["structuredContent"]), "ambiguous_browser_target") {
+		t.Fatal("compact log omitted the routing failure reason")
+	}
+	var entries []object
+	if json.Unmarshal(logs["entries"], &entries) != nil || len(entries) != 2 {
+		t.Fatalf("expected one log per rejected call: %s", value(logs))
+	}
+	if entries[0].object("caller").text("name") != "Claude Desktop" || entries[0].text("code") != "TAB_MISMATCH" || entries[0].boolean("ok") || string(entries[0]["dispatched"]) != "false" {
+		t.Fatalf("missing caller or failure context: %s", value(entries[0]))
+	}
+	for _, secret := range []string{"private-", enabled.id, disabled.id} {
+		if strings.Contains(string(logs["entries"]), secret) {
+			t.Fatalf("log exposed request or profile data: %s", value(logs))
+		}
+	}
+	report := object{"transport": value(object{}), "manifestInstalled": value(true), "daemonReachable": value(true)}
+	health := d.health(object{"access": value(object{"enabled": value(true), "routeReady": value(true)})}, false)
+	mcpDoctorResolve(report, health, nil, logs, nil, nil)
+	if !jsonEqual(report["recentCauses"], value([]string{"ambiguous_browser_target", "browser_target_disconnected"})) || !strings.Contains(string(report["nextSteps"]), "tabs.list") || string(report["issues"]) != "[]" {
+		t.Fatalf("routing errors misdiagnosed as readiness problems: %s", value(report))
+	}
+}
+
+func TestDoctorRetainsStaleTargetHealthFailureButNotRoutineProbes(t *testing.T) {
+	d := serviceTestDaemon(t)
+	agent := serviceTestPeer(t, d, "agent")
+	extension := serviceTestPeer(t, d, "extension")
+	meta := object{"source": value("mcp"), "target_extension": value("expired-profile-id")}
+	d.route(agent, newRequest("health.ping", nil, meta, 0))
+	rejected := serviceNextMessage(t, agent).object("response")
+	if rejected.object("error").object("details").text("reason") != "browser_target_disconnected" {
+		t.Fatalf("expected a stale connection rejection: %s", value(rejected))
+	}
+	assertNoPeerMessage(t, extension)
+
+	// Ordinary failures and the doctor's own successful ping are not routing events.
+	d.pushServiceLog(object{"method": value("health.ping"), "ok": value(false), "reason": value("extension_disconnected"), "code": value("EXTENSION_DISCONNECTED")})
+	d.pushServiceLog(object{"method": value("health.ping"), "ok": value(true), "reason": value("ambiguous_browser_target")})
+	d.route(agent, newRequest("health.ping", nil, nil, 0))
+	ping := serviceNextMessage(t, extension).object("request")
+	d.response(extension, success(ping.text("id"), object{"access": value(object{"enabled": value(true), "routeReady": value(true)})}))
+	health := serviceNextMessage(t, agent).object("response").object("result")
+	d.route(agent, newRequest("log.tail", nil, nil, 0))
+	logs := serviceNextMessage(t, agent).object("response").object("result")
+	report := object{"transport": value(object{}), "manifestInstalled": value(true), "daemonReachable": value(true)}
+	mcpDoctorResolve(report, health, nil, logs, nil, nil)
+	var events []object
+	if json.Unmarshal(report["recentEvents"], &events) != nil || len(events) != 1 || events[0].text("method") != "health.ping" || events[0].text("source") != "mcp" || string(events[0]["ok"]) != "false" {
+		t.Fatalf("expected only the rejected targeted ping: %s", report["recentEvents"])
+	}
+	if !jsonEqual(report["recentCauses"], value([]string{"browser_target_disconnected"})) || string(report["issues"]) != "[]" || !strings.Contains(string(report["nextSteps"]), "extensionId") {
+		t.Fatalf("stale target misdiagnosed as a readiness failure: %s", value(report))
+	}
+}
+
 func TestDaemonHealthWithoutExtensionAndInvalidDiagnostics(t *testing.T) {
 	d := serviceTestDaemon(t)
 	agent := serviceTestPeer(t, d, "agent")
 	for _, diagnostics := range []bool{false, true} {
 		d.route(agent, newRequest("health.ping", object{"diagnostics": value(diagnostics)}, nil, 0))
 		health := serviceNextMessage(t, agent).object("response").object("result")
-		if health.text("daemon") != "ok" || health.boolean("extensionConnected") || !jsonEqual(health["connectedExtensions"], value([]object{})) || (health["recovery"] != nil) != diagnostics {
+		if health.text("daemon") != "ok" || health.boolean("extensionConnected") || health["extensionId"] != nil || !jsonEqual(health["connectedExtensions"], value([]object{})) || (health["recovery"] != nil) != diagnostics {
 			t.Fatalf("disconnected health mismatch: %s", value(health))
 		}
 	}

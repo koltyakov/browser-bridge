@@ -120,7 +120,7 @@ func mcpBound(raw json.RawMessage, maxEntries, maxCharacters, maxString int) (js
 	return mcpBoundValue(raw, maxEntries, maxCharacters, maxString, false)
 }
 
-func mcpBoundValue(raw json.RawMessage, maxEntries, maxCharacters, maxString int, capture bool) (json.RawMessage, bool) {
+func mcpBoundValue(raw json.RawMessage, maxEntries, maxCharacters, maxString int, capture bool, priorityKeys ...string) (json.RawMessage, bool) {
 	state := &mcpBoundState{}
 	var visit func(json.RawMessage, int) json.RawMessage
 	visit = func(raw json.RawMessage, depth int) json.RawMessage {
@@ -155,6 +155,11 @@ func mcpBoundValue(raw json.RawMessage, maxEntries, maxCharacters, maxString int
 		if obj, err := decodeObject(raw); err == nil {
 			out := object{}
 			keys := cliObjectKeys(raw)
+			if depth == 0 && len(priorityKeys) > 0 {
+				sort.SliceStable(keys, func(i, j int) bool {
+					return stringIn(keys[i], priorityKeys) && !stringIn(keys[j], priorityKeys)
+				})
+			}
 			if len(keys) > 100 {
 				keys = keys[:100]
 				state.truncated = true
@@ -269,9 +274,14 @@ func mcpPruneMeta(structured object) object {
 // the error's details too, bounded like a hint. Structured content already
 // carries them under error.details.
 func mcpErrorDetailsText(details json.RawMessage) string {
-	if policy, err := decodeObject(details); err == nil && policy.text("reason") == "policy_setting_disabled" {
-		if snapshot := normalizeAccessSettingsSnapshot(policy); snapshot != nil {
-			return fmt.Sprintf(" Policy setting: %s. Settings revision: %s. Wait with access.wait_for_change using this revision and the same extensionId; inspect the relevant setting before a deliberate retry.", policy.text("setting"), snapshot.SettingsRevision)
+	fields, _ := decodeObject(details)
+	if isProfileRoutingError(fields.text("reason")) {
+		// Per-profile settings can fill the text budget before the reason.
+		// The bounded connection list remains in structuredContent.error.details.
+		details = value(mcpPick(fields, "reason dispatched"))
+	} else if fields.text("reason") == "policy_setting_disabled" {
+		if snapshot := normalizeAccessSettingsSnapshot(fields); snapshot != nil {
+			return fmt.Sprintf(" Policy setting: %s. Settings revision: %s. Wait with access.wait_for_change using this revision and the same extensionId; inspect the relevant setting before a deliberate retry.", fields.text("setting"), snapshot.SettingsRevision)
 		}
 	}
 	details = mcpErrorTextDetails(details)
@@ -369,7 +379,8 @@ func mcpStructuredResponse(response object, method string, params object) object
 		err := mcpClone(response.object("error"))
 		// Error evidence is the error's details; report them once, under error.
 		var truncated bool
-		err["details"], truncated = mcpBound(err["details"], 500, 20000, 4000)
+		// Budget routing evidence before a large connectedExtensions snapshot.
+		err["details"], truncated = mcpBoundValue(err["details"], 500, 20000, 4000, false, "reason", "dispatched")
 		structured["error"], structured["evidence"] = value(err), cliNull
 		if truncated {
 			structured["outputTruncated"] = value(true)

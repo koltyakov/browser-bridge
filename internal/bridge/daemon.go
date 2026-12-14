@@ -1068,13 +1068,40 @@ func (d *daemon) cancelBrowserRequest(id string, pending *pendingRequest) {
 	}
 }
 
+func isProfileRoutingError(reason string) bool {
+	return reason == "browser_target_disconnected" || reason == "ambiguous_browser_target"
+}
+
+func enabledProfiles(connected []object) []object {
+	var profiles []object
+	for _, profile := range connected {
+		if profile.boolean("accessEnabled") && profile.text("extensionId") != "" {
+			profiles = append(profiles, profile)
+		}
+	}
+	return profiles
+}
+
 func (d *daemon) routingError(p *peer, request, response object, reason string) {
 	err := response.object("error")
-	err["details"] = value(object{"reason": value(reason), "connectedExtensions": value(d.snapshot())})
-	if reason == "browser_target_disconnected" || reason == "ambiguous_browser_target" {
-		err["recovery"] = value(object{"retry": value(false), "alternativeMethod": value("health.ping"), "hint": value("Discover connectedExtensions with health.ping or list enabled profiles with MCP tabs.list. Select extensionId and tabId for the intended page. Do not disable unrelated windows or fall back to another profile.")})
+	connected := d.snapshot()
+	details := object{"reason": value(reason), "connectedExtensions": value(connected)}
+	if isProfileRoutingError(reason) {
+		details["dispatched"] = value(false)
+		hint := "Use health.ping to find the intended extensionId in connectedExtensions."
+		if len(enabledProfiles(connected)) > 0 {
+			hint += " For responsive, enabled profiles, use MCP tabs.list to select extensionId and tabId together."
+		}
+		hint += " Do not disable unrelated windows or fall back to another profile."
+		err["recovery"] = value(object{"retry": value(false), "alternativeMethod": value("health.ping"), "hint": value(hint)})
 	}
+	err["details"] = value(details)
 	response["error"] = value(err)
+	// Pre-dispatch failures never reach finish. Record the daemon's reason,
+	// not the requested target, parameters, or connection snapshot.
+	entry := requestLogEntry(request.text("id"), request.text("method"), request.object("meta"), false)
+	entry["code"], entry["reason"], entry["dispatched"] = err["code"], value(reason), value(false)
+	d.pushServiceLog(entry)
 	d.localResponse(p, request, response)
 }
 
@@ -1129,18 +1156,22 @@ func (d *daemon) finish(id string, response object) {
 	} else {
 		pending.owner.respond(response)
 	}
-	entry := object{"at": value(time.Now().UTC().Format(time.RFC3339Nano)), "id": value(pending.original), "method": value(pending.method), "ok": value(response.boolean("ok")), "source": value[*string](nil)}
-	if source := pending.meta.text("source"); source != "" {
+	d.pushServiceLog(requestLogEntry(pending.original, pending.method, pending.meta, response.boolean("ok")))
+	d.grantExtensionReload(pending.target)
+}
+
+func requestLogEntry(id, method string, meta object, ok bool) object {
+	entry := object{"at": value(time.Now().UTC().Format(time.RFC3339Nano)), "id": value(id), "method": value(method), "ok": value(ok), "source": value[*string](nil)}
+	if source := meta.text("source"); source != "" {
 		entry["source"] = value(source)
 	}
-	if era := pending.meta.text("mcp_era"); era != "" {
+	if era := meta.text("mcp_era"); era != "" {
 		entry["mcpEra"] = value(era)
 	}
-	if caller := pending.meta["caller"]; caller != nil {
+	if caller := meta["caller"]; caller != nil {
 		entry["caller"] = caller
 	}
-	d.pushServiceLog(entry)
-	d.grantExtensionReload(pending.target)
+	return entry
 }
 
 func (d *daemon) response(p *peer, response object) {
@@ -1202,7 +1233,11 @@ func (d *daemon) completeResponse(p *peer, pending *pendingRequest, response obj
 		if pending.method == "health.ping" {
 			// Health is reconstructed by the daemon. Extension cost estimates and
 			// other response metadata describe the discarded extension envelope.
-			response = success(id, d.health(response.object("result"), pending.params.boolean("diagnostics")))
+			health := d.health(response.object("result"), pending.params.boolean("diagnostics"))
+			// Only the responding peer owns access.routeTabId. The snapshot can
+			// contain multiple enabled profiles, even with identical tab IDs.
+			health["extensionId"] = value(p.id)
+			response = success(id, health)
 		}
 	}
 	response = d.baselineResponse(p, pending, response)

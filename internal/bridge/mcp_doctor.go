@@ -245,9 +245,19 @@ func mcpDoctorEvents(logs object) []object {
 	filtered := []object{}
 	for _, raw := range entries {
 		entry, err := decodeObject(raw)
-		if err == nil && !stringIn(entry.text("method"), []string{"health.ping", "setup.get_status", "log.tail", "daemon.metrics"}) {
-			filtered = append(filtered, entry)
+		if err != nil {
+			continue
 		}
+		switch entry.text("method") {
+		case "health.ping":
+			// A rejected profile selection is actionable even on a health probe.
+			if string(entry["ok"]) != "false" || !isProfileRoutingError(entry.text("reason")) {
+				continue
+			}
+		case "setup.get_status", "log.tail", "daemon.metrics":
+			continue
+		}
+		filtered = append(filtered, entry)
 	}
 	events := []object{}
 	for _, entry := range filtered[max(0, len(filtered)-10):] {
@@ -263,6 +273,13 @@ func mcpDoctorEvents(logs object) []object {
 		}
 		if stringIn(entry.text("source"), []string{"cli", "mcp"}) {
 			event["source"] = entry["source"]
+		}
+		// The daemon's routing reason is more specific than TAB_MISMATCH
+		// (wrong window) or EXTENSION_DISCONNECTED (no browser).
+		if isProfileRoutingError(entry.text("reason")) {
+			event["cause"] = entry["reason"]
+			events = append(events, event)
+			continue
 		}
 		parts := []string{}
 		for _, key := range strings.Fields("cause reason errorCode code message summary") {

@@ -542,7 +542,7 @@ function summarizeBridgeResponseBody(response: BridgeResponse, method?: string):
       result.access && typeof result.access === 'object'
         ? (result.access as Record<string, unknown>)
         : null;
-    const accessSummary =
+    let accessSummary =
       access == null
         ? ''
         : access.enabled
@@ -551,6 +551,16 @@ function summarizeBridgeResponseBody(response: BridgeResponse, method?: string):
     const connectedExtensions = Array.isArray(result.connectedExtensions)
       ? (result.connectedExtensions as Array<Record<string, unknown>>)
       : [];
+    if (
+      result.extensionConnected &&
+      connectedExtensions.length > 1 &&
+      result.extension !== 'unresponsive'
+    ) {
+      if (typeof result.extensionId === 'string' && result.extensionId) {
+        accessSummary = ` Health reply from extensionId=${result.extensionId}.${accessSummary}`;
+      }
+      accessSummary += ' Select the intended profile with extensionId; tabId alone is ambiguous.';
+    }
     const extensionSummary = result.extensionConnected
       ? `connected (${connectedExtensions.length}: ${connectedExtensions
           .map((ext) => {
@@ -885,6 +895,10 @@ function summarizeBridgeResponseBody(response: BridgeResponse, method?: string):
         method: e.method,
         ok: e.ok,
         ...(typeof e.source === 'string' && e.source ? { source: e.source } : {}),
+        ...(typeof e.code === 'string' ? { code: e.code } : {}),
+        ...(typeof e.reason === 'string' ? { reason: e.reason } : {}),
+        ...(typeof e.dispatched === 'boolean' ? { dispatched: e.dispatched } : {}),
+        ...(e.dispatched === false && e.caller ? { caller: e.caller } : {}),
       })),
     };
   }

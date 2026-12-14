@@ -53,12 +53,21 @@ The browser's native connection is live, but the extension did not answer `healt
 - Open the Browser Bridge popup or side panel in Chrome and click Enable.
 - Make sure the page you care about is in that enabled window, not a different Chrome window.
 
-## The agent keeps using the wrong tab
+## Claude Desktop reports an MCP issue
 
-- Browser Bridge defaults to the active tab in the enabled window.
-- Bring the intended tab to the front, then retry.
-- If your workflow needs a specific tab, target it explicitly through MCP parameters or `bbx call --tab <tabId> ...`.
-- Use `bbx tabs` to confirm the tab ID and current active tab.
+Check `mcp-server-browser-bridge.log` in Claude Desktop's logs folder at the time of the alert. Desktop chat and Cowork use `claude_desktop_config.json`. The Code tab uses Claude Code's configuration, so a successful Code startup doesn't verify the Desktop connector. After a `bbx restart` or native update, the app must reconnect its MCP session. If it hasn't, quit and reopen Claude Desktop.
+
+In the affected client, try `browser_call` with `{"method":"health.ping","destinationId":"local"}`. This checks the local bridge without contacting configured remotes. An offline remote only needs attention if you want to use that destination.
+
+## The agent gets `TAB_MISMATCH` or uses the wrong tab
+
+`ambiguous_browser_target` means several connections matched. The daemon rejected the call before sending it to a browser. This can happen even if only one profile has access enabled.
+
+- In MCP, call `browser_call` with `{"method":"tabs.list","params":{"query":"example.com"}}` using part of the intended page's title or URL. Pass the matching row's `extensionId` and `tabId` together on subsequent calls.
+- In the CLI, get connection IDs from `bbx call health.ping`, then run `bbx call --extension <extensionId> tabs.list` and `bbx call --extension <extensionId> --tab <tabId> page.get_state`.
+- The top-level `extensionId` in a health reply identifies the connection that reported `access.routeTabId`. It doesn't set a default profile. `browserExtensionId` identifies the installed extension. Different installations can coexist, and other profiles can stay enabled.
+
+For a single connection, use `bbx tabs` to confirm the intended tab is in the enabled window. Pass `--tab <tabId>` to target it in the background.
 
 ## The CLI works locally, but the agent cannot use it
 

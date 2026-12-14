@@ -147,6 +147,23 @@ test('summarizes daemon health check result', () => {
   assert.match(summary.summary, /ready on tab 7/);
 });
 
+test('health names the responding connection without inferring one for older daemons', () => {
+  const health = {
+    daemon: 'ok',
+    extensionConnected: true,
+    connectedExtensions: [
+      { extensionId: 'first', accessEnabled: true },
+      { extensionId: 'second', accessEnabled: true },
+    ],
+    access: { enabled: true, routeReady: true, routeTabId: 7 },
+  };
+  const current = summarizeBridgeResponse(ok({ ...health, extensionId: 'second' }));
+  assert.match(current.summary, /extensionId=second.*ready on tab 7/);
+  const legacy = summarizeBridgeResponse(ok(health));
+  assert.doesNotMatch(legacy.summary, /extensionId=/);
+  assert.match(legacy.summary, /tabId alone/);
+});
+
 test('summarizes daemon health check with access disabled', () => {
   const summary = summarizeBridgeResponse(
     ok({

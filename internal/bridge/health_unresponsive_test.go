@@ -81,7 +81,7 @@ func TestHealthPingReportsSilentExtensionAsUnresponsive(t *testing.T) {
 		}
 		// Access is unknown, and the daemon's versions must not stand in for
 		// the extension's.
-		if health["access"] != nil || health["extensionVersion"] != nil || !jsonEqual(health["extension_supported_versions"], value([]string{})) {
+		if health["access"] != nil || health["extensionVersion"] != nil || health["extensionId"] != nil || !jsonEqual(health["extension_supported_versions"], value([]string{})) {
 			t.Fatalf("daemon reported unverified extension state: %s", value(health))
 		}
 		if (health["recovery"] != nil) != diagnostics {

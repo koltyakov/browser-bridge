@@ -288,6 +288,11 @@ func cliSummaryBody(response object, method string, now int64) object {
 			extension = fmt.Sprintf("connected (%d: %s)", len(extensions), strings.Join(labels, ", "))
 			if r.text("extension") == "unresponsive" {
 				extension += ", but not responding. Reload the Browser Bridge extension in that browser profile"
+			} else if len(extensions) > 1 {
+				if id := r.text("extensionId"); id != "" {
+					accessText = " Health reply from extensionId=" + id + "." + accessText
+				}
+				accessText += " Select the intended profile with extensionId; tabId alone is ambiguous."
 			}
 		}
 		return done("Daemon: "+r.text("daemon")+". Extension: "+extension+"."+accessText, value(cliCompactHealth(r)), true)
@@ -621,7 +626,10 @@ func cliSummaryBody(response object, method string, now int64) object {
 		e := []object{}
 		for _, raw := range entries[max(0, len(entries)-10):] {
 			entry := cliRecord(raw)
-			item := cliPick(entry, "at", "method", "ok")
+			item := cliPick(entry, "at", "method", "ok", "code", "reason", "dispatched")
+			if string(entry["dispatched"]) == "false" && entry["caller"] != nil {
+				item["caller"] = entry["caller"]
+			}
 			if cliString(entry["source"]) && entry.text("source") != "" {
 				item["source"] = entry["source"]
 			}

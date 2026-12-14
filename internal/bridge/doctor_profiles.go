@@ -14,6 +14,20 @@ import (
 	"time"
 )
 
+const disabledProfileHint = "Window access is disabled. Choose the intended extensionId from health.ping's connectedExtensions. Ask the user to click Enable only in that profile's intended window."
+
+// A silent extension's last access update is not evidence of its current grant.
+func doctorProfileHint(unresponsive, accessEnabled bool, discovery string) string {
+	switch {
+	case unresponsive:
+		return "Reload the Browser Bridge extension in the profile that did not answer health.ping, then check again."
+	case !accessEnabled:
+		return disabledProfileHint
+	default:
+		return discovery
+	}
+}
+
 // customProfileBrowser is a running browser started with an explicit
 // --user-data-dir. On Linux and macOS such a browser reads user-level native
 // host manifests from <user-data-dir>/NativeMessagingHosts, not from the

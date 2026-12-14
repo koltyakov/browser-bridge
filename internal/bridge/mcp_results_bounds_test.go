@@ -8,6 +8,50 @@ import (
 	"unicode/utf16"
 )
 
+func TestMCPRoutingEvidenceSurvivesLargeConnectionSnapshots(t *testing.T) {
+	for _, tc := range []struct {
+		budget, code, reason string
+	}{
+		{"entries", "TAB_MISMATCH", "ambiguous_browser_target"},
+		{"characters", "EXTENSION_DISCONNECTED", "browser_target_disconnected"},
+	} {
+		t.Run(tc.budget, func(t *testing.T) {
+			connected := make([]object, 60)
+			for i := range connected {
+				profile := object{"extensionId": value(uniqueID()), "accessEnabled": value(true)}
+				if tc.budget == "entries" {
+					profile["accessSettings"] = value(accessSettingsFixture(uniqueID(), true))
+				} else {
+					profile["browserName"] = value(strings.Repeat("b", 128))
+					profile["profileLabel"] = value(strings.Repeat("p", 128))
+					profile["browserExtensionId"] = value(publishedExtensionID)
+				}
+				connected[i] = profile
+			}
+			response := failure("route", tc.code, "Select a browser profile.")
+			err := response.object("error")
+			err["details"] = value(object{"connectedExtensions": value(connected), "reason": value(tc.reason), "dispatched": value(false)})
+			response["error"] = value(err)
+
+			result := mcpResponse(response, "page.get_state", nil)
+			for _, item := range []object{result.object("structuredContent"), mcpBatchResult(response, "page.get_state", nil, nil, 1)} {
+				details := item.object("error").object("details")
+				if !item.boolean("outputTruncated") || details.text("reason") != tc.reason || string(details["dispatched"]) != "false" {
+					t.Fatalf("truncated=%t reason=%q dispatched=%s", item.boolean("outputTruncated"), details.text("reason"), details["dispatched"])
+				}
+				snapshot := string(details["connectedExtensions"])
+				if !strings.Contains(snapshot, connected[0].text("extensionId")) || strings.Contains(snapshot, connected[len(connected)-1].text("extensionId")) {
+					t.Fatal("expected a bounded prefix of the connection snapshot")
+				}
+			}
+			text := mcpContentText(t, result)
+			if !strings.Contains(text, tc.reason) || !strings.Contains(text, `"dispatched":false`) || strings.Contains(text, "connectedExtensions") {
+				t.Fatalf("expected concise routing evidence in error text: %s", text)
+			}
+		})
+	}
+}
+
 func BenchmarkMCPBoundArray(b *testing.B) {
 	for _, count := range []int{100, 1000, 10000} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {

@@ -50,7 +50,7 @@ func callerDisplayName(name string) string {
 		key = "codex"
 	case "claudecodecli":
 		key = "claude"
-	case "claudeai":
+	case "claudeai", "localagentmodebrowserbridge":
 		// Claude Desktop's chat/Cowork client shares the Claude Code target.
 		return "Claude Desktop"
 	case "grokbuild", "grokbuildtui":

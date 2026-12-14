@@ -238,12 +238,7 @@ func (s *mcpSession) discoverTabWindow(ctx context.Context, params, args object,
 	}
 	var connected []object
 	_ = json.Unmarshal(health.object("result")["connectedExtensions"], &connected)
-	profiles := []object{}
-	for _, profile := range connected {
-		if profile.boolean("accessEnabled") && profile.text("extensionId") != "" {
-			profiles = append(profiles, profile)
-		}
-	}
+	profiles := enabledProfiles(connected)
 	if len(profiles) == 0 {
 		if len(connected) <= 1 {
 			options := mcpClone(args)
@@ -397,6 +392,10 @@ func (s *mcpSession) status(ctx context.Context, args object, era string) (objec
 	summary := "Browser Bridge is ready."
 	if len(issues) > 0 {
 		summary = fmt.Sprintf("Browser Bridge has %d readiness issue(s).", len(issues))
+	}
+	if report.boolean("healthAvailable") && report.object("connections").number("extensionCount") > 1 {
+		summary += " Multiple local profiles are connected. " + doctorProfileHint(report.boolean("extensionUnresponsive"), report.boolean("accessEnabled"),
+			"Use browser_call method tabs.list to select the intended extensionId and tabId.")
 	}
 	return mcpResult(summary, object{"ok": value(len(issues) == 0), "evidence": value(report), "destinations": value(results)}, false), nil
 }

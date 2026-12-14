@@ -4,9 +4,75 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestMultiProfileGuidanceFollowsCurrentHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, issue string
+		enabled, stalled  bool
+	}{
+		{"all disabled", "Enable", "access_disabled", false, false},
+		{"stalled with cached access", "Reload", "extension_unresponsive", true, true},
+		{"one enabled", "tabs.list", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := serviceTestDaemon(t)
+			agent := serviceTestPeer(t, d, "agent")
+			first := serviceTestPeer(t, d, "extension")
+			first.access = tc.enabled
+			serviceTestPeer(t, d, "extension").access = false
+			d.route(agent, newRequest("page.get_state", nil, nil, 42))
+			hint := serviceNextMessage(t, agent).object("response").object("error").object("recovery").text("hint")
+			if !tc.enabled && strings.Contains(hint, "tabs.list") {
+				t.Fatalf("discovery needs an enabled window: %s", hint)
+			}
+
+			access := object{"enabled": value(tc.enabled), "routeReady": value(tc.enabled)}
+			health := d.health(object{"access": value(access)}, true)
+			if tc.stalled {
+				// An earlier wrong-window error must not prompt access for a silent profile.
+				d.pushServiceLog(object{"method": value("dom.query"), "code": value("TAB_MISMATCH"), "ok": value(false)})
+				health = d.unresponsiveHealth(&pendingRequest{target: first}, time.Second)
+			}
+			cfg, _ := mcpTestDaemon(t, func(request object) object {
+				switch request.text("method") {
+				case "health.ping":
+					return success("", health)
+				case "log.tail":
+					return success("", object{"entries": value(d.logs)})
+				}
+				return success("", object{})
+			})
+			s := &mcpSession{config: cfg}
+			t.Cleanup(s.close)
+			result, err := s.status(context.Background(), object{"destinationId": value("local")}, "modern")
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := result.object("structuredContent").object("evidence")
+			var issues []string
+			if err := json.Unmarshal(report["issues"], &issues); err != nil {
+				t.Fatal(err)
+			}
+			for _, issue := range []string{"access_disabled", "extension_unresponsive"} {
+				if stringIn(issue, issues) != (issue == tc.issue) {
+					t.Fatalf("incorrect health diagnosis: %v", issues)
+				}
+			}
+			for _, text := range []string{doctorCLIProfileHint(health), mcpContentText(t, result), string(report["nextSteps"])} {
+				if !strings.Contains(text, tc.want) || (tc.issue != "" && strings.Contains(text, "tabs.list")) {
+					t.Errorf("expected %q guidance, got %s", tc.want, text)
+				}
+				if tc.stalled && (strings.Contains(text, "Enable") || strings.Contains(text, "access.request")) {
+					t.Errorf("access is unknown when the extension stalls: %s", text)
+				}
+			}
+		})
+	}
+}
 
 func TestMethodDiscoveryIncludesOnDemandSchemasAndExamples(t *testing.T) {
 	for method := range catalog.MethodInputs {

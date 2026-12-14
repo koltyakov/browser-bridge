@@ -145,7 +145,7 @@
     },
     "summary": {
       "ok": true,
-      "summary": "Daemon: ready. Extension: connected (2: Chrome/work*, unknown). Access: ready on tab 4. Your working tab is 9.",
+      "summary": "Daemon: ready. Extension: connected (2: Chrome/work*, unknown). Access: ready on tab 4. Your working tab is 9. Select the intended profile with extensionId; tabId alone is ambiguous.",
       "evidence": {
         "daemon": "ready",
         "extensionConnected": true,
@@ -185,7 +185,7 @@
     },
     "annotated": {
       "ok": true,
-      "summary": "Daemon: ready. Extension: connected (2: Chrome/work*, unknown). Access: ready on tab 4. Your working tab is 9.",
+      "summary": "Daemon: ready. Extension: connected (2: Chrome/work*, unknown). Access: ready on tab 4. Your working tab is 9. Select the intended profile with extensionId; tabId alone is ambiguous.",
       "evidence": {
         "daemon": "ready",
         "extensionConnected": true,
@@ -228,7 +228,7 @@
     },
     "sanitized": {
       "ok": true,
-      "summary": "Daemon: ready. Extension: connected (2: Chrome/work*, unknown). Access: ready on tab 4. Your working tab is 9.",
+      "summary": "Daemon: ready. Extension: connected (2: Chrome/work*, unknown). Access: ready on tab 4. Your working tab is 9. Select the intended profile with extensionId; tabId alone is ambiguous.",
       "evidence": {
         "daemon": "ready",
         "extensionConnected": true,
@@ -270,7 +270,7 @@
       "method": "page.get_state",
       "tabId": 9,
       "ok": true,
-      "summary": "Daemon: ready. Extension: connected (2: Chrome/work*, unknown). Access: ready on tab 4. Your working tab is 9.",
+      "summary": "Daemon: ready. Extension: connected (2: Chrome/work*, unknown). Access: ready on tab 4. Your working tab is 9. Select the intended profile with extensionId; tabId alone is ambiguous.",
       "evidence": {
         "daemon": "ready",
         "extensionConnected": true,
