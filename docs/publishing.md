@@ -26,11 +26,65 @@ The combined release workflow labels all artifacts with that resolved version. T
 2. Run `npm install` if dependencies changed.
 3. Run `make release-check`.
 4. In npm package settings, add a GitHub Actions trusted publisher for this repository and workflow file `release.yml`.
-5. Push the release tag `v<version>`. GitHub Actions takes the release version from this tag, runs checks, builds all native targets after tests, publishes and verifies the native assets and `bbx-browser-extension.zip` on GitHub Releases, then publishes npm. It also retains the extension ZIP as an Actions artifact.
+5. Verify the [macOS signing setup](#macos-signing-and-rehearsals) before pushing the release tag `v<version>`. GitHub Actions takes the release version from this tag, runs checks, builds all native targets after tests, signs and notarizes both macOS binaries, verifies the GitHub release draft, publishes it, then publishes npm.
 6. After the first successful trusted publish, set npm package publishing access to require 2FA and disallow tokens, then revoke any old automation token.
 7. Upload the extension ZIP from `dist/browser-bridge-extension-v<version>.zip`.
 8. Complete the Chrome Web Store listing, privacy fields, and reviewer instructions.
 9. Smoke-test the published extension against the published CLI using `bbx install`.
+
+## macOS signing and rehearsals
+
+Restrict the `macos-signing` GitHub environment to **tags** matching `v*`.
+Only trusted maintainers should be able to create these tags. The `macos` job
+uses an ephemeral macOS runner with read-only repository access. Only its
+signing step receives the following environment settings:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `APPLE_CERTIFICATE_P12_BASE64` | Base64 of a password-protected Developer ID Application certificate and private key |
+| Secret | `APPLE_CERTIFICATE_PASSWORD` | P12 export password, as plain text in the secret field |
+| Secret | `APPLE_API_KEY_P8_BASE64` | Base64 of the App Store Connect team key's `.p8` file |
+| Variable | `APPLE_SIGNING_IDENTITY` | Full `Developer ID Application: Name (TEAMID)` identity |
+| Variable | `APPLE_TEAM_ID` | Ten-character Apple Developer Team ID |
+| Variable | `APPLE_API_KEY_ID` | Key ID of the team key with Developer access |
+| Variable | `APPLE_API_ISSUER_ID` | App Store Connect issuer UUID |
+
+### Rehearse without publishing
+
+Use a reviewed commit containing **this version** of the workflow. Once the
+workflow is on the default branch, create a dedicated tag such as
+`v2.7.3-rehearsal` on that commit. The suffix excludes it from release pushes
+but matches the environment's `v*` tag rule. Never use a new plain `vX.Y.Z`
+tag for testing: pushing one starts publication. Older tags run their own
+workflow definitions, which may publish on manual dispatch.
+
+Manually run **Release** on the rehearsal tag. For example, when ready to run
+the remote check, use `gh workflow run release.yml --ref v2.7.3-rehearsal`.
+The manual job builds both targets with the numeric version from the tag.
+Neither mode uploads Actions artifacts, creates a GitHub release, or runs npm
+publication. Check the `macos` job log for both architecture checks and the
+Apple result. A skipped signing job (for example on a branch) is not a pass.
+
+- **Default, `notarize=false`:** Import the P12 in a disposable keychain, sign
+  temporary copies with secure timestamps, and check the certificate identity,
+  team, hardened runtime and size. `notarytool history` authenticates the P8,
+  Key ID and Issuer ID. Empty history is fine. This contacts Apple but sends no
+  binaries and discards both signed copies. It cannot prove Apple will accept
+  a submission.
+- **Full, `notarize=true`:** Add `-f notarize=true` to the dispatch command.
+  This sends **both signed binaries to Apple** in one temporary ZIP and can
+  issue real tickets. It requires `Accepted`, a ticket for each code hash and
+  successful online verification for both executables. Standalone binaries
+  [cannot be stapled](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+  After a timeout, use the logged submission ID with `notarytool info` or
+  `notarytool log` to check the previous submission before trying again.
+
+`make release-check` remains local and credential-free. On a trusted Mac with
+the seven settings securely supplied in the environment, `make check-macos-signing`
+and `make sign-macos` implement the two modes above on existing release builds.
+Both need the Apple command-line tools, Node, `jq` and `zip`. Test the finalized
+`--self-test` on each native architecture with automatic updates disabled,
+and check a quarantined first launch and browser-initiated update on clean Macs.
 
 ## Build The Extension ZIP
 
@@ -71,7 +125,7 @@ It contains exactly these platform keys and GitHub asset names:
 
 The wrapper queries GitHub Releases independently of its npm version. By default it installs the latest stable release. `BBX_VERSION` selects an extension release line such as `2.0`, choosing its highest stable patch, or an exact native version. It downloads `https://github.com/koltyakov/browser-bridge/releases/download/v<nativeVersion>/<asset>`, checks the size from GitHub asset metadata and SHA-256 from that release's `checksums.txt`, then runs an isolated executable self-test.
 
-Always run `make package-native-all` after tests to rebuild all six platforms before native publishing. Native publishing calls `scripts/prepare-npm.mjs`, which requires all six expected binary files in `dist/cli`, rejects empty files and files at or above 12,000,000 bytes, then hashes the files and atomically writes `packages/npm/native-manifest.json` for release verification. It does not require a matching npm version. It reads sizes directly from the binaries; there is no separate build report or per-binary version check. Do not commit this generated manifest or bundle it in npm.
+Run `make package-native-all` after tests, then sign and notarize the two Darwin files before native publishing. Native publishing calls `scripts/prepare-npm.mjs`, which requires all six expected binary files in `dist/cli`, rejects empty files and files at or above 12,000,000 bytes, then hashes the files and atomically writes `packages/npm/native-manifest.json` for release verification. The publisher compares both macOS digests with the signing job's outputs before writing `checksums.txt` or contacting GitHub. Do not commit this generated manifest or bundle it in npm.
 
 Extension ZIPs use sorted paths and fixed metadata so reruns with the pinned
 Node version produce the same archive. For older ZIPs made by platform tools,
@@ -82,7 +136,7 @@ mismatches still stop publication before any missing assets are uploaded.
 
 The tarball contains only `packages/npm/bin`, `packages/npm/src`, and package metadata/license/docs. Packing requires no native binaries. Go binaries live on GitHub Releases. Shared TypeScript helpers in `protocol/` support browser builds and generation; they are not a published runtime or client library. `npm ci` in a source checkout skips the wrapper bootstrap, so CI does not download a published release during dependency installation.
 
-The release workflow uses Node builtins and `gh` to publish native assets and the extension ZIP. `make publish-release` requires the current version's packaged ZIP and publishes it as `bbx-browser-extension.zip`. It creates a public release if needed, requires the tag to exist, and downloads existing assets to compare their size and digest before uploading missing assets. Uploads never use `--clobber`. A mismatched existing asset fails the release; publish a new version rather than replacing bytes already verified by installations. `checksums.txt` continues to cover only the native binaries, and `make publish-native` remains available for native-only publishing.
+The release workflow uses Node builtins and `gh` to publish native assets and the extension ZIP. `make publish-release` requires the current version's packaged ZIP and publishes it as `bbx-browser-extension.zip`. It creates a draft if needed, requires the tag to exist, and downloads existing assets to compare their size and digest before uploading missing assets. Uploads never use `--clobber`. A mismatched existing asset fails the release; publish a new version rather than replacing bytes already verified by installations. `checksums.txt` continues to cover only the native binaries, and `make publish-native` remains available for native-only publishing.
 
 An existing draft is resumed without deleting or moving its tag. The publisher
 verifies every attached expected asset before uploading anything, rejects unknown
@@ -94,10 +148,24 @@ If publication succeeded but its response was lost, a rerun verifies the public
 release without publishing it again. Missing tags and mismatched assets fail
 closed; the publisher never recreates a deleted tag.
 
-For a manual fallback, run checks and build the extension first, then:
+For a failed publishing job, **re-run failed jobs** in the original push run
+to reuse `release-files`, `notarized-darwin` and the original job outputs.
+Re-signing changes the secure timestamp and digest. Never rebuild or re-sign
+to complete a partial release. If the original verified files are unavailable,
+stop and use a new version.
+
+For a fresh manual fallback, run checks and build the extension first. On macOS:
 
 ```bash
 make package-native-all
+make sign-macos
+```
+
+Supply the `arm64` and `x64` digests printed by `make sign-macos` as
+`BBX_SIGNED_ARM64_SHA256` and `BBX_SIGNED_X64_SHA256` respectively in the
+publishing environment. Both publication targets require these values.
+
+```bash
 make publish-release
 make pack-dry-run
 make pack
@@ -106,7 +174,7 @@ make publish-npm ARGS=--provenance
 
 Authenticate `gh` with permission to create releases in `koltyakov/browser-bridge`. The release tag must already exist remotely. `make package-npm` packs only the launcher and does not build or publish native assets. `make publish-npm` selects the resolved version's tarball; override it with `TARBALL=path` if needed.
 
-The tag workflow publishes npm through trusted publishing with OIDC. The package job uses the `release` environment and `contents: write` for GitHub assets. A dependent npm job downloads that run's tarball and uses `id-token: write` without an environment, preserving the npm publisher's OIDC identity. The workflow retains the npm tarball and extension ZIP as artifacts.
+The tag workflow publishes npm through trusted publishing with OIDC. Only the `publish` job uses the `release` environment and `contents: write` for GitHub assets. A dependent npm job downloads that run's tarball and uses `id-token: write` without an environment, preserving the npm publisher's OIDC identity. The workflow retains the npm tarball and extension ZIP as artifacts.
 
 Trusted publishing requires npm CLI `11.5.1+`. The release workflow upgrades npm explicitly before running `npm publish`; if publish fails with `E404` or authentication issues, verify the workflow still prints an npm version at or above that threshold.
 
@@ -116,8 +184,8 @@ Native binaries are distributed through versioned GitHub releases. The npm
 launcher selects a stable release, verifies its size and SHA-256 checksum, and
 runs the executable self-test before installation.
 
-Release publishing does not require signing keys, a separate metadata release,
-or a renewal job. Standard binaries discover stable versioned GitHub releases
+Apple signing credentials are confined to macOS signing. The updater does not
+require a separate metadata release or renewal job. Standard binaries discover stable versioned GitHub releases
 directly and verify each native asset against that version's `checksums.txt`.
 Publish the complete native asset set and checksums before exposing a release
 as public. Existing versioned assets remain immutable.

@@ -23,6 +23,14 @@ function gh(args) {
 
 const resolved = resolveVersion({ root });
 const manifest = await prepareNpm();
+// The signing job supplies the digests separately from the downloaded files.
+// Never publish a locally rebuilt or substituted Darwin binary.
+for (const arch of ['arm64', 'x64']) {
+  const key = `BBX_SIGNED_${arch.toUpperCase()}_SHA256`;
+  const artifact = manifest.artifacts[`darwin-${arch}`];
+  if (artifact.sha256 !== process.env[key])
+    throw new Error(`Missing or mismatched notarized digest for ${artifact.asset} (${key})`);
+}
 const checksumBytes = Buffer.from(
   Object.values(manifest.artifacts)
     .map((artifact) => `${artifact.sha256}  ${artifact.asset}\n`)
@@ -120,6 +128,7 @@ if (view.status !== 0) {
     '--repo',
     repository,
     '--verify-tag',
+    '--draft',
     '--title',
     tag,
     '--generate-notes',

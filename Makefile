@@ -35,7 +35,7 @@ endif
 	vet-go coverage coverage-review coverage-check coverage-go coverage-go-check generate-protocol check-protocol \
 	generate-readability check-readability \
 	check-release-version check check-extension-zip package-extension package-native \
-	package-native-all package-npm pack pack-dry-run release-check prepublish-check \
+	package-native-all check-macos-signing sign-macos package-npm pack pack-dry-run release-check prepublish-check \
 	publish-native publish-release publish-npm fixture-browser fixture-interaction bench-interaction bench-comparative bench-perform-choices bench-iframe-wait bench-snapshots \
 	run status daemon install-manifest install sync-version bench-runtime bench-npm-launch test-visual-live test-inspection-live test-mcp-live test-workflows-live test-chaos-live test-arc-live test-input-live test-full-chain-live test-sourcemaps-live
 
@@ -189,6 +189,12 @@ package-native: generate-protocol ## Build a size-checked native release binary;
 
 package-native-all: generate-protocol ## Build all six size-checked native release targets
 	"$(NODE)" scripts/build-native.mjs --all
+
+check-macos-signing: ## Sign disposable copies and authenticate to Apple without submitting binaries
+	bash scripts/sign-macos.sh check
+
+sign-macos: ## Sign and notarize both existing Darwin binaries before native publication
+	bash scripts/sign-macos.sh notarize
 
 pack: ## Pack the npm launcher independently of native builds
 	$(NPM) pack

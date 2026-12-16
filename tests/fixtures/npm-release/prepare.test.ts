@@ -259,8 +259,8 @@ switch (args[1]) {
     process.stdout.write(JSON.stringify(release));
     break;
   case 'create':
-    if (release || !args.includes('--verify-tag')) process.exit(1);
-    release = { tagName: args[2], isDraft: false, assets: [] };
+    if (release || !args.includes('--verify-tag') || !args.includes('--draft')) process.exit(1);
+    release = { tagName: args[2], isDraft: true, assets: [] };
     fs.writeFileSync(statePath, JSON.stringify(release));
     break;
   case 'upload': {
@@ -311,6 +311,20 @@ switch (args[1]) {
         .split('\n')
         .filter(Boolean)
         .map((line) => JSON.parse(line));
+    // Signing outputs travel separately from the binaries. A missing output
+    // or substitution must fail before checksums or a GitHub draft exist.
+    const signed = (asset: string) =>
+      createHash('sha256').update(`binary fixture: ${asset}`).digest('hex');
+    delete env.BBX_SIGNED_ARM64_SHA256;
+    env.BBX_SIGNED_X64_SHA256 = '0'.repeat(64);
+    assert.match(publish().stderr, /Missing or mismatched notarized digest for bbx-darwin-arm64/);
+    env.BBX_SIGNED_ARM64_SHA256 = signed('bbx-darwin-arm64');
+    assert.match(publish().stderr, /Missing or mismatched notarized digest for bbx-darwin-x64/);
+    await assert.rejects(fs.access(path.join(directory, 'calls.jsonl')), { code: 'ENOENT' });
+    await assert.rejects(fs.access(path.join(directory, 'dist/cli/checksums.txt')), {
+      code: 'ENOENT',
+    });
+    env.BBX_SIGNED_X64_SHA256 = signed('bbx-darwin-x64');
     const first = publish();
     assert.equal(first.status, 0, first.stderr);
     assert.equal((await calls()).filter((args) => args[1] === 'create').length, 1);

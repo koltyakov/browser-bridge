@@ -12,12 +12,38 @@ test('release publishing requires only versioned assets and npm, not separate fe
   assert.doesNotMatch(workflow, /update[-_]feed|initialize_feed|RELEASE_SIGNING|RELEASE_FEED/);
   const tests = workflow.indexOf('run: make test-js\n');
   const build = workflow.indexOf('run: make package-native-all\n');
+  const sign = workflow.indexOf('run: make "$SIGN_TARGET"');
   const publish = workflow.indexOf('run: make publish-release\n');
   const pack = workflow.indexOf('run: make pack\n');
-  assert(tests > 0 && tests < build && build < publish && publish < pack);
+  assert(tests > 0 && tests < build && build < sign && sign < publish && publish < pack);
   assert.match(workflow, /run: make publish-npm/);
   assert.match(workflow, /id-token: write/);
   assert.doesNotMatch(workflow, /--clobber/);
+});
+
+test('manual signing rehearsals require a v tag and cannot publish GitHub or npm assets', async () => {
+  const workflow = await fs.readFile(
+    new URL('../../../.github/workflows/release.yml', import.meta.url),
+    'utf8'
+  );
+  assert.match(workflow, /tags:\s+- 'v\*'\s+- '!v\*-rehearsal'/);
+  assert.match(workflow, /notarize:[\s\S]*?type: boolean\s+default: false/);
+  const jobs = workflow.split(/^  (?=\w+:$)/m).filter((job) => job.includes('runs-on:'));
+  const signing = jobs.find((job) => job.startsWith('macos:'))!;
+  assert.match(signing, /startsWith\(github.ref, 'refs\/tags\/v'\)/);
+  assert.match(signing, /environment: macos-signing/);
+  assert.match(signing, /github.event_name == 'push' \|\| inputs.notarize/);
+  assert.doesNotMatch(signing, /contents: write|id-token: write|make publish/);
+  for (const step of signing
+    .split(/^      - /m)
+    .filter((s) => s.includes('actions/upload-artifact')))
+    assert.match(step, /if: github.event_name == 'push'/);
+  for (const job of jobs.filter((job) => job !== signing)) {
+    assert.match(job, /^.+:\s+(?:needs: .+\s+)?if: github.event_name == 'push'/);
+    assert.doesNotMatch(job, /secrets\.APPLE_/);
+  }
+  assert.match(workflow, /publish:\s+needs: \[package, macos\]/);
+  assert.match(workflow, /npm:\s+needs: publish/);
 });
 
 test('normal build and Make targets do not configure a metadata feed or signing keys', async () => {

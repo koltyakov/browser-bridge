@@ -4,7 +4,14 @@ on:
   push:
     tags:
       - 'v*'
+      - '!v*-rehearsal'
+  # Manual runs are always non-publishing, even on a real release tag.
   workflow_dispatch:
+    inputs:
+      notarize:
+        description: Submit both binaries to Apple and verify tickets (otherwise only sign and authenticate)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,11 +22,8 @@ concurrency:
 
 jobs:
   package:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      contents: write
-    concurrency: native-release-publishing
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -36,7 +40,7 @@ jobs:
       - name: Setup Node.js 22
         uses: actions/setup-node@v7
         with:
-          node-version: 22.23.4
+          node-version: 22.24.0
           cache: npm
           registry-url: https://registry.npmjs.org
 
@@ -94,10 +98,119 @@ jobs:
       - name: Pack dry-run
         run: make pack-dry-run
 
+      - name: Stage macOS signing inputs
+        uses: actions/upload-artifact@v7
+        with:
+          name: darwin-inputs
+          path: dist/cli/bbx-darwin-*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Stage the remaining release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: |
+            dist/cli/bbx-linux-*
+            dist/cli/bbx-windows-*.exe
+            dist/browser-bridge-extension-v*.zip
+          if-no-files-found: error
+
+  macos:
+    needs: package
+    # A dispatch skips package and builds in this job, with no artifact uploads.
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      (needs.package.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && needs.package.result == 'skipped'))
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 60
+    outputs:
+      arm64: ${{ steps.sign.outputs.arm64 }}
+      x64: ${{ steps.sign.outputs.x64 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.24.0
+      - uses: actions/download-artifact@v8
+        if: github.event_name == 'push'
+        with:
+          name: darwin-inputs
+          path: dist/cli
+
+      - uses: actions/setup-go@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build rehearsal binaries from this tag
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          # Only the rehearsal build sees the suffix-free numeric version.
+          export RELEASE_TAG="${GITHUB_REF_NAME%-rehearsal}"
+          unset GITHUB_REF GITHUB_REF_NAME GITHUB_REF_TYPE
+          make deps
+          make package-native TARGET=darwin-amd64
+          make package-native TARGET=darwin-arm64
+
+      - name: Sign both architectures and verify with Apple
+        id: sign
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ vars.APPLE_API_ISSUER_ID }}
+          SIGN_TARGET: ${{ (github.event_name == 'push' || inputs.notarize) && 'sign-macos' || 'check-macos-signing' }}
+        run: make "$SIGN_TARGET"
+
+      - name: Retain the exact notarized bytes for publication and retries
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: notarized-darwin
+          path: |
+            dist/cli/bbx-darwin-arm64
+            dist/cli/bbx-darwin-x64
+          if-no-files-found: error
+
+  publish:
+    needs: [package, macos]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    concurrency: native-release-publishing
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.24.0
+      - run: make sync-version
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: notarized-darwin
+          path: dist/cli
+
       - name: Verify assets and publish or resume the GitHub release
         run: make publish-release
         env:
           GH_TOKEN: ${{ github.token }}
+          BBX_SIGNED_ARM64_SHA256: ${{ needs.macos.outputs.arm64 }}
+          BBX_SIGNED_X64_SHA256: ${{ needs.macos.outputs.x64 }}
 
       - name: Create npm tarball
         run: make pack
@@ -117,7 +230,8 @@ jobs:
           if-no-files-found: error
 
   npm:
-    needs: package
+    needs: publish
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -129,7 +243,7 @@ jobs:
       - name: Setup Node.js 22
         uses: actions/setup-node@v7
         with:
-          node-version: 22.23.4
+          node-version: 22.24.0
           registry-url: https://registry.npmjs.org
 
       - name: Upgrade npm for trusted publishing
@@ -139,7 +253,7 @@ jobs:
         run: make sync-version
 
       - name: Download this run's npm tarball
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: npm-package-${{ github.ref_name }}
 
