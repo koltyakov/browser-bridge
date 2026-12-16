@@ -451,7 +451,7 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
 
     assert.match(
       document.querySelector('#native-setup .control-detail')?.textContent ?? '',
-      /Install the Browser Bridge CLI and local daemon to connect this extension\./
+      /Run this command in Terminal/
     );
     assert.match(
       document.getElementById('native-setup')?.textContent ?? '',
@@ -476,7 +476,9 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
         clipboardWrites.push(text);
       },
     });
-    standaloneCommand?.click();
+    const nativeCopy = document.querySelector<HTMLButtonElement>('[data-copy="setup-native-cmd"]');
+    assert.ok(nativeCopy && !nativeCopy.hidden);
+    nativeCopy.click();
     await flushMicrotasks();
     assert.deepEqual(clipboardWrites, [standaloneCommand?.textContent]);
     t.mock.timers.tick(1500);
@@ -584,11 +586,12 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
       ['setup-native-cmd', 'setup-npm-cmd', 'setup-agent-prompt', 'setup-install-cmd']
     );
     assert.doesNotMatch(document.getElementById('native-setup')?.textContent ?? '', /Manual setup/);
-    assert.match(document.getElementById('native-setup')?.textContent ?? '', /Install with npm/);
-    assert.match(
-      document.getElementById('native-setup')?.textContent ?? '',
-      /If the CLI is installed and you still see this screen, initialize the browser connection:/
-    );
+    assert.equal(npmTab.textContent, 'npm');
+    const recovery = document.getElementById('setup-recovery');
+    assert.equal(recovery?.hidden, true);
+    document.getElementById('setup-recover')?.click();
+    assert.equal(recovery?.hidden, false);
+    assert.equal(document.getElementById('setup-install')?.hidden, true);
     assert.doesNotMatch(
       document.getElementById('native-setup')?.textContent ?? '',
       /npm wrapper|Requires Node\.js 20\+/
@@ -597,10 +600,6 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
     assert.equal(
       document.getElementById('native-indicator')?.closest('#native-setup'),
       document.getElementById('native-setup')
-    );
-    assert.equal(
-      document.querySelector('.native-setup-heading .status-dot')?.id,
-      'native-indicator'
     );
 
     assert.deepEqual(intervalCalls, [{ delay: 5_000 }]);
@@ -617,6 +616,9 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
       installationCopied: true,
     });
     t.mock.timers.tick(1500);
+    document.getElementById('setup-back')?.click();
+    assert.equal(recovery?.hidden, true);
+    assert.equal(document.getElementById('setup-install')?.hidden, false);
     const copiedMessages = portPair.left.postedMessages.length;
     Reflect.set(navigator, 'clipboard', {
       async writeText() {
@@ -639,9 +641,9 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
     assert.equal(button.textContent, 'Enable window access');
     assert.equal(button.dataset.enabled, 'false');
     assert.equal(button.disabled, false);
-    assert.equal(
-      document.getElementById('agent-status-detail')?.textContent,
-      'Allow agents to inspect and interact with the tabs.'
+    assert.match(
+      document.getElementById('agent-status-detail')?.textContent ?? '',
+      /until you disable it, close the window or restart your browser/
     );
     const disclosure = document.getElementById('agent-disclosure');
     assert.ok(disclosure instanceof HTMLElement);
@@ -658,10 +660,7 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
     assert.equal(document.getElementById('native-loading')?.hidden, false);
     t.mock.timers.tick(12000);
     assert.equal(document.getElementById('native-setup')?.hidden, false);
-    assert.match(
-      document.getElementById('native-setup')?.textContent ?? '',
-      /Checking for the local daemon automatically/
-    );
+    assert.equal(recovery?.hidden, false, 'connection loss opens registration recovery');
     document.getElementById('setup-native-retry')?.click();
     assert.deepEqual(portPair.left.postedMessages.at(-1), { type: 'native.retry' });
     portPair.left.dispatchMessage({ type: 'native.status', connected: true });
@@ -747,7 +746,12 @@ test('compact help uses remaining height and dismisses without adding activity c
     document.body.dispatchEvent(new window.Event('click', { bubbles: true }));
     assert.equal(examples.open, true, 'outside clicks do not collapse tall-panel help');
     compact = true;
+    window.dispatchEvent(new window.Event('resize'));
     assert.equal(examples.open, true, 'resizing does not discard an open help section');
+    const options = document.getElementById('access-options') as HTMLDetailsElement;
+    options.open = true;
+    window.dispatchEvent(new window.Event('resize'));
+    assert.equal(examples.open, false, 'compact help must not cover access settings');
     assert.equal(document.querySelector('.activity-card button'), null);
     assert.equal(document.querySelector('.activity-method')?.textContent, 'health.ping');
     assert.equal(
@@ -796,10 +800,7 @@ test('access options show defaults, update settings and enable only this tab', a
     const offDomain = document.getElementById('allow-off-domain-navigation') as HTMLInputElement;
     const sensitive = document.getElementById('allow-response-body-reads') as HTMLInputElement;
     assert.equal(options.previousElementSibling?.id, 'bridge-toggle');
-    assert.equal(
-      document.getElementById('enable-tab-access')?.textContent,
-      'Enable this tab access (only)'
-    );
+    assert.equal(document.getElementById('enable-tab-access')?.textContent, 'Enable tab access');
     assert.equal(options.querySelectorAll('svg circle[cy="9"]').length, 3);
     assert.equal(create.checked, true);
     assert.equal(limit.parentElement?.hidden, false);
@@ -966,7 +967,7 @@ test('other enabled windows counter shows safe details and closes when access di
     const otherEnabledWindows = [
       {
         extensionId: 'edge',
-        browserName: 'Edge',
+        browserName: 'edge',
         profileLabel: 'Work',
         canControl: true,
         window: { windowId: 7, title, enabledAt: 1 },
@@ -1050,7 +1051,7 @@ test('other enabled windows counter shows safe details and closes when access di
       ok: false,
       error: '1 window could not be disabled',
     });
-    assert.equal(disableAll.textContent, 'Disable all');
+    assert.equal(disableAll.textContent, 'Disable others');
     assert.equal(disableAll.disabled, false);
     assert.equal(error.textContent, '1 window could not be disabled');
     assert.equal(details.querySelector('[title]'), null, 'new controls must not add tooltips');
@@ -1062,7 +1063,7 @@ test('other enabled windows counter shows safe details and closes when access di
           { extensionId: 'local', browserName: null, profileLabel: null, window: null },
           {
             extensionId: 'legacy',
-            browserName: null,
+            browserName: 'unknown',
             profileLabel: null,
             window: { windowId: 8, title: '', enabledAt: 1 },
           },
@@ -1499,8 +1500,8 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
     portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '1.1.9'));
     assert.equal(mismatchBanner.hidden, false, 'an older minor gets an advisory');
     assert.equal(mismatchBanner.getAttribute('role'), 'status');
-    assert.match(mismatchMessage.textContent ?? '', /major versions match.*keep working/);
-    assert.match(mismatchMessage.textContent ?? '', /native installer script/);
+    assert.match(mismatchMessage.textContent ?? '', /works with extension/);
+    assert.match(mismatchMessage.textContent ?? '', /native installer/);
     assert.doesNotMatch(mismatchMessage.textContent ?? '', /bbx update/);
     assert.equal(document.getElementById('installation-section')?.hidden, false);
     portPair.left.dispatchMessage(
@@ -1651,14 +1652,11 @@ test('sidepanel UI groups consecutive pings with a light counter and combined to
   assert.match(css, /\.activity-repeat-count\s*\{[^}]*font-weight:\s*400/u);
 });
 
-test('native connection spinner stays animated with reduced motion', async () => {
+test('connection progress has a static reduced-motion state', async () => {
   const css = await readFile(extensionFile('ui/ui.css'), 'utf8');
-  const rules = [...css.matchAll(/\.native-loading-spinner\s*\{([^}]*)\}/gu)];
-  assert.equal(rules.length, 1, 'the spinner must not have a reduced-motion override');
-  assert.match(rules[0][1], /animation:\s*native-loading-spin\s+0\.8s\s+linear\s+infinite/u);
   assert.match(
     css,
-    /@keyframes native-loading-spin\s*\{\s*to\s*\{\s*transform:\s*rotate\(360deg\)/u
+    /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.native-signal\s*\{[^}]*animation:/u
   );
 });
 
@@ -1714,7 +1712,7 @@ test('sidepanel clears activity only from this view and keeps new events visible
     log.scrollTop = 100;
     clear.click();
     assert.equal(log.querySelectorAll('.activity-card').length, 0);
-    assert.equal(log.textContent, 'No recent agent actions.');
+    assert.match(log.textContent ?? '', /^No recent agent actions\./);
     assert.equal(log.scrollTop, 0);
     assert.equal(clear.disabled, true);
     assert.equal(clear.hidden, true);
@@ -2221,9 +2219,30 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     assert.ok(contextMenu instanceof HTMLElement);
 
     portPairs[0].left.dispatchMessage(
-      createSidepanelStateSync(false, createUnconfiguredSetupStatus())
+      createSidepanelStateSync(false, null, null, [], { setupStatusPending: true })
     );
-    assert.equal(installationSection.open, true);
+    assert.equal(document.getElementById('native-loading')?.hidden, false);
+    assert.equal(document.getElementById('control-section')?.hidden, true);
+    const unconfigured = createUnconfiguredSetupStatus();
+    unconfigured.mcpClients.unshift({
+      ...unconfigured.mcpClients[0],
+      key: 'codex',
+      label: 'Codex',
+      detected: false,
+    });
+    portPairs[0].left.dispatchMessage(createSidepanelStateSync(false, unconfigured));
+    const chooser = document.getElementById('agent-setup');
+    assert.equal(chooser?.hidden, false);
+    const targets = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('#setup-clients button')].map(
+        (item) => item.dataset.target
+      );
+    assert.deepEqual(targets(), ['cursor']);
+    const all = document.getElementById('setup-all-clients') as HTMLInputElement;
+    all.checked = true;
+    all.dispatchEvent(new window.Event('change'));
+    assert.deepEqual(targets(), ['codex', 'cursor']);
+    assert.equal(installationSection.hidden, true);
     assert.equal(examplesSection.open, false);
     assert.equal(
       intervalCalls.some((call) => call.delay === 15_000),
@@ -2231,6 +2250,42 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     );
     assert.deepEqual(portPairs[0].left.postedMessages.at(-1), { type: 'setup.status.refresh' });
 
+    document.getElementById('agent-back')?.click();
+    assert.equal(chooser?.hidden, true);
+    assert.equal(document.getElementById('native-setup')?.hidden, false);
+    document.getElementById('setup-native-retry')?.click();
+    assert.equal(chooser?.hidden, false);
+    chooser?.querySelector<HTMLButtonElement>('[data-kind="skill"]')?.click();
+    const install = document.querySelector<HTMLButtonElement>('#setup-clients button');
+    assert.ok(install);
+    install.click();
+    assert.deepEqual(portPairs[0].left.postedMessages.at(-1), {
+      type: 'setup.install',
+      action: 'install',
+      kind: 'skill',
+      target: 'cursor',
+    });
+    const failed = createSidepanelStateSync(
+      false,
+      createUnconfiguredSetupStatus(),
+      null,
+      [createActionLogEntry('attempt', 'Host setup: Skills', 100)],
+      { setupInstallError: 'Read-only directory' }
+    );
+    portPairs[0].left.dispatchMessage(failed);
+    assert.equal(chooser?.hidden, false);
+    assert.match(chooser?.textContent ?? '', /Read-only directory/);
+    assert.equal(
+      document.querySelector<HTMLButtonElement>('#setup-clients button')?.disabled,
+      false
+    );
+    portPairs[0].left.dispatchMessage(createSidepanelStateSync(false, createRichSetupStatus()));
+    assert.equal(chooser?.hidden, true);
+    assert.equal(installationSection.hidden, false);
+    assert.equal(button.dataset.enabled, 'false');
+    assert.ok(
+      !portPairs[0].left.postedMessages.some((message) => message.type === 'scope.set_enabled')
+    );
     setupInstallCmd.click();
     await flushMicrotasks();
     assert.equal(clipboardWrites.at(-1), 'bbx install');
@@ -2238,6 +2293,7 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     runNextTimeout(1500);
     assert.equal(setupInstallCmd.classList.contains('copied'), false);
 
+    installationSection.open = true;
     examplesSection.open = true;
     installationSection.dispatchEvent(new Event('toggle'));
     assert.equal(examplesSection.open, false);

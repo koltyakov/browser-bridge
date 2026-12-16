@@ -101,7 +101,7 @@ test('native identity advertises store-update checks only when enabled and avail
   assert.equal(messages.at(-1)?.extensionUpdateChecks, undefined);
 });
 
-test('native identity waits for Brave detection and never advertises it as Chrome', async () => {
+test('native identity waits for Brave and uses brand hints before falling back to unknown', async () => {
   const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   let resolveBrave: (value: boolean) => void = () => {};
   const brave = {
@@ -111,9 +111,10 @@ test('native identity waits for Brave detection and never advertises it as Chrom
       });
     },
   };
+  const userAgent = 'Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36';
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
-    value: { userAgent: 'Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36', brave },
+    value: { userAgent, brave, userAgentData: { brands: [{ brand: 'Google Chrome' }] } },
   });
   try {
     const messages: unknown[] = [];
@@ -141,13 +142,20 @@ test('native identity waits for Brave detection and never advertises it as Chrom
       windowActions: true,
       mutationScheduling: true,
     });
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { userAgent: 'Mozilla/5.0 Chrome/157.0.0.0 Safari/537.36' },
-    });
-    sendIdentity(port, chromeObj);
-    await flushAsyncWork();
-    assert.equal((messages.at(-1) as { browserName?: string }).browserName, 'chrome');
+    for (const [brand, expected] of [
+      ['Microsoft Edge', 'edge'],
+      ['Google Chrome', 'chrome'],
+      ['Chromium', 'unknown'],
+    ]) {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { userAgent, userAgentData: { brands: [{ brand }] } },
+      });
+      messages.length = 0;
+      sendIdentity(port, chromeObj);
+      await flushAsyncWork();
+      assert.equal(findMessage(messages, 'host.identity')?.browserName, expected);
+    }
   } finally {
     if (priorNavigator) Object.defineProperty(globalThis, 'navigator', priorNavigator);
     else Reflect.deleteProperty(globalThis, 'navigator');

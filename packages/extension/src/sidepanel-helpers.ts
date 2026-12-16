@@ -137,7 +137,6 @@ export type SetupStatusViewState = {
   noteHidden: boolean;
   placeholder: string | null;
   rows: SetupMatrixRow[];
-  autoExpandHostSetup: boolean;
 };
 
 export type SidepanelCurrentTabViewState = {
@@ -145,7 +144,6 @@ export type SidepanelCurrentTabViewState = {
   buttonDisabled: boolean;
   buttonEnabled: boolean;
   attention: boolean;
-  errorMessage: string | null;
 };
 
 export type SidepanelAgentStatusViewState = {
@@ -215,14 +213,14 @@ export function getVersionMismatchView(
     // Patch differences and a newer native host require no binary upgrade.
     if (extensionMinor <= cliMinor) return null;
     const [recommendation, commands] = update.nativeUpdateSupported
-      ? ['Update and restart BBX:', ['bbx update', 'bbx restart']]
+      ? ['To update BBX, run these commands in order:', ['bbx update', 'bbx restart']]
       : update.installCommand
         ? ['Run the native installer script:', [update.installCommand]]
-        : ['Run the native installer script shown in Host Setup.', []];
+        : ['To update BBX, run the native installer from GitHub Releases.', []];
     return {
       key: `${extensionVersion}:${cliVersion}:${update.nativeUpdateSupported ? 'update' : 'installer'}`,
       advisory: true,
-      message: `BBX v${cliVersion} is older than extension v${extensionVersion}. The major versions match, so Browser Bridge can keep working. Updating the BBX binary is recommended. ${recommendation}`,
+      message: `BBX v${cliVersion} works with extension v${extensionVersion}. ${recommendation}`,
       ...(commands.length ? { commands } : {}),
     };
   }
@@ -249,18 +247,9 @@ function getSetupInstallState(setupStatus: SetupStatusInstallState): {
   return { hasConfiguredMcp, hasInstalledCliSkill };
 }
 
-/** Auto-expand Host Setup when the panel opens into a completely unconfigured
-machine: no MCP clients configured and no CLI skill present anywhere. */
-export function shouldAutoExpandHostSetup(setupStatus: SetupStatusInstallState | null): boolean {
-  if (!setupStatus) {
-    return false;
-  }
-
+export function needsAgentSetup(setupStatus: SetupStatusInstallState): boolean {
   const { hasConfiguredMcp, hasInstalledCliSkill } = getSetupInstallState(setupStatus);
-  if (hasConfiguredMcp) {
-    return false;
-  }
-  return !hasInstalledCliSkill;
+  return !hasConfiguredMcp && !hasInstalledCliSkill;
 }
 
 /** Pick which prompt-example set to show in the side panel.
@@ -289,12 +278,26 @@ export function getPromptExamplesMode(
 export function getActivitySourceTag(
   source: string | null | undefined,
   mcpEra: string | null | undefined
-): '' | 'CLI' | 'MCP' | 'MCP Legacy' | 'MCP Modern' {
-  if (source === 'cli') return 'CLI';
-  if (source !== 'mcp') return '';
-  if (mcpEra === 'legacy') return 'MCP Legacy';
-  if (mcpEra === 'modern') return 'MCP Modern';
-  return 'MCP';
+): string {
+  const pills = getActivitySourcePills(source, mcpEra);
+  return [pills.source, pills.version].filter(Boolean).join(' ');
+}
+
+/** Window grants are not limited to the requesting page. */
+export function getAccessRequestDetail(
+  context: SidepanelCurrentTab['accessRequestContext']
+): string {
+  const source = getActivitySourceTag(context?.source, context?.mcpEra);
+  const agent = source ? `An agent using ${source}` : 'A connected agent';
+  const action = {
+    inspect: 'inspect pages',
+    interact: 'interact with pages',
+    capture: 'capture pages',
+    navigate: 'navigate between pages',
+    debugger: 'use the debugger',
+    general: 'use pages',
+  }[context?.intent ?? 'general'];
+  return `${agent} requested permission to ${action} in this window.`;
 }
 
 /** Split MCP activity metadata into compact source and version pills. */
@@ -339,7 +342,6 @@ export function getSetupStatusView(
       noteHidden: false,
       placeholder: 'Checking detected clients…',
       rows: [],
-      autoExpandHostSetup: false,
     };
   }
 
@@ -351,7 +353,6 @@ export function getSetupStatusView(
       noteHidden: false,
       placeholder: 'No host setup status yet.',
       rows: [],
-      autoExpandHostSetup: false,
     };
   }
 
@@ -364,18 +365,19 @@ export function getSetupStatusView(
 
   const rows = buildSetupMatrixRows(setupStatus);
   return {
-    summaryNote:
-      setupStatus.scope === 'local' ? '* Project installs only' : '* Global installs only',
+    summaryNote: setupStatus.scope === 'local' ? 'Project installs only' : 'Global installs only',
     summaryHidden: false,
     note: noteParts.join(' '),
     noteHidden: noteParts.length === 0,
     placeholder: rows.length ? null : 'No supported clients or agents were detected.',
     rows,
-    autoExpandHostSetup: shouldAutoExpandHostSetup(setupStatus),
   };
 }
 
-export function buildSetupMatrixRows(setupStatus: SetupStatusInstallState): SetupMatrixRow[] {
+export function buildSetupMatrixRows(
+  setupStatus: SetupStatusInstallState,
+  includeUndetected = false
+): SetupMatrixRow[] {
   const rowsByKey: Map<string, SetupMatrixRow> = new Map();
   // The native agent registry owns ordering. Include hidden entries when
   // ranking so a skill-only row keeps its registry position after filtering.
@@ -387,7 +389,7 @@ export function buildSetupMatrixRows(setupStatus: SetupStatusInstallState): Setu
   }
 
   for (const entry of setupStatus.mcpClients) {
-    if (!isMcpClientSetupState(entry) || !shouldRenderMcpClientRow(entry)) {
+    if (!isMcpClientSetupState(entry) || (!includeUndetected && !shouldRenderMcpClientRow(entry))) {
       continue;
     }
     if (!rowsByKey.has(entry.key)) {
@@ -406,7 +408,10 @@ export function buildSetupMatrixRows(setupStatus: SetupStatusInstallState): Setu
   }
 
   for (const entry of setupStatus.skillTargets) {
-    if (!isSkillTargetSetupState(entry) || !shouldRenderSkillTargetRow(entry)) {
+    if (
+      !isSkillTargetSetupState(entry) ||
+      (!includeUndetected && !shouldRenderSkillTargetRow(entry))
+    ) {
       continue;
     }
     if (!rowsByKey.has(entry.key)) {
@@ -631,7 +636,6 @@ export function getSidepanelCurrentTabView(
       buttonDisabled: true,
       buttonEnabled: false,
       attention: false,
-      errorMessage: null,
     };
   }
 
@@ -642,8 +646,6 @@ export function getSidepanelCurrentTabView(
       buttonDisabled: false,
       buttonEnabled: true,
       attention: false,
-      errorMessage:
-        'This page cannot be interacted with. Switch to a normal web page to inspect and interact.',
     };
   }
 
@@ -656,12 +658,12 @@ export function getSidepanelCurrentTabView(
     buttonDisabled: !currentTab.url,
     buttonEnabled: currentTab.enabled,
     attention: currentTab.accessRequested && !currentTab.enabled,
-    errorMessage: null,
   };
 }
 
 export function getSidepanelAgentStatusView(
-  currentTab: SidepanelCurrentTab | null
+  currentTab: SidepanelCurrentTab | null,
+  browserName: string | null = null
 ): SidepanelAgentStatusViewState {
   if (!currentTab) {
     return {
@@ -673,10 +675,9 @@ export function getSidepanelAgentStatusView(
 
   if (currentTab.enabled && currentTab.restricted) {
     return {
-      title: 'Window access enabled',
-      detail:
-        'This page cannot be interacted with. Switch to a normal web page to use Browser Bridge.',
-      disclosureHidden: false,
+      title: currentTab.accessScope === 'tab' ? 'Tab access enabled' : 'Window access enabled',
+      detail: `${browserName ?? 'Your browser'} blocks access to this page. Switch to a regular website to continue.`,
+      disclosureHidden: true,
     };
   }
 
@@ -685,26 +686,23 @@ export function getSidepanelAgentStatusView(
       title: currentTab.accessScope === 'tab' ? 'Tab access enabled' : 'Window access enabled',
       detail:
         currentTab.accessScope === 'tab'
-          ? 'Agents can access this tab and tabs they create.'
+          ? 'Agents can access this tab, tabs opened from it and tabs they create.'
           : 'Agents can access every tab in this window.',
       disclosureHidden: true,
     };
   }
 
   if (currentTab.accessRequested) {
-    const context = currentTab.accessRequestContext;
-    const source = getActivitySourceTag(context?.source, context?.mcpEra) || 'A connected agent';
-    const intent = context?.intent === 'general' || !context?.intent ? 'use' : context.intent;
     return {
       title: 'Window access requested',
-      detail: `${source} requested access to ${intent} pages in this browser window.`,
+      detail: getAccessRequestDetail(currentTab.accessRequestContext),
       disclosureHidden: false,
     };
   }
 
   return {
-    title: 'Window access',
-    detail: 'Allow agents to inspect and interact with the tabs.',
+    title: 'Window access off',
+    detail: `Enabling access lets agents inspect and interact with every supported tab in this window. Access stays on until you disable it, close the window or restart ${browserName ?? 'your browser'}.`,
     disclosureHidden: true,
   };
 }

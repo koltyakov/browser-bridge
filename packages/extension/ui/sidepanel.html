@@ -34,7 +34,7 @@
               <div class="other-windows-heading">
                 <div class="eyebrow">Other enabled windows</div>
                 <button id="other-windows-disable" class="other-windows-disable" type="button"
-                  aria-label="Disable access in all other enabled windows">Disable all</button>
+                  aria-label="Disable access in all other enabled windows">Disable others</button>
               </div>
               <ul id="other-windows-list" class="other-windows-list"></ul>
               <p id="other-windows-error" class="other-windows-error" role="alert" hidden></p>
@@ -42,20 +42,12 @@
           </details>
         </div>
         <p id="agent-status-detail" class="control-detail">
-          Allow agents to inspect and interact with the tabs.
+          Enable access to let agents inspect and interact with every supported tab in this window.
         </p>
         <p id="agent-disclosure" class="control-detail control-disclosure" hidden>
-          Enabling access allows the connected agent to inspect and interact with scriptable pages in every tab in
-          this window until access is disabled or the browser session ends.
+          The agent can inspect and interact with supported pages in <strong>every tab in this window</strong>.
+          Access stays on until you disable it, close the window or restart <span data-browser-name>your browser</span>.
         </p>
-        <div class="control-links">
-          <a class="setup-link" href="https://github.com/koltyakov/browser-bridge" target="_blank"
-            rel="noopener noreferrer">GitHub ↗</a>
-          <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/PRIVACY.md" target="_blank"
-            rel="noopener noreferrer">Privacy policy ↗</a>
-          <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/RESPONSIBLE_USE.md"
-            target="_blank" rel="noopener noreferrer">Responsible use ↗</a>
-        </div>
       </div>
       <div class="access-actions">
         <button id="bridge-toggle" class="power-button" type="button">Enable window access</button>
@@ -68,7 +60,8 @@
             </svg>
           </summary>
           <div class="access-options-dropdown">
-            <button id="enable-tab-access" class="access-tab-button" type="button">Enable this tab access (only)</button>
+            <button id="enable-tab-access" class="access-tab-button" type="button">Enable tab access</button>
+            <p class="access-tab-hint">Includes this tab, tabs opened from it and tabs the agent creates. Access ends when you disable it, close the original tab or restart <span data-browser-name>your browser</span>.</p>
             <div id="access-settings-heading" class="access-settings-heading">Settings</div>
             <div role="group" aria-labelledby="access-settings-heading">
               <label class="access-setting" title="Let agents open new tabs in the window where you enabled access."><input id="allow-creating-tabs" type="checkbox" checked> Allow creating new tabs</label>
@@ -82,6 +75,14 @@
             </div>
           </div>
         </details>
+      </div>
+      <div class="control-links">
+        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge" target="_blank"
+          rel="noopener noreferrer">GitHub ↗</a>
+        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/PRIVACY.md" target="_blank"
+          rel="noopener noreferrer">Privacy policy ↗</a>
+        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/RESPONSIBLE_USE.md"
+          target="_blank" rel="noopener noreferrer">Responsible use ↗</a>
       </div>
     </section>
     <details id="agent-tab-row" class="card agent-tabs-card" hidden>
@@ -109,8 +110,8 @@
           <p id="setup-status-note" class="muted setup-status-note">Checking agent connections…</p>
           <div id="setup-status-matrix" class="setup-status-matrix-wrap"></div>
           <p class="setup-status-guidance">
-            Use MCP by default. Install the CLI only if MCP doesn't work in your workflow.
-            Restart the agent if Browser Bridge doesn't appear after installing.
+            <strong>Start with MCP.</strong> Use the CLI skill if MCP doesn't work for you.<br>
+            Restart your agent if Browser Bridge doesn't appear.
             <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/docs/mcp-vs-cli.md"
               target="_blank" rel="noopener noreferrer">Details ↗</a>
           </p>
@@ -130,52 +131,113 @@
       </details>
     </div>
     <section id="native-loading" class="card native-loading" role="status" aria-live="polite">
-      <span class="native-loading-spinner" aria-hidden="true"></span>
-      <span>Connecting to the local daemon…</span>
+      <svg viewBox="0 0 268 102" fill="none" aria-hidden="true">
+        <g fill="var(--signal-wash)">
+          <circle cx="51" cy="53" r="38"/><circle cx="217" cy="53" r="38"/>
+        </g>
+        <path d="M15 26h7m-3.5-3.5v7M250 77h6m-3-3v6M174 18h6m-3-3v6M91 80h5m-2.5-2.5v5"
+          stroke="#d49151" stroke-width="1.4" stroke-linecap="round"/>
+        <g stroke="var(--signal-outline)" stroke-width="1.7" stroke-linejoin="round">
+          <rect x="22" y="31" width="58" height="45" rx="6" fill="var(--panel)"/>
+          <path d="M22 41V37Q22 31 28 31H74Q80 31 80 37V41Z" fill="#ffd59c"/>
+          <rect x="188" y="31" width="58" height="45" rx="6" fill="#343237"/>
+        </g>
+        <path d="M29 36h.1m4.9 0h.1m4.9 0h.1" stroke="#684031" stroke-linecap="round" stroke-width="2.3"/>
+        <image href="../assets/icon-48.png" x="40" y="47" width="22" height="22"/>
+        <path d="m202 46 9 8-9 8m15 0h12" stroke="#ffd59c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M81 54C110 54 109 34 134 34S160 54 187 54" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2 5"/>
+        <g class="native-signal" fill="var(--accent)">
+          <circle r="9" opacity=".16"/><circle r="5" stroke="var(--panel)" stroke-width="1.5"/>
+        </g>
+      </svg>
+      <strong>Connecting to BBX…</strong>
+      <p><span data-browser-name>Your browser</span> is checking for the local bridge.</p>
     </section>
-    <section id="native-setup" class="card" hidden>
-      <div class="control-heading native-setup-heading">
-        <div class="eyebrow">Not connected</div>
-        <span id="native-indicator" class="status-dot header-status-indicator" title="Connecting to native host…"></span>
-      </div>
-      <p class="control-detail">
-        Install the Browser Bridge CLI and local daemon to connect this extension.
-      </p>
-      <div class="setup-steps">
+    <section id="native-setup" class="onboarding" hidden>
+      <span id="native-indicator" class="visually-hidden" role="status"></span>
+      <div id="setup-install" class="setup-page">
+        <img class="setup-flight" src="../assets/onboarding-flight.svg" width="470" height="164" alt="">
+        <div class="setup-progress">
+          <span>1 of 2 / Install</span>
+          <button id="setup-recover" type="button" class="setup-text-button">Already installed?</button>
+        </div>
+        <h1>Set up Browser Bridge</h1>
+        <p class="control-detail" id="setup-intro">This extension needs BBX to connect to your coding agent. Choose an installation method.</p>
+        <div class="card setup-steps">
         <div class="setup-install-tabs" role="tablist" aria-label="Installation method">
           <button id="setup-native-tab" class="setup-install-tab" type="button" role="tab"
             aria-selected="true" aria-controls="setup-native-panel" tabindex="0">Standalone</button>
           <button id="setup-npm-tab" class="setup-install-tab" type="button" role="tab"
-            aria-selected="false" aria-controls="setup-npm-panel" tabindex="-1">Install with npm</button>
+            aria-selected="false" aria-controls="setup-npm-panel" tabindex="-1">npm</button>
           <button id="setup-agent-tab" class="setup-install-tab" type="button" role="tab"
-            aria-selected="false" aria-controls="setup-agent-panel" tabindex="-1">Install with agent</button>
+            aria-selected="false" aria-controls="setup-agent-panel" tabindex="-1">Via agent</button>
         </div>
         <div id="setup-native-panel" class="setup-install-panel" role="tabpanel" aria-labelledby="setup-native-tab" tabindex="0">
-          <span id="setup-native-hint" class="setup-step-hint" hidden></span>
+          <strong id="setup-native-hint" hidden></strong>
           <code id="setup-native-cmd" class="setup-cmd setup-native-cmd" title="Click to copy the install command" hidden></code>
-          <span id="setup-native-path-hint" class="setup-step-hint" hidden>Keep ~/.local/bin on your PATH for future terminals.</span>
-          <div class="setup-download-links">
+          <button type="button" class="setup-copy" data-copy="setup-native-cmd" hidden>Copy command</button>
+          <div class="setup-step-hint">
+            <span id="setup-native-path-hint" hidden></span>
             <a id="setup-releases-link" class="setup-link" href="https://github.com/koltyakov/browser-bridge/releases/latest"
-              target="_blank" rel="noopener noreferrer">GitHub Releases ↗</a>
+              target="_blank" rel="noopener noreferrer">Manual download ↗</a>
           </div>
         </div>
         <div id="setup-npm-panel" class="setup-install-panel" role="tabpanel" aria-labelledby="setup-npm-tab" tabindex="0" hidden>
+          <strong>Terminal · Node.js 20 or later</strong>
           <code id="setup-npm-cmd" class="setup-cmd">npm install -g @browserbridge/bbx</code>
+          <button type="button" class="setup-copy" data-copy="setup-npm-cmd">Copy command</button>
         </div>
         <div id="setup-agent-panel" class="setup-install-panel" role="tabpanel" aria-labelledby="setup-agent-tab" tabindex="0" hidden>
-          <span class="setup-step-hint">Copy this prompt into an agent that can run commands on this computer.</span>
-          <button id="setup-agent-prompt" class="setup-cmd setup-agent-prompt" type="button"
-            aria-label="Copy BBX installation prompt" title="Click to copy the installation prompt"></button>
+          <strong>Use an agent on this computer</strong>
+          <details>
+            <summary>Read the setup prompt</summary>
+            <button id="setup-agent-prompt" class="setup-cmd setup-agent-prompt" type="button"
+              aria-label="Copy BBX installation prompt" title="Click to copy the installation prompt"></button>
+          </details>
+          <button type="button" class="setup-copy" data-copy="setup-agent-prompt">Copy setup prompt</button>
           <a class="setup-link" href="https://raw.githubusercontent.com/koltyakov/browser-bridge/main/docs/troubleshooting-skill.md"
             target="_blank" rel="noopener noreferrer">Read the troubleshooting skill ↗</a>
         </div>
-        <span class="setup-step-hint">If the CLI is installed and you still see this screen, initialize the browser connection:</span>
-        <code id="setup-install-cmd" class="setup-cmd">bbx install</code>
-        <div class="setup-connection-check">
-          <span class="setup-step-hint">Checking for the local daemon automatically.</span>
-          <button id="setup-native-retry" class="setup-retry-button" type="button">Check connection</button>
+        </div>
+        <p class="setup-step-hint" id="setup-check-hint">Checking for BBX automatically. Once connected, choose your agent.</p>
+      </div>
+      <div id="setup-recovery" class="setup-page" hidden>
+        <div class="setup-progress">
+          <span>1 of 2 / Reconnect</span>
+          <button id="setup-back" type="button" class="setup-text-button">← Back</button>
+        </div>
+        <h1>Reconnect <span data-browser-name>this browser</span> to BBX</h1>
+        <p>If BBX is already installed, register it with this browser again.</p>
+        <div class="card setup-steps">
+          <strong>Run in Terminal</strong>
+          <code id="setup-install-cmd" class="setup-cmd">bbx install</code>
+          <button type="button" class="setup-copy" data-copy="setup-install-cmd">Copy command</button>
         </div>
       </div>
+      <button id="setup-native-retry" class="setup-retry-button" type="button">Check connection</button>
+      <details id="setup-diagnostics" hidden>
+        <summary>Still not connected?</summary>
+        <p>Run <code>bbx doctor</code> to check browser registration and the local daemon. If your terminal can't find <code>bbx</code>, check your PATH or run the installer again.</p>
+      </details>
+    </section>
+    <section id="agent-setup" class="onboarding" hidden>
+      <div class="setup-progress">
+        <span>2 of 2 / Connect</span>
+        <button id="agent-back" type="button" class="setup-text-button">← Back</button>
+      </div>
+      <h1>Connect your agent</h1>
+      <p><span data-browser-name>This browser</span> is connected to BBX. Choose an agent to configure for <span id="agent-setup-scope"></span>.</p>
+      <div class="setup-install-tabs" role="group" aria-label="Connection method">
+        <button class="setup-install-tab" type="button" data-kind="mcp" aria-pressed="true">MCP</button>
+        <button class="setup-install-tab" type="button" data-kind="skill" aria-pressed="false">CLI skill</button>
+      </div>
+      <p class="setup-step-hint">Start with MCP. Use the CLI skill if your agent needs it.</p>
+      <p id="agent-setup-error" role="alert" hidden></p>
+      <div id="setup-clients"></div>
+      <label><input type="checkbox" id="setup-all-clients"> Show all supported agents</label>
+      <button id="agent-skip" type="button" class="setup-text-button">My agent is already connected</button>
+    </section>
+    <footer id="setup-footer" hidden>
       <div class="control-links">
         <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/docs/quickstart.md"
           target="_blank" rel="noopener noreferrer">Setup guide ↗</a>
@@ -184,7 +246,7 @@
         <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/RESPONSIBLE_USE.md"
           target="_blank" rel="noopener noreferrer">Responsible use ↗</a>
       </div>
-    </section>
+    </footer>
     <section id="activity-section" hidden>
       <div id="activity-histogram" class="activity-histogram" hidden>
         <div class="activity-histogram-meta">

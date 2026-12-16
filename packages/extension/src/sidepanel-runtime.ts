@@ -208,7 +208,10 @@ export function connectSidepanelPort({
 export function hasSidepanelAgentWork(state: Pick<UiSnapshot, 'agentTabs' | 'actionLog'>): boolean {
   return (
     Boolean(state.agentTabs?.length) ||
-    state.actionLog.some((entry) => entry.method !== 'health.ping')
+    // Installing an agent also generates a log entry, even when the install fails.
+    state.actionLog.some(
+      (entry) => entry.method !== 'health.ping' && !entry.method.startsWith('Host setup:')
+    )
   );
 }
 

@@ -4,7 +4,7 @@ Browser Bridge lets your coding agent inspect and patch the real Chrome or Chrom
 
 Already using v1? Follow the [v1 to v2 migration guide](./migration-v1-to-v2.md) before updating your runtime and agent configuration.
 
-> **Requires:** Google Chrome and Browser Bridge on your computer. Install through npm with Node.js 20 or later, or use a standalone binary without Node.js. Remote-only agents need an explicitly configured remote connection.
+> **Requires:** A supported Chromium-based browser such as Chrome, Edge, or Brave, and Browser Bridge on your computer. Install through npm with Node.js 20 or later, or use a standalone binary without Node.js. Remote-only agents need an explicitly configured remote connection.
 >
 > **Privacy:** The extension and native host communicate on the browser machine, and local clients are the default. Explicitly configured authenticated remote destinations can carry results over your own tunnel or network route. Your chosen agent or IDE may also forward tool results under its own policy. See [`PRIVACY.md`](../PRIVACY.md).
 
@@ -127,7 +127,9 @@ bbx install-mcp windsurf
 bbx install-skill windsurf
 ```
 
-After installing the extension and Browser Bridge, finish setup from **Connect agent** in the extension side panel. If your agent is not listed, click **Copy setup prompt** there and paste it into the agent: it connects itself over MCP, or installs the CLI skill if it cannot use MCP. Terminal users can use `bbx install-mcp` / `bbx install-skill` below. With no target argument, the CLI prompts in interactive shells; in non-interactive shells it prefers already configured or detected clients before falling back to all supported clients.
+Once the extension connects to BBX, choose **MCP** or **CLI skill** under **Connect your agent**. Select **Show all supported agents** if yours was not detected. If you configured your agent manually, select **My agent is already connected**.
+
+To manage connections later, expand **Connect agent** in the side panel. If your agent is not listed, click **Copy setup prompt** and paste it into the agent. It connects itself over MCP, or installs the CLI skill if it cannot use MCP. Terminal users can use `bbx install-mcp` / `bbx install-skill` below. With no target argument, the CLI prompts in interactive shells; in non-interactive shells it prefers already configured or detected clients before falling back to all supported clients.
 
 > **Recommendation:** MCP and the CLI skill are not meant to be installed together by default. If your agent supports both, start with MCP. The bridge protocol and browser data are the same either way; the difference is integration style. MCP fits agent tool systems better because it is structured, validated, and does not depend on shell access. Choose the CLI skill when you specifically want direct `bbx` control for shell-driven workflows such as setup, debugging, scripting, or raw protocol calls. If CLI mode is unreliable because the agent runs in a sandboxed shell, such as GitHub Copilot, use MCP instead.
 
@@ -174,13 +176,13 @@ If Browser Bridge does not appear immediately after `bbx install-mcp` or `bbx in
 1. Open the page you want your agent to inspect.
 2. Click the Browser Bridge toolbar icon or open the side panel.
 3. If needed, finish MCP or CLI skill setup from **Connect your agent**.
-4. Enable agent communication for the current Chrome window.
+4. Click **Enable window access**. Access stays on across requests until you disable it, close the window, or restart your browser.
 
 Your agent can now inspect and patch the active tab in that enabled window, or other tabs in the same window when explicitly targeted.
 
 The side panel shows an **other enabled windows** counter beside the window access heading when access is also enabled elsewhere. Open it to see the browser, session profile label, and window details. It includes other browsers and profiles connected to the same local daemon, not separate daemons or machines. Each browser profile allows one enabled window at a time.
 
-Click an entry to focus its existing browser window, restoring it if minimized. This does not launch a browser or rebind an agent's working tab. **Disable all** in the dropdown header revokes access in all other listed windows, including other browsers and profiles. The side panel's current window stays unchanged. The dropdown reports failures instead of claiming that every window was disabled.
+Click an entry to focus its existing browser window, restoring it if minimized. This does not launch a browser or rebind an agent's working tab. **Disable others** in the dropdown header revokes access in all other listed windows, including other browsers and profiles. The side panel's current window stays unchanged. The dropdown reports failures instead of claiming that every window was disabled.
 
 Agents do not need to disable other windows to choose a target. In MCP, `tabs.list` discovers tabs across enabled profiles. Reuse the selected tab's `extensionId` and `tabId` on each call, plus `destinationId` when remote. `health.ping` also lists connection IDs in `connectedExtensions`; its access status describes only the profile that answered. CLI users can target a connection with `bbx call --extension <connectionId> --tab <tabId> page.get_state '{}'`. Calls matching multiple profiles fail before touching any page. Rediscover connection IDs after a reconnect.
 

@@ -1,3 +1,4 @@
+import { getBrowserDisplayName } from '../src/background-browser.js';
 import {
   createPopupToggleMessage,
   getUnstableConnectionDiagnostic,
@@ -47,6 +48,10 @@ const button = document.getElementById('communication-action') as HTMLButtonElem
 const accessEyebrow = document.getElementById('popup-access-eyebrow') as HTMLDivElement;
 const accessDetail = document.getElementById('popup-access-detail') as HTMLParagraphElement;
 const accessDisclosure = document.getElementById('popup-disclosure') as HTMLParagraphElement;
+const browserLabel = accessDisclosure.querySelector('[data-browser-name]');
+void getBrowserDisplayName().then((name) => {
+  if (browserLabel && name) browserLabel.textContent = name;
+});
 const controlCard = document.querySelector('.popup-control-card') as HTMLElement | null;
 const windowedPopup = isWindowedPopup(window.location.search);
 const toggleErrorEl = document.createElement('p');

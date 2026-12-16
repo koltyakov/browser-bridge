@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="470" height="164" viewBox="0 0 470 164" fill="none">
+  <defs>
+    <linearGradient id="fade">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".28" stop-color="white"/>
+      <stop offset=".83" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="edges"><rect width="470" height="164" fill="url(#fade)"/></mask>
+    <path id="pine" d="M0 0l-4 11h2l-5 10h3l-5 10H9L4 21h3L2 11h2Z"/>
+  </defs>
+  <g mask="url(#edges)">
+    <circle cx="316" cy="90" r="55" fill="#ffd593"/>
+    <circle cx="316" cy="90" r="62" stroke="#f8b862" stroke-dasharray="1 5"/>
+    <path d="M7 151l91-21 34 4 71-40 30 12 24-8 37 14 88-45 69 25 26 34v40H0Z" fill="#f2d5b5"/>
+    <path d="M0 145l75-13 54-20 80 20 44-10 36-20 75 22 53-20 56-5v65H0" fill="#dfa77e"/>
+    <path d="M0 145l73-3 63-21 98 33 79-20 62-34 100 31v33H0" fill="#9e7160"/>
+    <path d="M0 164l71-19 67-6 38 3 76 21 88-18 71-14 65-12v51Z" fill="#493f41"/>
+    <g fill="#493f41">
+      <use href="#pine" transform="translate(374 112) scale(.9)"/>
+      <use href="#pine" transform="translate(389 94) scale(1.4)"/>
+      <use href="#pine" transform="translate(404 112) scale(.8)"/>
+      <use href="#pine" transform="translate(134 119) scale(.7)"/>
+      <use href="#pine" transform="translate(122 110)"/>
+      <use href="#pine" transform="translate(106 125) scale(.6)"/>
+    </g>
+    <path d="M233 164c80-11-3-12 46-27s17-12 29-19c-27 9 17 4-39 17s16 20-61 29" fill="#ffdca9"/>
+  </g>
+  <g stroke-linecap="round">
+    <path d="M11 102c74-46 133 27 154-23 18-44-65-8-10 14 30 12 69-13 92-31" stroke="#c45627" stroke-dasharray="4 5" stroke-width="1.7"/>
+    <path d="M242 43l96-32-65 48Z" fill="#ff8950" stroke="#b73c11" stroke-linejoin="round"/>
+    <path d="M273 59l-3 23 68-71Z" fill="#993210" stroke="#993210" stroke-linejoin="round"/>
+    <path d="M270 82l14-19 18-2Z" fill="#ffb587" stroke="#b73c11" stroke-linejoin="round"/>
+    <path d="M338 11l-56 50 30 19Z" fill="#e55118" stroke="#b73c11" stroke-linejoin="round"/>
+    <path d="M234 27l23-7m-49 24 21-7m-5 19 10-4" stroke="#ef8a4c" stroke-width="1.7"/>
+    <path d="M169 29h10m-5-5v10M364 56h9m-4.5-4.5v9M82 67h6m-3-3v6M400 34h5m-2.5-2.5v5" stroke="#d2884c" stroke-width="1.6"/>
+  </g>
+</svg>

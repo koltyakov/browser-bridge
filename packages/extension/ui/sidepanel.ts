@@ -20,6 +20,8 @@ import {
   normalizeSidepanelToggleError,
   syncSetupStatusPolling as syncSetupStatusPollingState,
 } from '../src/sidepanel-helpers.js';
+import { createAgentSetup } from './agent-setup.js';
+import { formatBrowserName, getBrowserDisplayName } from '../src/background-browser.js';
 import {
   connectSidepanelPort as connectSidepanelRuntimePort,
   createSidepanelMessageHandler,
@@ -134,6 +136,14 @@ export type SidePanelMessage =
 
 const SETUP_STATUS_POLL_MS = 15_000;
 const DEFAULT_TAB_ICON = '../assets/tab-fallback.svg';
+const browserLabels = document.querySelectorAll('[data-browser-name]');
+let browserName: string | null = null;
+void getBrowserDisplayName().then((name) => {
+  if (!name) return;
+  browserName = name;
+  for (const label of browserLabels) label.textContent = name;
+  if (latestState) renderAccessCopy(latestState.currentTab);
+});
 const nativeIndicator = document.getElementById('native-indicator') as HTMLSpanElement;
 const extensionVersion = document.getElementById('extension-version') as HTMLSpanElement;
 const manifest = chrome.runtime.getManifest();
@@ -161,6 +171,27 @@ const accessSettingInputs = {
 };
 const actionLog = document.getElementById('action-log') as HTMLDivElement;
 const setupSection = document.getElementById('native-setup') as HTMLElement;
+const setupInstall = document.getElementById('setup-install') as HTMLElement;
+const setupRecovery = document.getElementById('setup-recovery') as HTMLElement;
+const setupDiagnostics = document.getElementById('setup-diagnostics') as HTMLDetailsElement;
+const setupFooter = document.getElementById('setup-footer') as HTMLElement;
+const setupRetry = document.getElementById('setup-native-retry') as HTMLButtonElement;
+const setupIntro = document.getElementById('setup-intro') as HTMLElement;
+const setupRecover = document.getElementById('setup-recover') as HTMLButtonElement;
+const setupCheckHint = document.getElementById('setup-check-hint') as HTMLElement;
+const setupCopyButtons = setupSection.querySelectorAll<HTMLButtonElement>('[data-copy]');
+const installInstructions = [
+  setupIntro.textContent,
+  'Run this command in your terminal to install BBX globally and register this browser.',
+  'Paste this prompt into a coding agent that can run commands on this computer.',
+];
+function showRecovery(recover: boolean): void {
+  setupInstall.hidden = recover;
+  setupRecovery.hidden = !recover;
+  setupDiagnostics.hidden = !recover;
+}
+setupRecover.addEventListener('click', () => showRecovery(true));
+document.getElementById('setup-back')?.addEventListener('click', () => showRecovery(false));
 const nativeLoading = document.getElementById('native-loading') as HTMLElement;
 const setupInstallCmd = document.getElementById('setup-install-cmd') as HTMLElement;
 const setupNpmCmd = document.getElementById('setup-npm-cmd') as HTMLElement;
@@ -265,6 +296,7 @@ const examplesContent = document.getElementById('examples-content') as HTMLDivEl
 const panelHelp = document.querySelector('.panel-help') as HTMLDivElement;
 
 function selectSetupInstallTab(selectedIndex: number): void {
+  setupIntro.textContent = installInstructions[selectedIndex];
   for (const [index, tab] of setupInstallTabs.entries()) {
     const selected = index === selectedIndex;
     tab.button.setAttribute('aria-selected', String(selected));
@@ -287,6 +319,11 @@ async function renderStandaloneInstall(): Promise<void> {
     standaloneInstallCommand = view.command;
     renderVersionMismatch(latestState?.nativeHostVersion ?? null);
     command.hidden = false;
+    const copy = setupSection.querySelector<HTMLButtonElement>('[data-copy="setup-native-cmd"]');
+    if (copy) copy.hidden = false;
+    const shell = platform.os === 'win' ? 'PowerShell' : 'Terminal';
+    installInstructions[0] = `This extension needs BBX to connect to your coding agent. Run this command in ${shell}.`;
+    if (!setupInstallTabs[0].panel.hidden) setupIntro.textContent = installInstructions[0];
     hint.textContent = view.label;
     hint.hidden = false;
     pathHint.textContent =
@@ -304,6 +341,11 @@ function isCompactPanel(): boolean {
 }
 
 function syncPanelHelpHeight(): void {
+  // A resize can turn inline help into a drawer while a window menu is open.
+  if (isCompactPanel() && (accessOptions.open || otherWindows.open)) {
+    installationSection.open = false;
+    examplesSection.open = false;
+  }
   syncAgentTabsExpansion();
   const availableHeight = Math.max(
     0,
@@ -393,7 +435,14 @@ let hasAgentWork = false;
 let agentTabAgeTimer: ReturnType<typeof setInterval> | null = null;
 
 let setupStatusPollTimer: ReturnType<typeof setInterval> | null = null;
-let hasAutoExpandedHostSetup = false;
+const agentSetup = createAgentSetup(
+  (kind, target) => port.postMessage(createSetupInstallMessage(kind, target)),
+  () => {
+    syncConnectedSectionsVisibility();
+    syncSetupStatusPolling();
+    syncPanelHelpHeight();
+  }
+);
 
 let nativeDiagnosticTimer: ReturnType<typeof setTimeout> | null = null;
 let nativeStartupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -453,6 +502,12 @@ const HISTOGRAM_METHOD_FAMILIES = [
   'capture',
   'other',
 ] as const;
+for (const button of setupCopyButtons) {
+  button.addEventListener('click', () => {
+    const cmd = document.getElementById(button.dataset.copy ?? '');
+    if (cmd) copySetupText(cmd, cmd.textContent?.trim() ?? '');
+  });
+}
 for (const cmd of document.querySelectorAll('.setup-cmd') as NodeListOf<HTMLElement>) {
   if (cmd.classList.contains('example-cmd')) {
     continue;
@@ -466,35 +521,38 @@ function copySetupText(target: HTMLElement, text: string): void {
   if (!text) {
     return;
   }
+  const setupCopy = [...setupCopyButtons].find((button) => button.dataset.copy === target.id);
+  const copyButton = setupCopy ?? target.querySelector<HTMLButtonElement>('.example-copy-button');
+  if (copyButton?.disabled) return;
+  function feedback(copied: boolean): void {
+    const original = copyButton?.textContent;
+    if (copyButton) {
+      copyButton.textContent = copied ? (setupCopy ? 'Copied' : '✓') : 'Copy failed';
+      copyButton.disabled = true;
+    }
+    target.classList.toggle('copied', copied);
+    setTimeout(() => {
+      target.classList.remove('copied');
+      if (copyButton) {
+        copyButton.textContent = original ?? '';
+        copyButton.disabled = false;
+      }
+    }, 1500);
+  }
   navigator.clipboard
     .writeText(text)
     .then(() => {
-      target.classList.add('copied');
-      if (
-        ['setup-native-cmd', 'setup-npm-cmd', 'setup-agent-prompt', 'setup-install-cmd'].includes(
-          target.id
-        )
-      ) {
+      feedback(true);
+      if (setupCopy) {
         try {
           port.postMessage({ type: 'native.retry', installationCopied: true });
         } catch {
           // A lost extension connection must not turn a successful copy into a failure.
         }
       }
-      const copyButton = target.querySelector('.example-copy-button');
-      const resetLabel = copyButton instanceof HTMLButtonElement ? copyButton.textContent : null;
-      if (copyButton instanceof HTMLButtonElement) {
-        copyButton.textContent = '✓';
-      }
-      setTimeout(() => {
-        target.classList.remove('copied');
-        if (copyButton instanceof HTMLButtonElement) {
-          copyButton.textContent = resetLabel || '⧉';
-        }
-      }, 1500);
     })
     .catch(() => {
-      // Ignore clipboard failures; prompt chips expose a dedicated copy button.
+      feedback(false);
     });
 }
 
@@ -520,9 +578,19 @@ setupConnectPrompt.addEventListener('click', () => {
 
 let port: chrome.runtime.Port;
 
-document.getElementById('setup-native-retry')?.addEventListener('click', () => {
+setupRetry.addEventListener('click', () => {
+  if (latestNativeStatus.connected && agentSetup.reviewingInstall) {
+    agentSetup.resume();
+    return;
+  }
   try {
     port.postMessage({ type: 'native.retry' });
+    setupRetry.disabled = true;
+    setupRetry.textContent = 'Checking…';
+    setTimeout(() => {
+      setupRetry.disabled = false;
+      setupRetry.textContent = latestNativeStatus.connected ? 'Continue' : 'Check connection';
+    }, 1500);
   } catch {
     showSidepanelDiagnostic(
       'Extension connection lost. Reopen the side panel to check the local daemon.'
@@ -631,7 +699,7 @@ function startWindowAction(
   if (windowActionPending || otherWindows.hidden) return;
   windowActionPending = true;
   otherWindowsError.hidden = true;
-  otherWindowsDisable.textContent = action === 'disable' ? 'Disabling…' : 'Disable all';
+  otherWindowsDisable.textContent = action === 'disable' ? 'Disabling…' : 'Disable others';
   syncOtherWindowButtons();
   try {
     port.postMessage(message);
@@ -657,7 +725,7 @@ function renderWindowActionResult(
   message: import('../../../protocol/src/window-access.js').WindowActionUiResult
 ): void {
   windowActionPending = false;
-  otherWindowsDisable.textContent = 'Disable all';
+  otherWindowsDisable.textContent = 'Disable others';
   otherWindowsError.textContent = message.ok
     ? ''
     : message.error || 'Window action failed. Try again.';
@@ -793,6 +861,7 @@ function renderState(state: UiSnapshot): void {
   }
   latestState = state;
   hasAgentWork = hasSidepanelAgentWork(state);
+  agentSetup.update(state, hasAgentWork);
   renderHostVersion(state.nativeHostVersion);
   renderProxyStatus(state.daemonProxy);
   renderSidepanelState(
@@ -818,7 +887,8 @@ function renderState(state: UiSnapshot): void {
       },
       updateActivityVisualizations,
       showEmptyActionLog() {
-        actionLog.textContent = 'No recent agent actions.';
+        actionLog.textContent =
+          'No recent agent actions. Requests will appear here as your agent uses Browser Bridge.';
       },
       collapseExamples() {
         examplesSection.removeAttribute('open');
@@ -861,8 +931,6 @@ function renderCurrentTab(currentTab: SidePanelCurrentTab | null): void {
   toggleButton.textContent = view.buttonLabel;
   toggleButton.disabled = view.buttonDisabled;
   toggleButton.dataset.enabled = String(view.buttonEnabled);
-  toggleErrorEl.textContent = view.errorMessage ?? '';
-  toggleErrorEl.hidden = view.errorMessage == null;
   controlSection.classList.toggle('attention', view.attention);
 }
 
@@ -891,11 +959,15 @@ function renderToggleError(errorMessage: string): void {
   }, TOGGLE_ERROR_DISPLAY_MS);
 }
 
-function renderAgentStatus(state: UiSnapshot): void {
-  const view = getSidepanelAgentStatusView(state.currentTab);
+function renderAccessCopy(tab: SidePanelCurrentTab | null): void {
+  const view = getSidepanelAgentStatusView(tab, browserName);
   agentStatus.textContent = view.title;
   agentStatusDetail.textContent = view.detail;
   agentDisclosure.hidden = view.disclosureHidden;
+}
+
+function renderAgentStatus(state: UiSnapshot): void {
+  renderAccessCopy(state.currentTab);
   renderAgentTabs(state);
   renderOtherWindows(state);
 }
@@ -911,6 +983,7 @@ function renderOtherWindows(state: UiSnapshot): void {
   currentOtherWindowsKey = key;
   const label = `${windows.length} other enabled ${windows.length === 1 ? 'window' : 'windows'}`;
   otherWindowsCount.textContent = `${windows.length} other`;
+  otherWindowsCount.dataset.unit = windows.length === 1 ? 'window' : 'windows';
   otherWindowsCount.setAttribute('aria-label', label);
   otherWindowsList.replaceChildren(
     ...windows.map((entry) => {
@@ -928,9 +1001,10 @@ function renderOtherWindows(state: UiSnapshot): void {
       browser.textContent =
         entry.extensionId === 'local'
           ? 'This browser'
-          : [entry.browserName || 'Unknown browser', entry.profileLabel || 'Unknown profile'].join(
-              ' · '
-            );
+          : [
+              formatBrowserName(entry.browserName) ?? 'Unknown browser',
+              entry.profileLabel || 'Unknown profile',
+            ].join(' · ');
       const detail = document.createElement('span');
       detail.className = 'other-window-detail';
       detail.textContent = entry.window
@@ -1082,10 +1156,10 @@ function renderNativeStatus(
       nativeStartupTimer = null;
     }
   } else if (nativeIndicator.dataset.connected === 'true') {
+    showRecovery(true);
     startNativeConnectionCheck();
   }
   const loading = nativeStartupPending && !connected;
-  nativeLoading.hidden = !loading;
   const view = getSidepanelNativeStatusView({
     connected,
     error,
@@ -1096,10 +1170,8 @@ function renderNativeStatus(
   nativeIndicator.title = view.label;
   nativeIndicator.setAttribute('aria-label', view.label);
 
-  setupSection.hidden = view.hidden || loading;
-  controlSection.hidden = !connected;
-  installationSection.hidden = !connected;
   if (!connected) {
+    setupInstallCmd.textContent = view.installCommand;
     agentTabRow.hidden = true;
     agentTabRow.open = false;
     syncAgentTabAgeTimer();
@@ -1108,14 +1180,14 @@ function renderNativeStatus(
     otherWindowsList.replaceChildren();
     currentOtherWindowsKey = null;
     windowActionPending = false;
-    otherWindowsDisable.textContent = 'Disable all';
+    otherWindowsDisable.textContent = 'Disable others';
     otherWindowsDisable.disabled = true;
     renderHostVersion(null);
     renderProxyStatus(null);
-    setupInstallCmd.textContent = view.installCommand;
     hideSetupContextMenu();
   }
   syncConnectedSectionsVisibility();
+  if (!connected) stopSetupStatusPolling();
 
   if (loading) {
     if (nativeDiagnosticTimer !== null) {
@@ -1226,21 +1298,29 @@ function hideSidepanelDiagnostic() {
 
 function syncConnectedSectionsVisibility(): void {
   const connected = nativeIndicator.dataset.connected === 'true';
-  if (!connected) {
-    examplesSection.hidden = true;
-    activitySection.hidden = true;
-    return;
-  }
-  examplesSection.hidden = hasAgentWork;
+  // Keep the connecting view until the first setup response selects a screen.
+  const loading = connected ? agentSetup.checking : nativeStartupPending;
+  nativeLoading.hidden = !loading;
+  const panel = connected && !loading && !agentSetup.active;
+  agentSetup.show(connected);
+  if (connected) showRecovery(false);
+  setupSection.hidden = connected ? !agentSetup.reviewingInstall : nativeStartupPending;
+  setupRecover.hidden = connected;
+  setupCheckHint.hidden = connected;
+  setupFooter.hidden = panel || loading;
+  if (!setupRetry.disabled) setupRetry.textContent = connected ? 'Continue' : 'Check connection';
+  controlSection.hidden = !panel;
+  installationSection.hidden = !panel;
+  examplesSection.hidden = !panel || hasAgentWork;
   if (examplesSection.hidden) examplesSection.open = false;
-  activitySection.hidden = false;
+  activitySection.hidden = !panel;
 }
 
 function syncSetupStatusPolling(): void {
   setupStatusPollTimer = syncSetupStatusPollingState({
     connected: nativeIndicator.dataset.connected === 'true',
-    installationHidden: Boolean(installationSection.hidden),
-    installationOpen: installationSection.open,
+    installationHidden: installationSection.hidden && !agentSetup.active,
+    installationOpen: agentSetup.active || installationSection.open,
     currentTimer: setupStatusPollTimer,
     pollMs: SETUP_STATUS_POLL_MS,
     refresh: requestSetupStatusRefresh,
@@ -1345,14 +1425,6 @@ function renderSetupStatus(
   setupStatusSummaryNote.hidden = view.summaryHidden;
   setupStatusNote.textContent = view.note;
   setupStatusNote.hidden = view.noteHidden;
-
-  if (!hasAutoExpandedHostSetup && setupStatus) {
-    hasAutoExpandedHostSetup = true;
-    installationSection.open = view.autoExpandHostSetup;
-    if (view.autoExpandHostSetup) {
-      examplesSection.open = false;
-    }
-  }
 
   if (view.placeholder) {
     setupStatusMatrix.replaceChildren(createStatusPlaceholder(view.placeholder));
@@ -1549,6 +1621,7 @@ function showSetupContextMenu(
     const uninstallButton = document.createElement('button');
     uninstallButton.type = 'button';
     uninstallButton.className = 'setup-context-menu-item';
+    uninstallButton.dataset.destructive = 'true';
     uninstallButton.textContent = contextAction.uninstallLabel;
     uninstallButton.addEventListener(
       'click',
@@ -1664,7 +1737,15 @@ function renderActionLogEntry(
   dot.className = 'activity-status-dot';
   dot.dataset.ok = String(entry.ok);
   const summaryText = document.createElement('span');
-  summaryText.textContent = entry.summary;
+  summaryText.textContent =
+    entry.summary === 'Completed successfully.'
+      ? entry.overBudget
+        ? 'Partial result'
+        : 'Completed'
+      : entry.summary.replace(
+          /^(\d+) node\(s\) returned\.$/u,
+          (_, count: string) => `${count} ${count === '1' ? 'node' : 'nodes'} returned`
+        );
   summaryText.title = entry.summary;
   summary.append(dot, summaryText);
   footer.append(summary);

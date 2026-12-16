@@ -25,7 +25,7 @@ import {
   getVersionMismatchView,
   normalizeSidepanelToggleError,
   shouldPollSetupStatus,
-  shouldAutoExpandHostSetup,
+  needsAgentSetup,
   syncSetupStatusPolling,
 } from '../src/sidepanel-helpers.js';
 
@@ -154,8 +154,8 @@ test('getVersionMismatchView accepts patch differences and a newer native minor,
 test('older native minors get a non-blocking recommendation based on explicit updater support', () => {
   const legacy = getVersionMismatchView('2.3.0', '2.2.1');
   assert.equal(legacy?.advisory, true);
-  assert.match(legacy?.message ?? '', /major versions match.*keep working/);
-  assert.match(legacy?.message ?? '', /installer script.*Host Setup/);
+  assert.match(legacy?.message ?? '', /works with extension/);
+  assert.match(legacy?.message ?? '', /native installer.*GitHub Releases/);
   assert.doesNotMatch(legacy?.message ?? '', /bbx update/);
   // A newer version number alone does not establish updater support.
   assert.doesNotMatch(getVersionMismatchView('2.9.0', '2.8.0')?.message ?? '', /bbx update/);
@@ -187,7 +187,6 @@ test('getSetupStatusView renders loading and unavailable setup states', () => {
     noteHidden: false,
     placeholder: 'Checking detected clients…',
     rows: [],
-    autoExpandHostSetup: false,
   });
 
   assert.deepEqual(getSetupStatusView(null, false, 'native unavailable', 'install failed'), {
@@ -197,11 +196,10 @@ test('getSetupStatusView renders loading and unavailable setup states', () => {
     noteHidden: false,
     placeholder: 'No host setup status yet.',
     rows: [],
-    autoExpandHostSetup: false,
   });
 });
 
-test('getSetupStatusView summarizes scope, install errors, and auto-expand state', () => {
+test('getSetupStatusView summarizes scope and install errors', () => {
   const setupStatus: SetupStatus = {
     scope: 'local',
     mcpClients: [
@@ -230,7 +228,7 @@ test('getSetupStatusView summarizes scope, install errors, and auto-expand state
   };
 
   assert.deepEqual(getSetupStatusView(setupStatus, false, 'ignored', 'permission denied'), {
-    summaryNote: '* Project installs only',
+    summaryNote: 'Project installs only',
     summaryHidden: false,
     note: 'Last install failed: permission denied',
     noteHidden: false,
@@ -243,7 +241,6 @@ test('getSetupStatusView summarizes scope, install errors, and auto-expand state
         skillTarget: setupStatus.skillTargets[0],
       },
     ],
-    autoExpandHostSetup: true,
   });
 });
 
@@ -624,9 +621,9 @@ test('sidepanel install and polling helpers normalize action messages and refres
   });
 });
 
-test('shouldAutoExpandHostSetup returns true when no MCP or CLI skill is installed', () => {
+test('needsAgentSetup returns true when no MCP or CLI skill is installed', () => {
   assert.equal(
-    shouldAutoExpandHostSetup({
+    needsAgentSetup({
       mcpClients: [{ configured: false }, { configured: false }],
       skillTargets: [{ skills: [{ exists: false }, { exists: false }] }, { skills: [] }],
     }),
@@ -634,9 +631,9 @@ test('shouldAutoExpandHostSetup returns true when no MCP or CLI skill is install
   );
 });
 
-test('shouldAutoExpandHostSetup returns false when unknown MCP client is configured', () => {
+test('needsAgentSetup returns false when an unknown MCP client is configured', () => {
   assert.equal(
-    shouldAutoExpandHostSetup({
+    needsAgentSetup({
       mcpClients: [{ configured: false }, { configured: true }],
       skillTargets: [{ skills: [{ exists: false }] }],
     }),
@@ -644,9 +641,9 @@ test('shouldAutoExpandHostSetup returns false when unknown MCP client is configu
   );
 });
 
-test('shouldAutoExpandHostSetup returns false when unknown CLI skill exists', () => {
+test('needsAgentSetup returns false when an unknown CLI skill exists', () => {
   assert.equal(
-    shouldAutoExpandHostSetup({
+    needsAgentSetup({
       mcpClients: [{ configured: false }],
       skillTargets: [{ skills: [{ exists: false }] }, { skills: [{ exists: true }] }],
     }),
@@ -690,8 +687,8 @@ test('getPromptExamplesMode returns grouped when both MCP and CLI skill exist', 
 
 test('getActivitySourceTag prefers explicit source metadata', () => {
   assert.equal(getActivitySourceTag('mcp', null), 'MCP');
-  assert.equal(getActivitySourceTag('mcp', 'legacy'), 'MCP Legacy');
-  assert.equal(getActivitySourceTag('mcp', 'modern'), 'MCP Modern');
+  assert.equal(getActivitySourceTag('mcp', 'legacy'), 'MCP v1');
+  assert.equal(getActivitySourceTag('mcp', 'modern'), 'MCP v2');
   assert.equal(getActivitySourceTag('cli', 'modern'), 'CLI');
 });
 
@@ -761,7 +758,6 @@ test('getSidepanelCurrentTabView returns unavailable, restricted, and attention 
     buttonDisabled: true,
     buttonEnabled: false,
     attention: false,
-    errorMessage: null,
   });
 
   assert.deepEqual(
@@ -779,8 +775,6 @@ test('getSidepanelCurrentTabView returns unavailable, restricted, and attention 
       buttonDisabled: false,
       buttonEnabled: true,
       attention: false,
-      errorMessage:
-        'This page cannot be interacted with. Switch to a normal web page to inspect and interact.',
     }
   );
 
@@ -807,7 +801,6 @@ test('getSidepanelCurrentTabView returns unavailable, restricted, and attention 
       buttonDisabled: false,
       buttonEnabled: false,
       attention: true,
-      errorMessage: null,
     }
   );
 });
@@ -856,7 +849,7 @@ test('getSidepanelAgentStatusView covers unavailable, enabled, requested, and de
     }),
     {
       title: 'Window access requested',
-      detail: 'CLI requested access to capture pages in this browser window.',
+      detail: 'An agent using CLI requested permission to capture pages in this window.',
       disclosureHidden: false,
     }
   );
@@ -882,7 +875,7 @@ test('getSidepanelAgentStatusView covers unavailable, enabled, requested, and de
     }),
     {
       title: 'Window access requested',
-      detail: 'MCP Legacy requested access to inspect pages in this browser window.',
+      detail: 'An agent using MCP v1 requested permission to inspect pages in this window.',
       disclosureHidden: false,
     }
   );
@@ -898,8 +891,9 @@ test('getSidepanelAgentStatusView covers unavailable, enabled, requested, and de
       restricted: false,
     }),
     {
-      title: 'Window access',
-      detail: 'Allow agents to inspect and interact with the tabs.',
+      title: 'Window access off',
+      detail:
+        'Enabling access lets agents inspect and interact with every supported tab in this window. Access stays on until you disable it, close the window or restart your browser.',
       disclosureHidden: true,
     }
   );
@@ -934,8 +928,8 @@ test('access-request notices omit page metadata and unavailable-tab fallback tex
     assert.equal(
       view.detail,
       context
-        ? 'CLI requested access to use pages in this browser window.'
-        : 'A connected agent requested access to use pages in this browser window.'
+        ? 'An agent using CLI requested permission to use pages in this window.'
+        : 'A connected agent requested permission to use pages in this window.'
     );
     assert.equal(view.disclosureHidden, false);
   }

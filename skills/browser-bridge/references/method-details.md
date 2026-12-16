@@ -8,7 +8,7 @@ Optional current `document.modelContext` consumer support. Use `webmcp.list_tool
 
 ### access.request
 
-Request Browser Bridge access for the focused browser window. Surfaces an Enable prompt in the extension popup or side panel with the reported source, bounded operation intent, tab title, and sanitized origin. Does not require existing access.
+Request Browser Bridge access for the focused browser window. The extension popup or side panel shows the reported source, operation intent, window scope, and how long access lasts. Does not require existing access.
 
 ```bash
 bbx access-request

@@ -1,3 +1,5 @@
+import { getAccessRequestDetail } from './sidepanel-helpers.js';
+
 export type PopupCurrentTab = {
   tabId: number;
   windowId: number;
@@ -62,25 +64,9 @@ export function getPopupViewState(currentTab: PopupCurrentTab | null): PopupView
   }
 
   if (currentTab.accessRequested) {
-    const context = currentTab.accessRequestContext;
-    const source =
-      context?.source === 'mcp'
-        ? context.mcpEra === 'modern'
-          ? 'MCP Modern'
-          : context.mcpEra === 'legacy'
-            ? 'MCP Legacy'
-            : 'MCP'
-        : context?.source === 'cli'
-          ? 'CLI'
-          : 'A connected agent';
-    const intent = context?.intent === 'general' || !context?.intent ? 'use' : context.intent;
-    const tab =
-      context?.title || context?.origin
-        ? ` Current tab: ${context.title || 'Untitled page'}${context.origin ? ` - ${context.origin}` : ''}.`
-        : ' Current tab details are unavailable.';
     return {
       eyebrow: 'Window access requested',
-      detail: `${source} requested access to ${intent} pages in this browser window.${tab}`,
+      detail: getAccessRequestDetail(currentTab.accessRequestContext),
       disclosureHidden: false,
       attention: true,
       buttonLabel: 'Enable window access',

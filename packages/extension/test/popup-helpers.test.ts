@@ -46,8 +46,7 @@ test('getPopupViewState returns the access requested variant when access is pend
     }),
     {
       eyebrow: 'Window access requested',
-      detail:
-        'MCP Modern requested access to inspect pages in this browser window. Current tab: Pending access - https://example.com.',
+      detail: 'An agent using MCP v2 requested permission to inspect pages in this window.',
       disclosureHidden: false,
       attention: true,
       buttonLabel: 'Enable window access',
@@ -222,7 +221,7 @@ test('renderPopupViewState applies the derived popup copy and button state to DO
   );
 
   assert.equal(targets.accessEyebrow.textContent, 'Window access requested');
-  assert.match(targets.accessDetail.textContent, /requested access to use pages/);
+  assert.match(targets.accessDetail.textContent, /requested permission to use pages/);
   assert.equal(targets.accessDisclosure.hidden, false);
   assert.equal(attention.has('attention'), true);
   assert.equal(button.textContent, 'Enable window access');
