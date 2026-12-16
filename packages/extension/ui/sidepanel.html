@@ -72,6 +72,7 @@
             <div id="access-settings-heading" class="access-settings-heading">Settings</div>
             <div role="group" aria-labelledby="access-settings-heading">
               <label class="access-setting" title="Let agents open new tabs in the window where you enabled access."><input id="allow-creating-tabs" type="checkbox" checked> Allow creating new tabs</label>
+              <label class="access-setting tab-limit" id="tab-limit" title="Maximum number of tabs agents can keep open at once in this window. Tabs you opened don’t count.">Max open BBX tabs <input id="max-ai-tabs" type="number" min="1" step="1" required></label>
               <label class="access-setting" title="Agents close the temporary tabs they opened as soon as they finish with them."><input id="close-ai-tabs-when-done" type="checkbox" checked> Close BBX tabs when done</label>
               <label class="access-setting" title="Allow direct navigation commands to a different hostname. Page links and redirects are not blocked."><input id="allow-off-domain-navigation" type="checkbox"> Allow changing this tab's domain</label>
               <label class="access-setting" title="Let agents close tabs you opened. When this is off, agents can still close tabs they created."><input id="allow-closing-user-tabs" type="checkbox"> Allow closing user tabs</label>

@@ -1,13 +1,13 @@
-export type AccessSettings = import('../../../protocol/src/types.js').AccessSettings;
+export type AccessSettings = Required<import('../../../protocol/src/types.js').AccessSettings>;
 
 export function getAccessSettingsSnapshot(state: {
-  accessSettings?: AccessSettings;
+  accessSettings?: import('../../../protocol/src/types.js').AccessSettings;
   accessSettingsRevision?: string;
-}): import('../../../protocol/src/types.js').AccessSettingsSnapshot {
+}) {
   return {
-    settings: { ...(state.accessSettings ?? DEFAULT_ACCESS_SETTINGS) },
+    settings: { ...DEFAULT_ACCESS_SETTINGS, ...state.accessSettings },
     settingsRevision: state.accessSettingsRevision ?? 'unknown',
-  };
+  } satisfies import('../../../protocol/src/types.js').AccessSettingsSnapshot;
 }
 
 export function getAccessPolicyDenial(
@@ -35,6 +35,7 @@ export function isNavigationAllowed(
 
 export const DEFAULT_ACCESS_SETTINGS: Readonly<AccessSettings> = Object.freeze({
   allowCreatingTabs: true,
+  maxAiTabs: 10,
   allowClosingUserTabs: false,
   allowSwitchingActiveTabs: true,
   closeAiTabsWhenDone: true,
@@ -43,12 +44,18 @@ export const DEFAULT_ACCESS_SETTINGS: Readonly<AccessSettings> = Object.freeze({
   allowIndexedDBReads: false,
 });
 
+export function isValidTabLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 export function normalizeAccessSettings(value: unknown): AccessSettings {
   const candidate = value && typeof value === 'object' ? value : {};
   const result = { ...DEFAULT_ACCESS_SETTINGS };
   for (const key of Object.keys(result) as Array<keyof AccessSettings>) {
     const setting: unknown = Reflect.get(candidate, key);
-    if (typeof setting === 'boolean') result[key] = setting;
+    if (key === 'maxAiTabs') {
+      if (isValidTabLimit(setting)) result[key] = setting;
+    } else if (typeof setting === 'boolean') result[key] = setting;
   }
   return result;
 }

@@ -18,6 +18,9 @@ import { isGrantedTab, normalizeStoredEnabledWindow } from '../src/background-ac
 
 test('access settings persist with safe defaults and ignore invalid values', async () => {
   assert.deepEqual(normalizeAccessSettings(null), DEFAULT_ACCESS_SETTINGS);
+  for (const maxAiTabs of [undefined, 0, -2, 1.5, '3', true, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(normalizeAccessSettings({ maxAiTabs }).maxAiTabs, 10);
+  }
   assert.equal(DEFAULT_ACCESS_SETTINGS.allowSwitchingActiveTabs, true);
   assert.equal(
     normalizeAccessSettings({ allowSwitchingActiveTabs: 'false' }).allowSwitchingActiveTabs,
@@ -33,6 +36,7 @@ test('access settings persist with safe defaults and ignore invalid values', asy
   await controller.restore();
   const settings = {
     allowCreatingTabs: false,
+    maxAiTabs: 4,
     allowClosingUserTabs: true,
     allowSwitchingActiveTabs: false,
     closeAiTabsWhenDone: false,
@@ -185,11 +189,28 @@ test('tab-only access blocks other user tabs and enforces create and close setti
   );
   assert.equal(created, 0);
   state.accessSettings.allowCreatingTabs = true;
+  state.accessSettings.maxAiTabs = 1;
+  state.aiCreatedTabs['99'] = { windowId: 8, enabledAt: 100 };
   assert.equal(
     (await loaded.dispatch(createRequest({ id: 'created', method: 'tabs.create', params: {} }))).ok,
     true
   );
   assert.equal(isGrantedTab(state, 42, 7), true);
+  const atLimit = await loaded.dispatch(
+    createRequest({ id: 'at-limit', method: 'tabs.create', params: { active: true } })
+  );
+  assert.equal(atLimit.ok, false);
+  if (atLimit.ok) assert.fail('Expected the second tab to be denied');
+  assert.equal(atLimit.error.code, 'ACCESS_DENIED');
+  assert.deepEqual(atLimit.error.details, {
+    reason: 'tab_limit_reached',
+    setting: 'maxAiTabs',
+    dispatched: false,
+    settings: state.accessSettings,
+    settingsRevision: state.accessSettingsRevision,
+  });
+  assert.equal(atLimit.error.recovery?.alternativeMethod, 'tabs.list');
+  assert.equal(created, 1);
   const linked = {
     id: 45,
     windowId: 7,
@@ -244,6 +265,17 @@ test('tab-only access blocks other user tabs and enforces create and close setti
     true
   );
   assert.deepEqual(removed, [42]);
+  (chromeObj.tabs.onRemoved as FakeChromeEvent).dispatch(42, {
+    windowId: 7,
+    isWindowClosing: false,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    (await loaded.dispatch(createRequest({ id: 'replacement', method: 'tabs.create', params: {} })))
+      .ok,
+    true
+  );
+  assert.equal(created, 2);
 });
 
 test('linked user tabs inherit the current grant across descendants and worker restarts without AI ownership', async () => {

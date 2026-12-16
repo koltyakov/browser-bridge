@@ -101,6 +101,8 @@ export interface AccessRequestParams {
 /** User-controlled extension policy. These settings do not grant window/tab access. */
 export interface AccessSettings {
   allowCreatingTabs: boolean;
+  /** Maximum open BBX-created tabs per window. Defaults to 10. Older extensions omit it. */
+  maxAiTabs?: number;
   allowClosingUserTabs: boolean;
   /** Bring user tabs to the foreground. Agent-created tabs can always be activated. */
   allowSwitchingActiveTabs: boolean;

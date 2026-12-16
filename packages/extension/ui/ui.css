@@ -1368,6 +1368,25 @@ button:hover {
   accent-color: var(--accent);
 }
 
+.access-setting.tab-limit {
+  padding: 0 2px 5px 23px;
+  justify-content: space-between;
+}
+
+.tab-limit input {
+  width: 6ch;
+  padding: 3px 5px;
+  border: 1px solid var(--stroke);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.tab-limit input:focus {
+  border-color: var(--accent);
+}
+
 .power-button[data-enabled="true"]:not(:disabled),
 .popup-power-button[data-enabled="true"]:not(:disabled) {
   background: transparent;

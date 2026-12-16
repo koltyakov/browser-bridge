@@ -381,6 +381,11 @@ func normalizeAccessSettingsSnapshot(source object) *protocol.AccessSettingsSnap
 	if hasSwitching && !jsonBoolean(switching) {
 		return nil
 	}
+	if _, present := settings["maxAiTabs"]; present {
+		if limit, ok := serviceInteger(settings, "maxAiTabs"); !ok || limit < 1 {
+			return nil
+		}
+	}
 	var snapshot protocol.AccessSettingsSnapshot
 	if json.Unmarshal(value(source), &snapshot) != nil {
 		return nil

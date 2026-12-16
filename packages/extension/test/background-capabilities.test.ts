@@ -36,6 +36,7 @@ function harness(overrides: Partial<CapabilityDependencies> = {}) {
         allowIndexedDBReads: false,
       },
     }),
+    tabLimitReached: () => false,
     ownsTab: () => false,
     restoresFocus: () => false,
     debuggerReason: () => null,
@@ -221,6 +222,16 @@ test('runtime policy settings distinguish AI-owned closes and off-domain navigat
   assert.equal(result.operations[3]?.reason, 'allowOffDomainNavigation_disabled');
   const denied = await harness().discover([{ method: 'tabs.close', params: { tabId: 7 } }]);
   assert.equal(denied.operations[0]?.reason, 'allowClosingUserTabs_disabled');
+});
+
+test('runtime capabilities report when the enabled window has no tab slots left', async () => {
+  const h = harness({ tabLimitReached: (windowId) => windowId === 2 });
+  const snapshot = h.dependencies.settings();
+  snapshot.settings.allowCreatingTabs = true;
+  h.dependencies.settings = () => snapshot;
+  const result = await h.discover([{ method: 'tabs.create' }]);
+  assert.equal(result.operations[0]?.status, 'unavailable');
+  assert.equal(result.operations[0]?.reason, 'tab_limit_reached');
 });
 
 test('runtime policy settings distinguish user-tab activation from agent tabs', async () => {

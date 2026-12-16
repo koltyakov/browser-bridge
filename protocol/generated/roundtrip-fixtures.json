@@ -228,6 +228,7 @@
         "settingsRevision": "wire-✓",
         "settings": {
           "allowCreatingTabs": false,
+          "maxAiTabs": 1.25,
           "allowClosingUserTabs": false,
           "allowSwitchingActiveTabs": false,
           "closeAiTabsWhenDone": false,
@@ -398,6 +399,7 @@
         "settingsRevision": "wire-✓",
         "settings": {
           "allowCreatingTabs": false,
+          "maxAiTabs": 1.25,
           "allowClosingUserTabs": false,
           "allowSwitchingActiveTabs": false,
           "closeAiTabsWhenDone": false,
@@ -495,6 +497,7 @@
       "settingsRevision": "wire-✓",
       "settings": {
         "allowCreatingTabs": false,
+        "maxAiTabs": 1.25,
         "allowClosingUserTabs": false,
         "allowSwitchingActiveTabs": false,
         "closeAiTabsWhenDone": false,
@@ -525,6 +528,7 @@
     "valid": true,
     "input": {
       "allowCreatingTabs": false,
+      "maxAiTabs": 1.25,
       "allowClosingUserTabs": false,
       "allowSwitchingActiveTabs": false,
       "closeAiTabsWhenDone": false,
@@ -1048,6 +1052,7 @@
       "settingsRevision": "wire-✓",
       "settings": {
         "allowCreatingTabs": false,
+        "maxAiTabs": 1.25,
         "allowClosingUserTabs": false,
         "allowSwitchingActiveTabs": false,
         "closeAiTabsWhenDone": false,

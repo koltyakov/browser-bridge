@@ -343,6 +343,13 @@ function getRoutingRecovery(
       hint: 'The extension blocked this operation before dispatch because a user setting is off. Ask the user to change that setting. Read health.ping or wait with access.wait_for_change using details.settingsRevision and the same extensionId. Retry deliberately only after the relevant setting is enabled and access is still granted. Do not request window access again or bypass the setting through another method.',
     };
   }
+  if (code === ERROR_CODES.ACCESS_DENIED && reason === 'tab_limit_reached') {
+    return {
+      retry: false,
+      alternativeMethod: 'tabs.list',
+      hint: 'Reuse an existing tab or close a temporary tab you opened and no longer need. If you need more tabs, ask the user to raise the limit in access settings.',
+    };
+  }
   if (code === ERROR_CODES.ACCESS_DENIED && reason === 'tab_outside_access_scope') {
     return {
       retry: false,

@@ -285,6 +285,37 @@ test('handleCreateTab normalizes the request and creates the tab inside the enab
   });
 });
 
+test('concurrent creates share the default ten slots and release failed reservations', async () => {
+  const aiCreatedTabs: Record<number, { windowId: number; enabledAt: number }> = {};
+  const state = { enabledWindow: { windowId: 9 }, aiCreatedTabs };
+  let attempts = 0;
+  const create = (id: number) =>
+    handleCreateTab(
+      makeRequest('tabs.create', { id: String(id), params: {} }),
+      state,
+      {
+        async createTab(_, reservation) {
+          attempts++;
+          await Promise.resolve();
+          if (id === 1) throw new Error('Chrome refused the tab');
+          reservation.tabId = id;
+          aiCreatedTabs[id] = { windowId: 9, enabledAt: 100 };
+          return createChromeTab({ id, windowId: 9 });
+        },
+      },
+      ACCESS_DENIED_WINDOW_OFF
+    );
+  const results = await Promise.allSettled(Array.from({ length: 11 }, (_, i) => create(i + 1)));
+  assert.equal(attempts, 10);
+  assert.equal(results[0].status, 'rejected');
+  const last = results[10];
+  assert.equal(last.status, 'fulfilled');
+  assert.equal(last.value.ok, false);
+  assert.equal(last.value.error.code, ERROR_CODES.ACCESS_DENIED);
+  assert.equal((await create(12)).ok, true);
+  assert.equal((await create(13)).ok, false);
+});
+
 test('handleCreateTab rejects invalid tab URLs before calling chrome.tabs.create', async () => {
   let created = false;
 

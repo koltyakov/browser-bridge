@@ -76,6 +76,7 @@ import { createMutationGate } from './background-mutation-gate.js';
 import {
   handleCreateTab as executeCreateTab,
   handleListTabs as executeListTabs,
+  tabLimitReached,
 } from './background-tabs.js';
 import { TabDebuggerCoordinator, probeOwnedDebuggerAttachment } from './debugger-coordinator.js';
 import { NavigationWaitCoordinator } from './navigation-wait.js';
@@ -1572,6 +1573,7 @@ async function dispatchBridgeRequest(request: BridgeRequest): Promise<BridgeResp
           }
         },
         settings: () => getAccessSettingsSnapshot(state),
+        tabLimitReached: (windowId) => tabLimitReached(state, windowId),
         ownsTab: (tabId) => {
           const owner = state.aiCreatedTabs[String(tabId)];
           return Boolean(
@@ -1885,7 +1887,7 @@ async function handleCreateTab(request: BridgeRequest): Promise<BridgeResponse> 
     request,
     state,
     {
-      createTab: async (properties) => {
+      createTab: async (properties, reservation) => {
         assertGrant();
         const fromTabId =
           properties.active && grant ? await getActiveTabId(grant.windowId) : undefined;
@@ -1900,6 +1902,7 @@ async function handleCreateTab(request: BridgeRequest): Promise<BridgeResponse> 
         try {
           assertGrant();
           if (grant && typeof tab.id === 'number') {
+            reservation.tabId = tab.id;
             await accessSettings.track(tab.id, grant, idleTtlMs);
             idleTabs.touch(tab.id);
           }

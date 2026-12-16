@@ -547,6 +547,9 @@
         "allowCreatingTabs": {
           "type": "boolean"
         },
+        "maxAiTabs": {
+          "type": "number"
+        },
         "allowClosingUserTabs": {
           "type": "boolean"
         },

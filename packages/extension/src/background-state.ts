@@ -117,6 +117,7 @@ export type ExtensionState = {
   accessSettingsRevision: string;
   /** Tabs created through tabs.create, with their idle TTL (0: the user asked for the tab; never auto-closed). */
   aiCreatedTabs: Record<string, import('./background-idle-tabs.js').OwnedTabRecord>;
+  pendingTabCreations: Set<import('./background-tabs.js').TabReservation>;
   inheritedTabs: Record<string, { windowId: number; enabledAt: number }>;
   otherEnabledWindows?: import('../../../protocol/src/window-access.js').BrowserWindowAccess[];
   requestedAccessWindowId: number | null;
@@ -205,6 +206,7 @@ export function createExtensionState(): ExtensionState {
     accessSettings: { ...DEFAULT_ACCESS_SETTINGS },
     accessSettingsRevision: crypto.randomUUID(),
     aiCreatedTabs: {},
+    pendingTabCreations: new Set(),
     inheritedTabs: {},
     otherEnabledWindows: [],
     requestedAccessWindowId: null,

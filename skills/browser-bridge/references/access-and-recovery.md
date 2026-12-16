@@ -90,6 +90,8 @@ If the user switches tabs while you work, respect it: continue in the background
 
 Track tabs you opened from your own `tabs.create` results; `working:true` identifies the routed tab, not ownership or foreground focus.
 
+**Max open BBX tabs** (`maxAiTabs`, default 10) limits how many tabs all agents can keep open together in the enabled window. If `tabs.create` returns `tab_limit_reached`, reuse a suitable tab or close a temporary tab you opened and no longer need. Ask the user to raise the limit if you need more tabs.
+
 **Allow switching active tabs** (`allowSwitchingActiveTabs` in `health.ping` `accessSettings.settings`, on by default) decides whether you may bring the user's tabs forward at all. When it is off, `tabs.activate` on a background user tab returns a `policy_setting_disabled` denial. Tabs you created, `tabs.create` with `active:true`, and the tab that is already active are unaffected. You may also switch back to the tab that was active before your own switch, as long as the user has not changed tabs since; switching among your own tabs in between keeps that return. Any tab change by the user, even back to your tab, cancels it, as does an extension restart. When it is on, the rules above still decide when to switch.
 
 ## Error recovery

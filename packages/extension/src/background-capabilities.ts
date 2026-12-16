@@ -33,6 +33,7 @@ export type CapabilityDependencies = {
   getTab: (tabId: number) => Promise<Pick<chrome.tabs.Tab, 'active' | 'windowId' | 'url'>>;
   probeFrame: (tabId: number, frameId: number) => Promise<CapabilityProbe>;
   settings: () => AccessSettingsSnapshot;
+  tabLimitReached: (windowId: number) => boolean;
   ownsTab: (tabId: number) => boolean;
   /** Whether activating tabId would switch back from this agent's own focus switch. */
   restoresFocus: (tabId: number) => boolean;
@@ -214,6 +215,8 @@ export async function discoverRuntimeCapabilities(
     }
     if (method === 'tabs.create' && !settings.settings.allowCreatingTabs)
       return answer('unavailable', 'allowCreatingTabs_disabled');
+    if (method === 'tabs.create' && dependencies.tabLimitReached(tab.windowId))
+      return answer('unavailable', 'tab_limit_reached');
     if (method === 'tabs.close' && !settings.settings.allowClosingUserTabs) {
       if (typeof args.tabId !== 'number') return answer('unknown', 'close_target_required');
       if (args.tabId !== tab.tabId) return answer('unknown', 'different_target_requires_discovery');

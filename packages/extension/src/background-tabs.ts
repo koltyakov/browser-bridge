@@ -8,14 +8,21 @@ import {
 } from '../../../protocol/src/index.js';
 import { safeOrigin, summarizeTabResult } from './background-helpers.js';
 import { isGrantedTab } from './background-access.js';
-import { getAccessPolicyDenial } from './access-settings.js';
+import {
+  DEFAULT_ACCESS_SETTINGS,
+  getAccessPolicyDenial,
+  getAccessSettingsSnapshot,
+} from './access-settings.js';
 
 export type BridgeRequest = import('../../../protocol/src/types.js').BridgeRequest;
 export type BridgeResponse = import('../../../protocol/src/types.js').BridgeResponse;
 
+export type TabReservation = { windowId: number; tabId?: number };
+
 export type BackgroundTabState = {
   enabledWindow: { windowId: number; enabledAt?: number; tabId?: number } | null;
   aiCreatedTabs?: Record<string, { windowId: number; enabledAt: number }>;
+  pendingTabCreations?: Set<TabReservation>;
   accessSettings?: import('./access-settings.js').AccessSettings;
   accessSettingsRevision?: string;
   workingTabId?: number | null;
@@ -23,12 +30,29 @@ export type BackgroundTabState = {
 
 export type TabHandlerDependencies = {
   queryTabs: (query: { windowId: number }) => Promise<chrome.tabs.Tab[]>;
-  createTab: (properties: {
-    url: string;
-    active: boolean;
-    windowId: number;
-  }) => Promise<chrome.tabs.Tab>;
+  createTab: (
+    properties: {
+      url: string;
+      active: boolean;
+      windowId: number;
+    },
+    reservation: TabReservation
+  ) => Promise<chrome.tabs.Tab>;
 };
+
+export function tabLimitReached(state: BackgroundTabState, windowId: number): boolean {
+  const limit = state.accessSettings?.maxAiTabs ?? DEFAULT_ACCESS_SETTINGS.maxAiTabs;
+  let count = 0;
+  for (const owner of Object.values(state.aiCreatedTabs ?? {})) {
+    if (owner.windowId === windowId) count++;
+  }
+  // Tracking adds the owner before session storage finishes. Count that tab only once.
+  for (const pending of state.pendingTabCreations ?? []) {
+    if (pending.windowId !== windowId) continue;
+    if (pending.tabId === undefined || !state.aiCreatedTabs?.[pending.tabId]) count++;
+  }
+  return count >= limit;
+}
 
 export async function handleListTabs(
   request: BridgeRequest,
@@ -108,12 +132,30 @@ export async function handleCreateTab(
     );
   }
   const params = normalizeTabCreateParams(request.params);
-  const tab = await dependencies.createTab({
-    url: params.url,
-    active: params.active,
-    windowId: state.enabledWindow.windowId,
-  });
-  return createSuccess(request.id, summarizeTabResult(tab, request.method), {
-    method: request.method,
-  });
+  const { windowId } = state.enabledWindow;
+  if (tabLimitReached(state, windowId)) {
+    const snapshot = getAccessSettingsSnapshot(state);
+    return createFailure(
+      request.id,
+      ERROR_CODES.ACCESS_DENIED,
+      `This window has reached its limit of ${snapshot.settings.maxAiTabs} open BBX tabs.`,
+      { reason: 'tab_limit_reached', setting: 'maxAiTabs', dispatched: false, ...snapshot },
+      { method: request.method }
+    );
+  }
+  // Reserve before the first await so simultaneous requests cannot claim the same slot.
+  const pending = (state.pendingTabCreations ??= new Set());
+  const reservation = { windowId };
+  pending.add(reservation);
+  try {
+    const tab = await dependencies.createTab(
+      { url: params.url, active: params.active, windowId },
+      reservation
+    );
+    return createSuccess(request.id, summarizeTabResult(tab, request.method), {
+      method: request.method,
+    });
+  } finally {
+    pending.delete(reservation);
+  }
 }

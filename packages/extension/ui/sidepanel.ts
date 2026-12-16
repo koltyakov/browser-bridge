@@ -27,7 +27,11 @@ import {
   readRequestedTabId,
   renderSidepanelState,
 } from '../src/sidepanel-runtime.js';
-import { normalizeAccessSettings } from '../src/access-settings.js';
+import {
+  DEFAULT_ACCESS_SETTINGS,
+  isValidTabLimit,
+  normalizeAccessSettings,
+} from '../src/access-settings.js';
 
 export type McpClientStatus = import('../../../protocol/src/types.js').McpClientStatus;
 export type SkillInstallationStatus =
@@ -138,6 +142,10 @@ const toggleButton = document.getElementById('bridge-toggle') as HTMLButtonEleme
 const accessOptions = document.getElementById('access-options') as HTMLDetailsElement;
 const accessOptionsToggle = document.getElementById('access-options-toggle') as HTMLElement;
 const enableTabAccess = document.getElementById('enable-tab-access') as HTMLButtonElement;
+const tabLimit = document.getElementById('tab-limit') as HTMLLabelElement;
+const maxAiTabsInput = document.getElementById('max-ai-tabs') as HTMLInputElement;
+let maxAiTabs = DEFAULT_ACCESS_SETTINGS.maxAiTabs;
+maxAiTabsInput.value = String(maxAiTabs);
 const accessSettingInputs = {
   allowCreatingTabs: document.getElementById('allow-creating-tabs') as HTMLInputElement,
   allowClosingUserTabs: document.getElementById('allow-closing-user-tabs') as HTMLInputElement,
@@ -588,16 +596,29 @@ function setAccess(scope?: 'tab'): void {
 
 toggleButton.addEventListener('click', () => setAccess());
 enableTabAccess.addEventListener('click', () => setAccess('tab'));
-for (const input of Object.values(accessSettingInputs)) {
-  input.addEventListener('change', () => {
-    port.postMessage({
-      type: 'access.settings.update',
-      settings: Object.fromEntries(
+function saveAccessSettings(): void {
+  tabLimit.hidden = !accessSettingInputs.allowCreatingTabs.checked;
+  port.postMessage({
+    type: 'access.settings.update',
+    settings: {
+      ...Object.fromEntries(
         Object.entries(accessSettingInputs).map(([key, element]) => [key, element.checked])
       ),
-    });
+      maxAiTabs,
+    },
   });
 }
+for (const input of Object.values(accessSettingInputs)) {
+  input.addEventListener('change', saveAccessSettings);
+}
+maxAiTabsInput.addEventListener('change', () => {
+  const limit = Number(maxAiTabsInput.value);
+  if (isValidTabLimit(limit) && limit !== maxAiTabs) {
+    maxAiTabs = limit;
+    saveAccessSettings();
+  }
+  maxAiTabsInput.value = String(maxAiTabs);
+});
 
 otherWindowsDisable.addEventListener('click', () => {
   startWindowAction('disable', { type: 'windows.disable_others' });
@@ -762,6 +783,11 @@ window.addEventListener('beforeunload', () => {
 
 function renderState(state: UiSnapshot): void {
   const settings = normalizeAccessSettings(state.accessSettings);
+  tabLimit.hidden = !settings.allowCreatingTabs;
+  if (maxAiTabs !== settings.maxAiTabs) {
+    maxAiTabs = settings.maxAiTabs;
+    maxAiTabsInput.value = String(maxAiTabs);
+  }
   for (const key of Object.keys(accessSettingInputs) as Array<keyof typeof accessSettingInputs>) {
     accessSettingInputs[key].checked = settings[key];
   }

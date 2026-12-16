@@ -587,6 +587,8 @@ func (v *AccessSettingsSnapshot) UnmarshalJSON(data []byte) error {
 type AccessSettings struct {
 	AllowCreatingTabs bool `json:"allowCreatingTabs"`
 
+	MaxAiTabs Optional[float64] `json:"maxAiTabs,omitzero"`
+
 	AllowClosingUserTabs bool `json:"allowClosingUserTabs"`
 
 	AllowSwitchingActiveTabs bool `json:"allowSwitchingActiveTabs"`
@@ -604,13 +606,13 @@ type AccessSettings struct {
 
 func (v AccessSettings) MarshalJSON() ([]byte, error) {
 	type alias AccessSettings
-	return marshalOpen(alias(v), v.Extra, []string{"allowCreatingTabs", "allowClosingUserTabs", "allowSwitchingActiveTabs", "closeAiTabsWhenDone", "allowOffDomainNavigation", "allowResponseBodyReads", "allowIndexedDBReads"})
+	return marshalOpen(alias(v), v.Extra, []string{"allowCreatingTabs", "maxAiTabs", "allowClosingUserTabs", "allowSwitchingActiveTabs", "closeAiTabsWhenDone", "allowOffDomainNavigation", "allowResponseBodyReads", "allowIndexedDBReads"})
 }
 
 func (v *AccessSettings) UnmarshalJSON(data []byte) error {
 	type alias AccessSettings
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"allowCreatingTabs", "allowClosingUserTabs", "allowSwitchingActiveTabs", "closeAiTabsWhenDone", "allowOffDomainNavigation", "allowResponseBodyReads", "allowIndexedDBReads"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"allowCreatingTabs", "maxAiTabs", "allowClosingUserTabs", "allowSwitchingActiveTabs", "closeAiTabsWhenDone", "allowOffDomainNavigation", "allowResponseBodyReads", "allowIndexedDBReads"})
 	if err != nil {
 		return err
 	}

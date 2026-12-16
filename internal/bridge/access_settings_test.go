@@ -65,6 +65,22 @@ func TestAccessSettingsNormalizationRejectsPartialOrUnboundedState(t *testing.T)
 	}
 }
 
+func TestAccessSettingsTabLimit(t *testing.T) {
+	revision := "00000000-0000-4000-8000-000000000001"
+	settings := accessSettingsFields(true)
+	settings["maxAiTabs"] = value(3)
+	snapshot := normalizeAccessSettingsSnapshot(object{"settingsRevision": value(revision), "settings": value(settings)})
+	if snapshot == nil || snapshot.Settings.MaxAiTabs.Value != 3 {
+		t.Fatalf("tab limit missing from normalized policy: %s", value(snapshot))
+	}
+	for _, invalid := range []json.RawMessage{value(0), value(-1), value(1.5), value("3")} {
+		settings["maxAiTabs"] = invalid
+		if normalizeAccessSettingsSnapshot(object{"settingsRevision": value(revision), "settings": value(settings)}) != nil {
+			t.Fatalf("invalid tab limit accepted: %s", invalid)
+		}
+	}
+}
+
 func TestAccessSettingsSwitchingDefaultsOnForOlderExtensions(t *testing.T) {
 	revision := "00000000-0000-4000-8000-000000000001"
 	legacy := normalizeAccessSettingsSnapshot(accessSettingsFixture(revision, true))

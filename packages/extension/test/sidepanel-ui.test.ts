@@ -789,6 +789,7 @@ test('access options show defaults, update settings and enable only this tab', a
     pair.left.dispatchMessage(createSidepanelStateSync(false));
     const options = document.getElementById('access-options') as HTMLDetailsElement;
     const create = document.getElementById('allow-creating-tabs') as HTMLInputElement;
+    const limit = document.getElementById('max-ai-tabs') as HTMLInputElement;
     const close = document.getElementById('allow-closing-user-tabs') as HTMLInputElement;
     const switching = document.getElementById('allow-switching-active-tabs') as HTMLInputElement;
     const cleanup = document.getElementById('close-ai-tabs-when-done') as HTMLInputElement;
@@ -801,6 +802,8 @@ test('access options show defaults, update settings and enable only this tab', a
     );
     assert.equal(options.querySelectorAll('svg circle[cy="9"]').length, 3);
     assert.equal(create.checked, true);
+    assert.equal(limit.parentElement?.hidden, false);
+    assert.equal(limit.value, '10');
     assert.equal(close.checked, false);
     assert.equal(switching.checked, true, 'tab switching defaults on');
     assert.equal(switching.parentElement?.textContent?.trim(), 'Allow switching active tabs');
@@ -824,6 +827,7 @@ test('access options show defaults, update settings and enable only this tab', a
       type: 'access.settings.update',
       settings: {
         allowCreatingTabs: true,
+        maxAiTabs: 10,
         allowClosingUserTabs: true,
         allowSwitchingActiveTabs: true,
         closeAiTabsWhenDone: true,
@@ -832,6 +836,21 @@ test('access options show defaults, update settings and enable only this tab', a
         allowIndexedDBReads: false,
       },
     });
+    limit.value = '3';
+    limit.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(
+      (pair.left.postedMessages.at(-1) as { settings: { maxAiTabs: number } }).settings.maxAiTabs,
+      3
+    );
+    limit.value = '0';
+    limit.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(limit.value, '3');
+    create.checked = false;
+    create.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(limit.parentElement?.hidden, true);
+    create.checked = true;
+    create.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(limit.parentElement?.hidden, false);
     switching.checked = false;
     switching.dispatchEvent(new window.Event('change', { bubbles: true }));
     assert.equal(
@@ -847,6 +866,7 @@ test('access options show defaults, update settings and enable only this tab', a
       type: 'access.settings.update',
       settings: {
         allowCreatingTabs: true,
+        maxAiTabs: 3,
         allowClosingUserTabs: true,
         allowSwitchingActiveTabs: true,
         closeAiTabsWhenDone: true,
@@ -857,6 +877,7 @@ test('access options show defaults, update settings and enable only this tab', a
     });
     const settings = {
       allowCreatingTabs: false,
+      maxAiTabs: 6,
       allowClosingUserTabs: true,
       allowSwitchingActiveTabs: false,
       closeAiTabsWhenDone: false,
@@ -868,6 +889,8 @@ test('access options show defaults, update settings and enable only this tab', a
       createSidepanelStateSync(false, null, null, [], { accessSettings: settings })
     );
     assert.equal(create.checked, false);
+    assert.equal(limit.parentElement?.hidden, true);
+    assert.equal(limit.value, '6');
     assert.equal(switching.checked, false);
     assert.equal(cleanup.checked, false);
     assert.equal(offDomain.checked, true);
