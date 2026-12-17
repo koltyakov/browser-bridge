@@ -682,6 +682,21 @@ test('caller tooltips show known details without inventing an identity', () => {
   );
 });
 
+test('activity treats 1.0.0 as a placeholder only for Claude Desktop', () => {
+  assert.equal(
+    getActivityCallerTooltip({ name: 'Claude Desktop', version: '1.0.0', source: 'mcp' }),
+    'Claude Desktop\nDetected with MCP client'
+  );
+  assert.equal(
+    getActivityCallerTooltip({ name: 'Claude Desktop', version: '19.28495.1', source: 'mcp' }),
+    'Claude Desktop\nVersion: 19.28495.1\nDetected with MCP client'
+  );
+  assert.equal(
+    getActivityCallerTooltip({ name: 'Claude Code', version: '1.0.0', source: 'mcp' }),
+    'Claude Code\nVersion: 1.0.0\nDetected with MCP client'
+  );
+});
+
 test('getActivitySourcePills splits MCP source and protocol version', () => {
   assert.deepEqual(getActivitySourcePills('mcp', null), { source: 'MCP', version: '' });
   assert.deepEqual(getActivitySourcePills('mcp', 'legacy'), { source: 'MCP', version: 'v1' });

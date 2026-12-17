@@ -1646,7 +1646,11 @@ test('sidepanel UI groups consecutive pings with a repeat count and combined tok
       }),
       createActionLogEntry('query-2', 'dom.query', 10),
       createActionLogEntry('query-1', 'dom.query', 10),
-      createActionLogEntry('separate-ping', 'health.ping', 50),
+      createActionLogEntry('separate-ping', 'health.ping', 50, {
+        source: 'mcp',
+        mcpEra: 'legacy',
+        caller: { name: 'Codex (OpenAI)', source: 'mcp', version: '0.0.0' },
+      }),
       createActionLogEntry('failed-ping', 'health.ping', 20, { ok: false }),
       createActionLogEntry('changed-summary', 'health.ping', 10, { summary: 'Access required' }),
     ];
@@ -1666,6 +1670,14 @@ test('sidepanel UI groups consecutive pings with a repeat count and combined tok
     assert.deepEqual(
       [...cards[0].querySelectorAll('.inspect dd')].map((field) => field.firstChild?.textContent),
       ['example.com/', 'OpenCode · CLI, Claude Code 2.1.0 · MCP', '2,400 bytes']
+    );
+    assert.equal(
+      cards[3].querySelector('.activity-source-tag')?.getAttribute('title'),
+      'Codex (OpenAI)\nDetected with MCP client'
+    );
+    assert.equal(
+      cards[3].querySelector('.inspect dt[title="Caller"] + dd')?.textContent,
+      'Codex (OpenAI) · MCP v1'
     );
     assert.equal(
       cards[0].querySelector('.activity-time')?.textContent,

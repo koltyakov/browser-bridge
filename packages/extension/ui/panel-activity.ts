@@ -1,8 +1,8 @@
-import { normalizeBridgeCaller } from '../../../protocol/src/caller.js';
 import type { ActionLogEntry, UiSnapshot } from '../src/sidepanel-runtime.js';
 import {
   getActivitySourcePills,
   getActivitySourceTag,
+  getActivityCaller,
   getActivityCallerTooltip,
 } from '../src/sidepanel-helpers.js';
 import { icon, pageAddress } from './panel-controls.js';
@@ -457,7 +457,7 @@ const sources = {
 function details(row: ActionLogEntry, group: ActionLogEntry[], transportTokens: number) {
   const callers = new Set<string>();
   for (const item of group) {
-    const caller = normalizeBridgeCaller(item.caller);
+    const caller = getActivityCaller(item.caller);
     if (!caller) continue;
     const name = [caller.name, caller.version].filter(Boolean).join(' ');
     callers.add([name, getActivitySourceTag(item.source, item.mcpEra)].filter(Boolean).join(' · '));

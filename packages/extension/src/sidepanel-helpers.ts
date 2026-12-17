@@ -309,9 +309,20 @@ export function getActivitySourcePills(
   return { source: 'MCP', version: '' };
 }
 
-/** Caller details stay in the existing source pill's native hover tooltip. */
-export function getActivityCallerTooltip(value: unknown): string {
+export function getActivityCaller(value: unknown) {
   const caller = normalizeBridgeCaller(value);
+  // Treat Claude Desktop's 1.0.0 as a placeholder alongside the common 0.0.0.
+  if (
+    caller?.version === '0.0.0' ||
+    (caller?.name === 'Claude Desktop' && caller.version === '1.0.0')
+  ) {
+    delete caller.version;
+  }
+  return caller;
+}
+
+export function getActivityCallerTooltip(value: unknown): string {
+  const caller = getActivityCaller(value);
   if (!caller) return '';
   const lines = [caller.name];
   if (caller.version) lines.push(`Version: ${caller.version}`);
