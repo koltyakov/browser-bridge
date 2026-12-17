@@ -230,6 +230,12 @@ for (const button of views.querySelectorAll('button')) {
   button.addEventListener('click', () => selectView(view));
 }
 renderExamples(examplesSection);
+const flowToggle = installationSection.querySelector<HTMLButtonElement>('.flow-toggle')!;
+flowToggle.addEventListener('click', () => {
+  const paused = flowToggle.closest('figure')!.classList.toggle('paused');
+  flowToggle.title = paused ? 'Play animation' : 'Pause animation';
+  flowToggle.setAttribute('aria-label', flowToggle.title);
+});
 document.querySelector('.versions')!.prepend(nativeLoading.querySelector('svg')!.cloneNode(true));
 document.getElementById('extension-build')!.textContent = versionLabel(
   manifest.version_name ?? manifest.version

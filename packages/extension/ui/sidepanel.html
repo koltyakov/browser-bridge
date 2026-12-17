@@ -187,7 +187,7 @@
     </details>
     <section id="installation-section" class="setup-details-body view-body" aria-label="Agents" hidden>
       <p class="setup-status-guidance">
-        <strong>Start with MCP.</strong> Use the CLI skill if MCP doesn't work for you.<br>
+        <strong>Choose one:</strong> MCP (recommended) or the CLI skill.<br>
         Restart your agent if Browser Bridge doesn't appear.
         <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/docs/mcp-vs-cli.md"
           target="_blank" rel="noopener noreferrer">Details ↗</a>
@@ -204,6 +204,83 @@
           <span id="setup-connect-prompt-status" class="visually-hidden" role="status"></span>
         </footer>
       </div>
+      <figure class="agent-flow">
+        <figcaption>
+          How it works
+          <button class="flow-toggle" type="button" aria-label="Pause animation" title="Pause animation">
+            <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M4 3h3v10H4zM9 3h3v10H9z"/>
+              <path d="M4 2.5 13 8l-9 5.5Z"/>
+            </svg>
+          </button>
+        </figcaption>
+        <svg class="flow-diagram" viewBox="0 0 364 118" fill="none" stroke-linecap="round" stroke-linejoin="round"
+          role="img" aria-labelledby="flow-description">
+          <title id="flow-description">Your agent uses MCP or the CLI to send a request to the BBX daemon. The native host relays it to the extension in your browser. The result returns along the same path.</title>
+          <g stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="2 4" opacity=".65">
+            <path id="flow-mcp" d="M57 54C80 54 76 31 96 31H121C141 31 137 54 158 54H306"/>
+            <path id="flow-cli" d="M57 54C80 54 76 77 96 77H121C141 77 137 54 158 54H306"/>
+          </g>
+          <g fill="var(--muted)" font-size="12" font-weight="500" text-anchor="middle">
+            <text x="109" y="20">MCP</text>
+            <text x="109" y="58" font-weight="400">or</text>
+            <text x="109" y="97">CLI</text>
+            <text x="253" y="44">Native host</text>
+          </g>
+          <g class="flow-packet via-mcp" fill="currentColor">
+            <circle r="9" opacity=".18"/><circle r="4.5" stroke="var(--panel)" stroke-width="1.5"/>
+          </g>
+          <g class="flow-packet via-cli" fill="currentColor">
+            <circle r="9" opacity=".18"/><circle r="4.5" stroke="var(--panel)" stroke-width="1.5"/>
+          </g>
+          <!-- Agent -->
+          <circle cx="37" cy="53" r="32" fill="#7daafa" opacity=".15"/>
+          <g stroke="var(--flow-ink)" stroke-width="1.8">
+            <path d="M37 30v9"/><circle cx="37" cy="29" r="3.5" fill="#ffb568"/>
+            <rect x="10" y="48" width="54" height="14" rx="4" fill="#8bb8ff"/>
+            <rect x="15" y="37" width="44" height="35" rx="10" fill="var(--panel)"/>
+            <rect x="21" y="44" width="32" height="19" rx="7" fill="#303d54"/>
+            <path d="M30 51v4m14-4v4" stroke="#95e9da" stroke-width="3.4"/>
+            <path d="M54 25h7m-3.5-3.5v7M9 73h5m-2.5-2.5v5" stroke="#799fe5" stroke-width="1.5"/>
+          </g>
+          <!-- BBX daemon -->
+          <circle cx="182" cy="53" r="32" fill="#ffa85c" opacity=".17"/>
+          <rect x="158" y="44" width="48" height="19" fill="var(--panel)"/>
+          <g stroke="var(--flow-ink)" stroke-width="1.8">
+            <rect x="157" y="33" width="50" height="18" rx="5" fill="#ffbc7e"/>
+            <rect x="157" y="56" width="50" height="18" rx="5" fill="var(--panel)"/>
+            <path d="M176 51v5m12-5v5M165 65h15m-15-23h15" stroke-width="2.4"/>
+            <circle cx="198" cy="42" r="2.8" fill="#fff2cc"/>
+            <circle cx="198" cy="65" r="2.8" fill="#57cbb2"/>
+            <path d="M203 22h6m-3-3v6M154 79h5m-2.5-2.5v5" stroke="#f39e53" stroke-width="1.5"/>
+          </g>
+          <!-- Browser extension and the three buttons in the example -->
+          <circle cx="326" cy="53" r="32" fill="#54c6ae" opacity=".16"/>
+          <g stroke="var(--flow-ink)" stroke-width="1.8">
+            <rect x="298" y="32" width="56" height="43" rx="5" fill="var(--panel)"/>
+            <path d="M298 43v-6q0-5 5-5h46q5 0 5 5v6Z" fill="#78d5c3"/>
+            <path d="M304 37.5h.1m4 0h.1m4 0h.1" stroke="#334254" stroke-width="2.2"/>
+            <path d="M305 51h19m-19 5h31" stroke="var(--muted)" opacity=".65"/>
+            <path d="M344 22h7m-3.5-3.5v7" stroke="#48b9a6" stroke-width="1.5"/>
+          </g>
+          <circle cx="346" cy="36" r="11" fill="var(--panel)" stroke="var(--flow-ink)" stroke-width="1.5"/>
+          <image href="../assets/icon-48.png" x="339" y="29" width="14" height="14"/>
+          <g class="flow-buttons" fill="#61bfae">
+            <rect x="305" y="62" width="12" height="6" rx="2"/>
+            <rect x="320" y="62" width="12" height="6" rx="2"/>
+            <rect x="335" y="62" width="12" height="6" rx="2"/>
+          </g>
+          <g fill="var(--ink)" font-size="12.5" font-weight="550" text-anchor="middle">
+            <text x="37" y="105">Your agent</text>
+            <text x="182" y="105">BBX daemon</text>
+            <text x="326" y="105">Extension</text>
+          </g>
+        </svg>
+        <dl>
+          <dt>Request <span aria-hidden="true">→</span></dt><dd>Count the buttons in this tab.</dd>
+          <dt>Result <span aria-hidden="true">←</span></dt><dd>3 buttons</dd>
+        </dl>
+      </figure>
     </section>
     <div id="examples-section" class="examples-content view-body" hidden></div>
     <div id="help-section" class="resources view-body" hidden>
@@ -328,7 +405,7 @@
         <button class="setup-install-tab" type="button" data-kind="mcp" aria-pressed="true">MCP</button>
         <button class="setup-install-tab" type="button" data-kind="skill" aria-pressed="false">CLI skill</button>
       </div>
-      <p class="setup-step-hint">Start with MCP. Use the CLI skill if your agent needs it.</p>
+      <p class="setup-step-hint">Choose one: MCP (recommended) or the CLI skill.</p>
       <p id="agent-setup-error" role="alert" hidden></p>
       <div id="setup-clients"></div>
       <label><input type="checkbox" id="setup-all-clients"> Show all supported agents</label>

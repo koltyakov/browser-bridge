@@ -1059,6 +1059,132 @@ body {
   background: color-mix(in srgb, var(--accent) 9%, transparent);
   text-decoration: none;
 }
+.agent-flow {
+  --flow-ink: color-mix(in srgb, var(--ink) 78%, #7892ad);
+  --trip: 4.8s;
+  margin: 12px 0 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.agent-flow figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 13px/20px system-ui;
+}
+.agent-flow .flow-toggle {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: -3px -6px -3px 0;
+  border-radius: 5px;
+  color: var(--muted);
+  background: transparent;
+}
+.agent-flow .flow-toggle:is(:hover, :focus-visible) {
+  color: var(--ink);
+  background: var(--cmd-bg-hover);
+}
+.flow-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+.agent-flow:not(.paused) .flow-toggle path:last-child,
+.agent-flow.paused .flow-toggle path:first-child {
+  display: none;
+}
+.flow-diagram {
+  display: block;
+  width: min(100%, 400px);
+  margin: 2px auto 6px;
+  font-family: system-ui, sans-serif;
+}
+.agent-flow dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--stroke);
+  line-height: 1.45;
+}
+.agent-flow dt {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.agent-flow dt:last-of-type {
+  color: var(--teal);
+}
+.agent-flow dd {
+  margin: 0;
+}
+.flow-packet {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-flow .flow-toggle {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .flow-packet {
+    animation: agent-round-trip calc(2 * var(--trip)) linear infinite;
+  }
+  .via-mcp {
+    offset-path: url('#flow-mcp');
+  }
+  .via-cli {
+    offset-path: url('#flow-cli');
+    animation-delay: var(--trip);
+  }
+  .flow-buttons {
+    animation: agent-result var(--trip) ease-in-out infinite;
+  }
+  .agent-flow.paused :is(.flow-packet, .flow-buttons) {
+    animation-play-state: paused;
+  }
+}
+@keyframes agent-round-trip {
+  0% {
+    opacity: 1;
+    offset-distance: 0%;
+    color: var(--accent);
+  }
+  21% {
+    offset-distance: 100%;
+    color: var(--accent);
+  }
+  27% {
+    offset-distance: 100%;
+    color: var(--teal);
+  }
+  48% {
+    offset-distance: 0%;
+    color: var(--teal);
+    opacity: 1;
+  }
+  49%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes agent-result {
+  38%,
+  61% {
+    fill: #61bfae;
+  }
+  45%,
+  54% {
+    fill: var(--accent);
+  }
+}
 .examples-content > p {
   margin: 2px 2px 10px;
   color: var(--muted);
