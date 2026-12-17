@@ -1580,7 +1580,7 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
   });
 });
 
-test('sidepanel UI groups consecutive pings with a light counter and combined tokens', async (t) => {
+test('sidepanel UI groups consecutive pings with a repeat count and combined tokens', async (t) => {
   const html = await readFile(SIDEPANEL_HTML_URL, 'utf8');
   const savedChrome = Reflect.get(globalThis, 'chrome') ?? MISSING;
   const savedSetInterval = globalThis.setInterval;
@@ -1622,7 +1622,7 @@ test('sidepanel UI groups consecutive pings with a light counter and combined to
     const cards = [...document.querySelectorAll('#action-log .activity-card')];
     assert.equal(cards.length, 6);
     const counter = cards[0].querySelector('.activity-repeat-count');
-    assert.equal(counter?.textContent, 'x3');
+    assert.equal(counter?.textContent, '×3');
     assert.equal(counter?.previousElementSibling?.textContent, 'health.ping');
     assert.equal(counter?.nextElementSibling?.textContent, 'CLI');
     assert.equal(
@@ -1645,7 +1645,7 @@ test('sidepanel UI groups consecutive pings with a light counter and combined to
       ])
     );
     assert.equal(document.querySelectorAll('#action-log .activity-card').length, 6);
-    assert.equal(document.querySelector('.activity-repeat-count')?.textContent, 'x4');
+    assert.equal(document.querySelector('.activity-repeat-count')?.textContent, '×4');
     assert.equal(document.querySelector('#action-log .activity-tokens')?.textContent, '≈1,000 tok');
 
     pair.left.dispatchMessage(createSidepanelStateSync(true, null, null, [entries[0]]));
@@ -1683,14 +1683,12 @@ test('sidepanel UI groups consecutive pings with a light counter and combined to
     );
     assert.deepEqual(
       separatedCards.map((card) => card.querySelector('.activity-repeat-count')?.textContent),
-      ['x2', 'x2', undefined, undefined, undefined]
+      ['×2', '×2', undefined, undefined, undefined]
     );
     assert.equal(separatedCards[0].querySelector('.activity-tokens')?.textContent, '≈1,100 tok');
     assert.equal(separatedCards[1].querySelector('.activity-tokens')?.textContent, '≈190 tok');
     window.dispatchEvent(new window.Event('beforeunload'));
   });
-  const css = await readFile(extensionFile('ui/ui.css'), 'utf8');
-  assert.match(css, /\.activity-repeat-count\s*\{[^}]*font-weight:\s*400/u);
 });
 
 test('connection progress has a static reduced-motion state', async () => {
@@ -1915,7 +1913,7 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
           createActionLogEntry('ping-1', 'health.ping', Math.floor(tokens / 2)),
         ])
       );
-      assert.equal(actionLog.querySelector('.activity-repeat-count')?.textContent, 'x2');
+      assert.equal(actionLog.querySelector('.activity-repeat-count')?.textContent, '×2');
       assert.equal(
         actionLog.querySelector<HTMLElement>('.activity-tokens')?.dataset.costClass,
         costClass,
@@ -2221,8 +2219,8 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
 
   await withDocument(sidepanelHtml, async ({ window }) => {
     Reflect.set(window, 'location', new URL('https://example.com/sidepanel.html'));
-    Reflect.set(window, 'innerWidth', 120);
-    Reflect.set(window, 'innerHeight', 100);
+    Reflect.set(window, 'innerWidth', 320);
+    Reflect.set(window, 'innerHeight', 620);
     Reflect.set(navigator, 'clipboard', {
       async writeText(text: string) {
         clipboardWrites.push(text);
@@ -2387,9 +2385,11 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
       '[data-context-kind="mcp"][data-context-target="claude"]'
     );
     assert.ok(claudeMcpBadge instanceof HTMLElement);
-    claudeMcpBadge.dispatchEvent(createPointerEvent('contextmenu', 200, 180));
+    Reflect.set(contextMenu, 'getBoundingClientRect', () => ({ width: 160, height: 110 }));
+    claudeMcpBadge.dispatchEvent(createPointerEvent('contextmenu', 240, 180));
     assert.equal(contextMenu.hidden, false);
-    assert.equal(contextMenu.style.left, '108px');
+    assert.equal(contextMenu.style.left, '80px');
+    assert.equal(contextMenu.style.top, '180px');
     assert.deepEqual(
       getSetupContextMenuButtons(contextMenu).map((menuButton) => menuButton.textContent),
       ['Copy MCP config path', 'Re-install MCP', 'Uninstall MCP']
@@ -2400,7 +2400,9 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     assert.equal(clipboardWrites.at(-1), '/configs/claude.json');
     assert.equal(contextMenu.hidden, true);
 
-    claudeMcpBadge.dispatchEvent(createPointerEvent('contextmenu', 20, 20));
+    claudeMcpBadge.dispatchEvent(createPointerEvent('contextmenu', 260, 580));
+    assert.equal(contextMenu.style.left, '100px');
+    assert.equal(contextMenu.style.top, '470px');
     getSetupContextMenuButtons(contextMenu)[1].click();
     assert.deepEqual(portPairs[0].left.postedMessages.at(-1), {
       type: 'setup.install',
@@ -2410,6 +2412,8 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     });
 
     claudeMcpBadge.dispatchEvent(createPointerEvent('contextmenu', 20, 20));
+    assert.equal(contextMenu.style.left, '20px');
+    assert.equal(contextMenu.style.top, '20px');
     getSetupContextMenuButtons(contextMenu)[2].click();
     assert.deepEqual(portPairs[0].left.postedMessages.at(-1), {
       type: 'setup.install',

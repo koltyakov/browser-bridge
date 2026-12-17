@@ -40,7 +40,7 @@ function renderActionLogEntry(
   if (repeatCount > 1) {
     const count = document.createElement('span');
     count.className = 'activity-repeat-count';
-    count.textContent = `x${repeatCount}`;
+    count.textContent = `×${repeatCount}`;
     title.append(count);
   }
   if (entry.method === 'health.ping' && entry.pingKind === 'diagnostic') {

@@ -1353,14 +1353,18 @@ function showSetupContextMenu(
   }
 
   setupContextMenu.hidden = false;
-  setupContextMenu.style.left = `${clientX}px`;
-  setupContextMenu.style.top = `${clientY}px`;
+  const { width, height } = setupContextMenu.getBoundingClientRect();
+  setupContextMenu.style.left = `${menuOffset(clientX, width, window.innerWidth)}px`;
+  setupContextMenu.style.top = `${menuOffset(clientY, height, window.innerHeight)}px`;
+}
 
-  const rect = setupContextMenu.getBoundingClientRect();
-  const left = Math.min(clientX, window.innerWidth - rect.width - 12);
-  const top = Math.min(clientY, window.innerHeight - rect.height - 12);
-  setupContextMenu.style.left = `${Math.max(8, left)}px`;
-  setupContextMenu.style.top = `${Math.max(8, top)}px`;
+/** Keep a corner at the pointer, flipping each axis independently near an edge. */
+function menuOffset(pointer: number, size: number, viewport: number): number {
+  const inset = 8;
+  const end = viewport - inset - size;
+  if (pointer <= end) return Math.max(inset, pointer);
+  if (pointer - size >= inset) return pointer - size;
+  return pointer < viewport / 2 ? Math.max(inset, end) : inset;
 }
 
 function hideSetupContextMenu(): void {

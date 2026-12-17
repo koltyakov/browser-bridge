@@ -890,11 +890,14 @@ body {
   border: 1px solid var(--stroke);
   overflow: clip;
 }
+.view-body .setup-status-matrix thead th,
+.view-body .setup-connect-prompt {
+  background: color-mix(in srgb, var(--ink) 5%, var(--panel));
+}
 .view-body .setup-status-matrix thead th {
   padding-block: 10px;
   border-radius: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, var(--panel));
-  background: color-mix(in srgb, var(--ink) 11%, var(--panel));
+  border-bottom: 1px solid var(--stroke);
   color: var(--ink);
   font: 600 12px/1.25 system-ui;
   letter-spacing: 0;
@@ -933,7 +936,6 @@ body {
   margin: 0;
   padding: 4px 12px;
   border-top: 1px solid var(--stroke);
-  background: color-mix(in srgb, var(--ink) 5%, var(--panel));
 }
 .setup-connect-prompt .setup-copy-link {
   justify-items: center;
