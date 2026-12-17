@@ -373,6 +373,56 @@ test('background UI port syncs current state and updates scoped tab state on req
   );
 });
 
+test('sidepanel clear persists across reconnects and preserves other tabs and later calls', async () => {
+  const tabs = [31, 41].map((id) => ({
+    id,
+    windowId: 8,
+    title: 'Test',
+    url: 'https://example.com/',
+  }));
+  const local = createStorageArea();
+  const session = createStorageArea();
+  const chrome = createChromeFake({
+    storage: { local, session },
+    tabs: {
+      async query() {
+        return tabs;
+      },
+      async get(id: number) {
+        return tabs.find((tab) => tab.id === id)!;
+      },
+    },
+  });
+  const loaded = await loadBackground({ chrome });
+  const state = getBackgroundState(loaded);
+  const connect = async () => {
+    const { left } = createMessagePortPair({ leftName: 'ui-sidepanel' });
+    getRuntimeOnConnect(loaded).dispatch(left.port);
+    left.dispatchMessage({ type: 'state.request', scopeTabId: 31 });
+    await flushAsyncWork();
+    return left;
+  };
+  const tab = createActionLogEntry('seen', 31, 'Visible', tabs[0].url);
+  const other = createActionLogEntry('other', 41, 'Sibling', tabs[1].url);
+  const later = { ...tab, id: 'later' };
+  state.actionLog.push({ ...tab, id: 'older' }, other, tab);
+  const panel = await connect();
+  panel.dispatchMessage({ type: 'activity.clear', tabId: 41, throughId: 'other' });
+  await flushAsyncWork();
+  assert.equal(state.actionLog.length, 3);
+  state.actionLog.push(later);
+  panel.dispatchMessage({ type: 'activity.clear', tabId: 31, throughId: 'seen' });
+  await flushAsyncWork();
+  assert.deepEqual(getStateSyncMessages(panel.postedMessages).at(-1)?.state.actionLog, [later]);
+  panel.dispatchMessage({ type: 'activity.clear', tabId: 31, throughId: 'later' });
+  await flushAsyncWork();
+  assert.deepEqual(local.snapshot().actionLog, [other]);
+  assert.deepEqual(session.snapshot().actionLog, [other]);
+  panel.port.disconnect();
+  const reopened = await connect();
+  assert.deepEqual(getStateSyncMessages(reopened.postedMessages).at(-1)?.state.actionLog, []);
+});
+
 test('background UI port waits for persisted window access to be restored before syncing', async () => {
   let releaseStorageRead = () => {};
   const storageRead = new Promise<void>((resolve) => {

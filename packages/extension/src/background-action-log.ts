@@ -94,7 +94,7 @@ export function createActionLogController(
   ) => Promise<void>;
   restoreActionLog: () => Promise<void>;
   clearActionLog: () => Promise<void>;
-  clearActionLogForTab: (tabId: number) => Promise<void>;
+  clearActionLogForTab: (tabId: number, throughId?: string) => Promise<void>;
 } {
   let mutations: Promise<void> = Promise.resolve();
 
@@ -239,13 +239,26 @@ where an operation happened even if that operation later revokes the session. */
     return restoration;
   }
 
-  /** Remove only a closed tab's history, including any earlier in-flight write.
-Late responses are rejected by the tab-existence check in append. */
-  async function clearActionLogForTab(tabId: number): Promise<void> {
+  /** A closed tab loses its whole history. A panel clears through the newest
+  entry in its snapshot, preserving calls that arrived after the click. */
+  async function clearActionLogForTab(tabId: number, throughId?: string): Promise<void> {
     await restoreActionLog();
     await mutate(async () => {
-      state.actionLog = state.actionLog.filter((entry) => entry.tabId !== tabId);
-      await persistHistory();
+      const history = state.actionLog;
+      const end =
+        throughId === undefined
+          ? history.length - 1
+          : history.findIndex((entry) => entry.tabId === tabId && entry.id === throughId);
+      if (end < 0) return;
+      if (throughId !== undefined && !historyRestored)
+        throw new Error('Activity storage unavailable');
+      state.actionLog = history.filter((entry, i) => entry.tabId !== tabId || i > end);
+      try {
+        await persistHistory();
+      } catch (error) {
+        if (throughId !== undefined) state.actionLog = history;
+        throw error;
+      }
     });
   }
 

@@ -766,8 +766,20 @@ test('inline views retain navigation and inspect selected activity without chang
     assert.equal(document.querySelector('.activity-method')?.textContent, 'page.get_storage');
     slider.dispatchEvent(escape);
     assert.equal(document.querySelectorAll('.activity-card').length, 2);
+    filter(3);
     document.getElementById('activity-clear')?.click();
-    document.querySelector<HTMLButtonElement>('.undo button')?.click();
+    assert.deepEqual(
+      pair.left.postedMessages.at(-1),
+      {
+        type: 'activity.clear',
+        tabId: 41,
+        throughId: 'current',
+      },
+      'clear includes entries outside the active filter'
+    );
+    pair.left.dispatchMessage(createSidepanelStateSync(true));
+    assert.equal(document.querySelector('#action-log')?.textContent, 'No history');
+    pair.left.dispatchMessage(sync);
     assert.equal(document.querySelectorAll('.activity-card').length, 2);
     const restricted = createSidepanelStateSync(true);
     restricted.state.currentTab!.restricted = true;
@@ -1694,7 +1706,7 @@ test('section headings use uppercase', async () => {
   assert.match(css, /\.eyebrow\s*\{[^}]*text-transform:\s*uppercase/u);
 });
 
-test('sidepanel clears activity only from this view and keeps new events visible', async (t) => {
+test('sidepanel clears grouped and filtered activity and shows new events', async (t) => {
   const html = await readFile(SIDEPANEL_HTML_URL, 'utf8');
   const savedChrome = Reflect.get(globalThis, 'chrome') ?? MISSING;
   const savedSetInterval = globalThis.setInterval;
@@ -1718,7 +1730,7 @@ test('sidepanel clears activity only from this view and keeps new events visible
     createActionLogEntry('query-1', 'dom.query', 50),
   ];
   const snapshot = createSidepanelStateSync(true, null, null, entries);
-  const originalSnapshot = structuredClone(snapshot);
+  const empty = createSidepanelStateSync(true);
 
   await withDocument(html, async ({ window }) => {
     Reflect.set(window, 'location', new URL('https://example.com/sidepanel.html'));
@@ -1740,28 +1752,28 @@ test('sidepanel clears activity only from this view and keeps new events visible
     assert.equal(count.hidden, false);
     assert.equal(count.textContent, '(3)', 'count calls before grouping repeated pings');
     assert.equal(document.querySelector<HTMLElement>('.filters')?.hidden, true);
-    const messagesBeforeClear = [...pair.left.postedMessages];
-
     log.scrollTop = 100;
     clear.click();
+    assert.deepEqual(pair.left.postedMessages.at(-1), {
+      type: 'activity.clear',
+      tabId: 41,
+      throughId: 'ping-2',
+    });
+    pair.left.dispatchMessage(empty);
     assert.equal(log.querySelectorAll('.activity-card').length, 0);
-    assert.match(log.textContent ?? '', /Activity hidden/);
+    assert.equal(log.textContent, 'No history');
     assert.equal(count.hidden, true);
     assert.equal(log.scrollTop, 0);
     assert.equal(clear.disabled, true);
     assert.equal(clear.hidden, true);
     assert.equal(summary.hidden, true);
     assert.equal(histogram.hidden, true);
-    assert.deepEqual(pair.left.postedMessages, messagesBeforeClear, 'clearing stays local');
-    assert.deepEqual(snapshot, originalSnapshot, 'the underlying history is unchanged');
-
-    pair.left.dispatchMessage(snapshot);
-    assert.equal(log.querySelectorAll('.activity-card').length, 0, 'sync must not restore events');
+    pair.left.dispatchMessage(empty);
+    assert.equal(log.textContent, 'No history');
     pair.left.dispatchMessage(
       createSidepanelStateSync(true, null, null, [
         // Even events with the same timestamp as cleared entries are new by ID.
         createActionLogEntry('ping-3', 'health.ping', 75, { at: entries[0].at }),
-        ...entries,
       ])
     );
     assert.equal(log.querySelectorAll('.activity-card').length, 1);
@@ -1771,23 +1783,8 @@ test('sidepanel clears activity only from this view and keeps new events visible
     assert.equal(clear.disabled, false);
     assert.equal(clear.hidden, false);
     clear.click();
-    pair.left.dispatchMessage(snapshot);
+    pair.left.dispatchMessage(empty);
     assert.equal(log.querySelectorAll('.activity-card').length, 0);
-    window.dispatchEvent(new window.Event('beforeunload'));
-  });
-
-  const reopenedPair = createMessagePortPair();
-  Reflect.set(
-    globalThis,
-    'chrome',
-    createChromeFake({ runtime: { connect: () => reopenedPair.left.port } })
-  );
-  await withDocument(html, async ({ window }) => {
-    Reflect.set(window, 'location', new URL('https://example.com/sidepanel.html'));
-    await importFreshSidepanelScript();
-    await flushMicrotasks();
-    reopenedPair.left.dispatchMessage(snapshot);
-    assert.equal(document.querySelectorAll('#action-log .activity-card').length, 2);
     window.dispatchEvent(new window.Event('beforeunload'));
   });
 });

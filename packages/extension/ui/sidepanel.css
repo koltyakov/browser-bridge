@@ -594,8 +594,8 @@ body {
 }
 #activity-count {
   color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  font: 500 12px/1.4 system-ui;
+  font-variant-numeric: proportional-nums;
 }
 #activity-clear {
   font-size: 11px;
@@ -618,8 +618,7 @@ body {
 .filters button,
 .quiet button,
 .inspect button,
-.no-match,
-.undo button {
+.no-match {
   padding: 5px 8px;
   min-height: 26px;
   background: var(--panel);
@@ -726,16 +725,9 @@ body {
   align-items: center;
 }
 .call .activity-title {
-  font:
-    600 12px/1.4 ui-monospace,
-    Menlo,
-    monospace;
-  letter-spacing: -0.03em;
+  font: 600 12px/1.4 system-ui;
   gap: 5px;
   flex: 1;
-}
-.call .activity-source-tags {
-  font-family: system-ui;
 }
 .call .activity-method {
   flex: 0 1 auto;
@@ -857,19 +849,6 @@ body {
   color: var(--accent);
   font-size: 12px;
 }
-.undo {
-  display: flex;
-  position: fixed;
-  bottom: 56px;
-  background: var(--ink);
-  color: var(--bg);
-  border-radius: 10px;
-  align-items: center;
-  gap: 14px;
-  padding: 7px 8px 7px 14px;
-  align-self: center;
-  z-index: 12;
-}
 .views {
   display: flex;
   margin: 6px 0 0;
@@ -946,10 +925,34 @@ body {
   margin: 0 0 10px;
 }
 .view-body .setup-connect-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 6px;
   margin: 0;
-  padding: 6px 12px;
+  padding: 4px 12px;
   border-top: 1px solid var(--stroke);
-  background: color-mix(in srgb, var(--ink) 3%, var(--panel));
+  background: color-mix(in srgb, var(--ink) 5%, var(--panel));
+}
+.setup-connect-prompt .setup-copy-link {
+  justify-items: center;
+  padding: 4px 6px;
+  margin-right: -6px;
+  border-radius: 5px;
+}
+.setup-copy-link-idle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.setup-copy-link-idle .glyph {
+  width: 14px;
+  height: 14px;
+}
+.setup-connect-prompt .setup-copy-link:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  text-decoration: none;
 }
 .panel .example-cmd {
   background: var(--panel);

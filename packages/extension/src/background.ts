@@ -2266,6 +2266,7 @@ async function handleUiMessage(
     getAgentTabState,
     moveAgentToTab,
     requestWindowAction: windowActions.request,
+    clearActionLogForTab,
     updateAccessSettings: accessSettings.update,
   });
 }

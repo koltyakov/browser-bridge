@@ -506,7 +506,10 @@ function details(row: ActionLogEntry, group: ActionLogEntry[]) {
   return block;
 }
 
-export function createPanelActivity(showExamples: () => void) {
+export function createPanelActivity(
+  showExamples: () => void,
+  clearHistory: (tabId: number, throughId: string) => void
+) {
   const panel = document.querySelector('main')!;
   const activity = document.getElementById('activity-section')!;
   const log = document.getElementById('action-log')!;
@@ -520,8 +523,6 @@ export function createPanelActivity(showExamples: () => void) {
   const activityCount = document.getElementById('activity-count')!;
   const noMatch = document.querySelector<HTMLButtonElement>('.no-match')!;
   const readout = document.querySelector<HTMLButtonElement>('.readout')!;
-  const undo = document.querySelector<HTMLElement>('.undo')!;
-  const undoButton = undo.querySelector('button')!;
   chart.querySelector('.activity-histogram-label')!.prepend(icon('usage'));
   const last = ACTIVITY_HISTOGRAM_BARS - 1;
   bins.max = String(last);
@@ -533,8 +534,7 @@ export function createPanelActivity(showExamples: () => void) {
   let hovered = -1;
   let group: Group = 'All';
   let hiddenCount = 0;
-  let undoTimer: ReturnType<typeof setTimeout>;
-  const cleared = new Set<string>();
+  let justCleared = false;
   const expanded = new Set<string>();
   const rows = new Map<HTMLElement, ActionLogEntry[]>();
   function bucket(row: ActionLogEntry) {
@@ -658,7 +658,7 @@ export function createPanelActivity(showExamples: () => void) {
   function refresh() {
     if (!snapshot) return;
     const visible = entries.filter(matches);
-    clear.hidden = clear.disabled = !entries.length;
+    clear.hidden = clear.disabled = !entries.length || !snapshot.currentTab;
     groups.forEach((key, i) => {
       const n = entries.filter((e) => inGroup(e, key)).length;
       chips[i].hidden = n === 0 && group !== key;
@@ -707,7 +707,6 @@ export function createPanelActivity(showExamples: () => void) {
     const count = other.reduce((n, item) => n + (item.actionCount ?? 0), 0);
     const disabled = !state.currentTab?.enabled;
     const restricted = state.currentTab?.restricted;
-    const reset = state.actionLog.length > 0;
     const quiet = document.createElement('div');
     quiet.className = 'quiet';
     const label = document.createElement('b');
@@ -719,21 +718,22 @@ export function createPanelActivity(showExamples: () => void) {
       message.textContent = 'Browser Bridge can’t inspect or interact with this page.';
       return;
     }
-    label.textContent = reset
-      ? 'Activity hidden'
-      : count
-        ? 'Activity is in other tabs'
-        : disabled
-          ? 'Window access is off'
-          : 'No requests on this tab';
-    message.textContent = reset
-      ? 'Reopen the panel to see this history again.'
-      : count
-        ? `${count} ${count === 1 ? 'action' : 'actions'} across ${other.length} other ${other.length === 1 ? 'tab' : 'tabs'}. Switch tabs to see those requests.`
-        : disabled
-          ? 'Enable access above when you want to use this window.'
-          : 'Run a request in your coding agent to see it here.';
-    if (disabled || reset) return;
+    if (justCleared) {
+      label.textContent = 'No history';
+      message.remove();
+      return;
+    }
+    label.textContent = count
+      ? 'Activity is in other tabs'
+      : disabled
+        ? 'Window access is off'
+        : 'No history';
+    message.textContent = count
+      ? `${count} ${count === 1 ? 'action' : 'actions'} across ${other.length} other ${other.length === 1 ? 'tab' : 'tabs'}. Switch tabs to see those requests.`
+      : disabled
+        ? 'Enable access above when you want to use this window.'
+        : 'Run a request in your coding agent to see it here.';
+    if (disabled) return;
     const button = document.createElement('button');
     button.textContent = count ? 'Show active tabs' : 'Browse prompt examples';
     button.addEventListener('click', (event) => {
@@ -747,25 +747,13 @@ export function createPanelActivity(showExamples: () => void) {
     quiet.append(button);
   }
   clear.addEventListener('click', () => {
-    if (!snapshot) return;
-    const ids = entries.map((row) => row.id);
-    ids.forEach((id) => cleared.add(id));
+    if (!snapshot?.currentTab || !entries.length) return;
+    clearHistory(snapshot.currentTab.tabId, entries[0].id);
+    justCleared = true;
     group = 'All';
     selectedAt = null;
+    hiddenCount = 0;
     log.scrollTop = 0;
-    render(snapshot);
-    undo.hidden = false;
-    undoButton.focus();
-    undoButton.onclick = () => {
-      ids.forEach((id) => cleared.delete(id));
-      undo.hidden = true;
-      if (snapshot) render(snapshot);
-      clear.focus();
-    };
-    clearTimeout(undoTimer);
-    undoTimer = setTimeout(() => {
-      undo.hidden = true;
-    }, 6500);
   });
   function updateChart() {
     histogram = buildActivityHistogram(entries);
@@ -788,16 +776,16 @@ export function createPanelActivity(showExamples: () => void) {
     const changed = !snapshot || snapshot.currentTab?.tabId !== state.currentTab?.tabId;
     const previous = snapshot?.actionLog[0];
     snapshot = state;
-    if (changed) {
+    if (changed || state.actionLog.length) justCleared = false;
+    if (changed || !state.actionLog.length) {
       selectedAt = null;
       group = 'All';
-      undo.hidden = true;
       expanded.clear();
       hiddenCount = 0;
       bins.value = bins.max;
       log.scrollTop = 0;
     }
-    entries = state.actionLog.filter((row) => !cleared.has(row.id));
+    entries = state.actionLog;
     for (const id of expanded) if (!entries.some((row) => row.id === id)) expanded.delete(id);
     panel.classList.toggle('idle', !entries.length);
     updateChart();
@@ -831,7 +819,6 @@ export function createPanelActivity(showExamples: () => void) {
     render,
     dispose() {
       clearInterval(timer);
-      clearTimeout(undoTimer);
       observer?.disconnect();
     },
   };

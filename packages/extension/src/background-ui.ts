@@ -26,6 +26,7 @@ export type UiDeps = {
   ) => Promise<void>;
   setCurrentWindowEnabled: (enabled: boolean) => Promise<void>;
   updateAccessSettings?: (settings: unknown) => Promise<void>;
+  clearActionLogForTab?: (tabId: number, throughId: string) => Promise<void>;
   getAgentTabState?: (windowId: number, currentTabId: number) => Promise<AgentTabUiState[]>;
   moveAgentToTab?: (tabId: number) => Promise<void>;
   requestWindowAction?: (
@@ -234,6 +235,30 @@ export async function handleUiMessage(
   if (message?.type === 'setup.status.refresh') {
     deps.refreshSetupStatus(true);
     await emitUiStateForPort(state, port, deps);
+    return;
+  }
+
+  if (message?.type === 'activity.clear') {
+    const scope = state.uiPorts.get(port);
+    if (
+      scope?.surface !== 'sidepanel' ||
+      !deps.clearActionLogForTab ||
+      typeof message.throughId !== 'string' ||
+      !message.throughId
+    )
+      return;
+    const tabId = scope.scopeTabId ?? (await deps.getCurrentTabState(scope.scopeWindowId))?.tabId;
+    if (!tabId || tabId !== message.tabId || state.uiPorts.get(port) !== scope) return;
+    try {
+      await deps.clearActionLogForTab(tabId, message.throughId);
+    } catch {
+      postToUiPort(state, port, {
+        type: 'toggle.error',
+        error: 'Could not clear activity. Try again.',
+      });
+      return;
+    }
+    await emitUiState(state, deps);
     return;
   }
 

@@ -171,6 +171,7 @@ const versionMismatchDismiss = document.getElementById(
 ) as HTMLButtonElement;
 const setupStatusMatrix = document.getElementById('setup-status-matrix') as HTMLDivElement;
 const setupConnectPrompt = document.getElementById('setup-connect-prompt') as HTMLButtonElement;
+setupConnectPrompt.querySelector('.setup-copy-link-idle')!.prepend(panelIcon('copy'));
 const setupConnectPromptDone = setupConnectPrompt.querySelector(
   '.setup-copy-link-done'
 ) as HTMLSpanElement;
@@ -246,7 +247,10 @@ const proxySummary = proxyStatusEl.querySelector('summary')!;
 proxySummary.prepend(panelIcon('network'));
 proxySummary.append(panelIcon('down'));
 proxyStatusEl.append(copyCommand('bbx proxy disable'));
-const activity = createPanelActivity(() => selectView('examples'));
+const activity = createPanelActivity(
+  () => selectView('examples'),
+  (tabId, throughId) => port.postMessage({ type: 'activity.clear', tabId, throughId })
+);
 
 for (const trigger of [accessOptions, otherWindows]) {
   const body = document.querySelector<HTMLElement>(`.${trigger.id}-dropdown`)!;
