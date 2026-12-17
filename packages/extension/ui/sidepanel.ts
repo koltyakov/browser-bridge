@@ -15,6 +15,7 @@ import {
   getSidepanelCurrentTabView,
   getSidepanelNativeStatusView,
   getUnstableConnectionDiagnostic,
+  getVersionDifference,
   getVersionMismatchView,
   getMcpSetupCellState,
   getNpmInstallCommand,
@@ -237,7 +238,9 @@ flowToggle.addEventListener('click', () => {
   flowToggle.title = paused ? 'Play animation' : 'Pause animation';
   flowToggle.setAttribute('aria-label', flowToggle.title);
 });
-document.querySelector('.versions')!.prepend(nativeLoading.querySelector('svg')!.cloneNode(true));
+const daemonBuild = document.getElementById('daemon-build')!;
+const versionDifference = document.getElementById('version-difference')!;
+versionDifference.after(nativeLoading.querySelector('svg')!.cloneNode(true));
 document.getElementById('extension-build')!.textContent = versionLabel(
   manifest.version_name ?? manifest.version
 );
@@ -1042,8 +1045,36 @@ function renderNativeStatus(
 
 function renderHostVersion(hostVersion: string | null): void {
   extensionVersion.textContent = `Extension: v${manifest.version_name ?? manifest.version}\nHarness: ${hostVersion ? `v${hostVersion}` : 'disconnected'}`;
-  document.getElementById('daemon-build')!.textContent = versionLabel(hostVersion);
+  const label = versionLabel(hostVersion);
+  if (daemonBuild.textContent !== label) {
+    daemonBuild.textContent = label;
+    renderVersionDifference(hostVersion);
+  }
   renderVersionMismatch(hostVersion);
+}
+
+function renderVersionDifference(hostVersion: string | null): void {
+  const difference = getVersionDifference(manifest.version, hostVersion);
+  versionDifference.hidden = !difference;
+  versionDifference.replaceChildren();
+  if (!difference) return;
+
+  const [icon, label] = {
+    patch: ['aligned', 'Versions aligned'],
+    minor: ['warning', 'Minor versions differ'],
+    major: ['critical', 'Major versions differ'],
+  }[difference.kind];
+  const heading = document.createElement('strong');
+  heading.append(panelIcon(icon), label);
+  const comparison = document.createElement('code');
+  comparison.textContent = difference.comparison;
+  versionDifference.dataset.kind = difference.kind;
+  versionDifference.append(heading, comparison);
+  if (difference.kind === 'major') {
+    const guidance = document.createElement('span');
+    guidance.textContent = difference.guidance;
+    versionDifference.append(guidance);
+  }
 }
 
 function renderVersionMismatch(cliVersion: string | null): void {

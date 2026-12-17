@@ -18,6 +18,7 @@ import {
   getSetupStatusView,
   getSkillSetupCellState,
   getStandaloneInstallView,
+  getVersionDifference,
   getVersionMismatchView,
   normalizeSidepanelToggleError,
   shouldPollSetupStatus,
@@ -123,6 +124,23 @@ test('tab activity age uses compact minute/second labels and handles missing tim
   assert.equal(formatTabActivityAge(Date.now()), '<1m');
 });
 
+test('Help compares numeric release components and ignores build IDs and missing versions', () => {
+  assert.equal(getVersionDifference('2.8.1', '2.8.1'), null);
+  assert.equal(getVersionDifference('2.8.1.4', '2.8.1-dev.abc123'), null);
+  assert.equal(getVersionDifference('2.8.1', '2.8'), null);
+  assert.equal(getVersionDifference('2.8.1', '2.8.invalid'), null);
+  assert.equal(getVersionDifference('2.8.1', null), null);
+  assert.deepEqual(getVersionDifference('2.8.1', '2.8.3'), {
+    kind: 'patch',
+    comparison: 'v2.8.x = v2.8.x',
+  });
+  assert.deepEqual(getVersionDifference('10.1.2', '9.9.9'), {
+    kind: 'major',
+    comparison: 'v10.x ≠ v9.x',
+    guidance: 'Update the daemon to v10.x.',
+  });
+});
+
 test('getVersionMismatchView accepts patch differences and a newer native minor, and warns on major drift', () => {
   assert.equal(getVersionMismatchView('1.8.1', '1.8.9'), null);
   assert.equal(getVersionMismatchView('1.8', '1.8.0'), null);
@@ -131,7 +149,7 @@ test('getVersionMismatchView accepts patch differences and a newer native minor,
   assert.deepEqual(getVersionMismatchView('2.0.0', '1.8.1'), {
     key: '2.0.0:1.8.1',
     message:
-      'CLI v1.8.1 and extension v2.0.0 use different protocol versions. Update the CLI and extension to compatible releases.',
+      'CLI v1.8.1 and extension v2.0.0 use different protocol versions. Update the daemon to v2.x.',
   });
 });
 

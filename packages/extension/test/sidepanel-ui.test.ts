@@ -1515,6 +1515,12 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
     portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '1.2.0-dev.b22768cd'));
     assert.equal(document.getElementById('extension-build')?.textContent, 'v1.2.9-dev');
     assert.equal(document.getElementById('daemon-build')?.textContent, 'v1.2.0-dev');
+    const difference = document.querySelector('.versions #version-difference');
+    assert.ok(difference instanceof HTMLElement);
+    assert.equal(difference.hidden, false);
+    assert.equal(difference.dataset.kind, 'patch');
+    assert.equal(difference.querySelector('strong')?.textContent, 'Versions aligned');
+    assert.equal(difference.querySelector('code')?.textContent, 'v1.2.x = v1.2.x');
     assert.equal(document.getElementById('setup-host-version'), null);
     assert.equal(
       document.getElementById('extension-version')?.textContent,
@@ -1535,7 +1541,11 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
 
     portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '1.3.0'));
     assert.equal(mismatchBanner.hidden, true, 'minor-only differences remain compatible');
+    assert.equal(difference.dataset.kind, 'minor');
+    assert.equal(difference.querySelector('strong')?.textContent, 'Minor versions differ');
+    assert.equal(difference.querySelector('code')?.textContent, 'v1.2.x ≠ v1.3.x');
     portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '1.1.9'));
+    assert.equal(difference.querySelector('code')?.textContent, 'v1.2.x ≠ v1.1.x');
     assert.equal(mismatchBanner.hidden, false, 'an older minor gets an advisory');
     assert.equal(mismatchBanner.getAttribute('role'), 'status');
     assert.match(mismatchMessage.textContent ?? '', /works with extension/);
@@ -1575,8 +1585,12 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
     assert.equal(mismatchCommands.hidden, true);
     assert.equal(
       mismatchMessage.textContent,
-      'CLI v2.0.0 and extension v1.2.9 use different protocol versions. Update the CLI and extension to compatible releases.'
+      'CLI v2.0.0 and extension v1.2.9 use different protocol versions. Update the extension to v2.x.'
     );
+    assert.equal(difference.dataset.kind, 'major');
+    assert.equal(difference.querySelector('strong')?.textContent, 'Major versions differ');
+    assert.equal(difference.querySelector('code')?.textContent, 'v1.x ≠ v2.x');
+    assert.equal(difference.querySelector('span')?.textContent, 'Update the extension to v2.x.');
 
     dismissMismatch.click();
     assert.equal(mismatchBanner.hidden, true);
@@ -1585,6 +1599,15 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
 
     portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '3.0.0'));
     assert.equal(mismatchBanner.hidden, false, 'a different mismatch should be visible');
+    assert.equal(difference.querySelector('span')?.textContent, 'Update the extension to v3.x.');
+    portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '1.2.9-dev.105eaf9c'));
+    assert.equal(difference.hidden, true, 'matching versions need no indicator');
+    assert.equal(difference.textContent, '');
+    portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '1.2.8'));
+    assert.equal(difference.hidden, false);
+    assert.equal(difference.querySelector('span'), null, 'old guidance is cleared');
+    portPair.left.dispatchMessage(createSidepanelStateSync(true, null, null));
+    assert.equal(difference.hidden, true, 'no comparison without a daemon version');
     window.dispatchEvent(new window.Event('beforeunload'));
   });
 });

@@ -184,6 +184,47 @@ export function getStandaloneInstallView(
   };
 }
 
+function parseRelease(version: string | null | undefined) {
+  // Compare release numbers, ignoring Chrome's fourth component and dev build IDs.
+  const match = /^(\d+)\.(\d+)(?:\.(\d+)(?:\.\d+)?)?(?:[-+][\w.+-]+)?$/u.exec(version ?? '');
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: match[3] === undefined ? null : Number(match[3]),
+  };
+}
+
+export function getVersionDifference(
+  extensionVersion: string | null | undefined,
+  daemonVersion: string | null | undefined
+) {
+  const extension = parseRelease(extensionVersion);
+  const daemon = parseRelease(daemonVersion);
+  if (!extension || !daemon) return null;
+
+  if (extension.major !== daemon.major) {
+    const older = extension.major < daemon.major ? 'extension' : 'daemon';
+    return {
+      kind: 'major',
+      comparison: `v${extension.major}.x ≠ v${daemon.major}.x`,
+      guidance: `Update the ${older} to v${Math.max(extension.major, daemon.major)}.x.`,
+    } as const;
+  }
+  const line = `v${extension.major}.${extension.minor}.x`;
+  if (extension.minor !== daemon.minor) {
+    return {
+      kind: 'minor',
+      comparison: `${line} ≠ v${daemon.major}.${daemon.minor}.x`,
+      daemonOlder: daemon.minor < extension.minor,
+    } as const;
+  }
+  if (extension.patch === null || daemon.patch === null || extension.patch === daemon.patch) {
+    return null;
+  }
+  return { kind: 'patch', comparison: `${line} = ${line}` } as const;
+}
+
 /** Minor drift is advisory, never a connection or access gate. Only recommend
 the update command when the host explicitly advertises feed-free support. */
 export function getVersionMismatchView(
@@ -191,16 +232,10 @@ export function getVersionMismatchView(
   cliVersion: string | null | undefined,
   update: { nativeUpdateSupported?: boolean; installCommand?: string | null } = {}
 ): VersionMismatchView | null {
-  const extensionMajor = getMajorVersion(extensionVersion);
-  const cliMajor = getMajorVersion(cliVersion);
-  if (!extensionMajor || !cliMajor) {
-    return null;
-  }
-  if (extensionMajor === cliMajor) {
-    const extensionMinor = Number(extensionVersion?.split('.')[1]);
-    const cliMinor = Number(cliVersion?.split('.')[1]);
-    // Patch differences and a newer native host require no binary upgrade.
-    if (extensionMinor <= cliMinor) return null;
+  const difference = getVersionDifference(extensionVersion, cliVersion);
+  if (!difference || difference.kind === 'patch') return null;
+  if (difference.kind === 'minor') {
+    if (!difference.daemonOlder) return null;
     const [recommendation, commands] = update.nativeUpdateSupported
       ? ['To update BBX, run these commands in order:', ['bbx update', 'bbx restart']]
       : update.installCommand
@@ -216,13 +251,8 @@ export function getVersionMismatchView(
 
   return {
     key: `${extensionVersion}:${cliVersion}`,
-    message: `CLI v${cliVersion} and extension v${extensionVersion} use different protocol versions. Update the CLI and extension to compatible releases.`,
+    message: `CLI v${cliVersion} and extension v${extensionVersion} use different protocol versions. ${difference.guidance}`,
   };
-}
-
-function getMajorVersion(version: string | null | undefined): string | null {
-  const match = typeof version === 'string' ? /^(\d+)\.(\d+)(?:\.|$)/u.exec(version) : null;
-  return match ? match[1] : null;
 }
 
 function getSetupInstallState(setupStatus: SetupStatusInstallState): {
