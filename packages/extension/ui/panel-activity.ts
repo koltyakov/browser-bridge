@@ -532,7 +532,6 @@ export function createPanelActivity(
   clearHistory: (tabId: number, throughId: string) => void
 ) {
   const panel = document.querySelector('main')!;
-  const activity = document.getElementById('activity-section')!;
   const log = document.getElementById('action-log')!;
   const chart = document.getElementById('activity-histogram')!;
   const bars = document.getElementById('activity-histogram-bars')!;
@@ -642,12 +641,6 @@ export function createPanelActivity(
     filters.append(button);
     return button;
   });
-  function syncFade() {
-    activity.dataset.moreBelow = String(log.scrollHeight > log.clientHeight + log.scrollTop + 1);
-  }
-  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(syncFade) : null;
-  observer?.observe(log);
-  log.addEventListener('scroll', syncFade);
   function createCard(visible: ActionLogEntry[], index: number, count: number) {
     const item = renderActionLogEntry(visible[index], visible, index, count);
     const button = item.querySelector('button')!;
@@ -663,14 +656,12 @@ export function createPanelActivity(
     button.addEventListener('click', () => {
       toggle(Boolean(info.hidden));
       if (!info.hidden) item.scrollIntoView?.({ block: 'nearest' });
-      syncFade();
     });
     item.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !info.hidden) {
         event.stopPropagation();
         toggle(false);
         button.focus();
-        syncFade();
       }
     });
     rows.set(item, visible.slice(index, index + count));
@@ -721,7 +712,6 @@ export function createPanelActivity(
       card?.querySelector<HTMLButtonElement>(target)?.focus({ preventScroll: true });
     }
     highlight(-1);
-    syncFade();
   }
   function empty(state: UiSnapshot) {
     const other = state.agentTabs?.filter((item) => item.tabId !== state.currentTab?.tabId) ?? [];
@@ -840,7 +830,6 @@ export function createPanelActivity(
     render,
     dispose() {
       clearInterval(timer);
-      observer?.disconnect();
     },
   };
 }

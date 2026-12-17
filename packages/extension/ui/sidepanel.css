@@ -220,17 +220,47 @@ body {
 .access-page,
 .view-body {
   box-sizing: border-box;
-  width: 100%;
   min-height: 160px;
   overflow: auto;
-  scrollbar-width: thin;
   margin-top: 10px;
   color: var(--ink);
   font-size: 12px;
 }
+.access-page {
+  width: 100%;
+  scrollbar-width: thin;
+}
+.view-body,
+#activity-section {
+  --scrollbar: 4px;
+  --scroll-outset: calc(var(--pad) - 2px);
+  margin-right: calc(-1 * var(--scroll-outset));
+}
+/* Extend only the scrolling area into the panel's right padding. */
+.view-body,
+#action-log:has(.activity-card) {
+  scrollbar-gutter: stable;
+}
 .view-body {
   flex: 1 1 auto;
-  padding: 0 2px 10px;
+  padding: 0 calc(var(--pad) - var(--scrollbar)) 10px 2px;
+}
+#activity-section {
+  padding-right: var(--scroll-outset);
+}
+#action-log:has(.activity-card) {
+  margin-right: calc(-1 * var(--scroll-outset));
+  padding-right: calc(var(--scroll-outset) - var(--scrollbar));
+}
+:is(.view-body, #action-log)::-webkit-scrollbar {
+  width: var(--scrollbar);
+}
+:is(.view-body, #action-log)::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  border-radius: 0;
+}
+:is(.view-body, #action-log)::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
 }
 .page-title {
   display: flex;
@@ -594,7 +624,7 @@ body {
 }
 #activity-count {
   color: var(--muted);
-  font: 500 12px/1.4 system-ui;
+  font: 300 12px/1.4 system-ui;
   font-variant-numeric: proportional-nums;
 }
 #activity-clear {
@@ -623,6 +653,9 @@ body {
   border: 1px solid var(--stroke);
   border-radius: 6px;
 }
+.filters button {
+  font-weight: 300;
+}
 .filters button:hover,
 .quiet button:hover,
 .no-match:hover {
@@ -646,17 +679,26 @@ body {
   --axis: 24px;
   --text-start: calc(var(--axis) + 10px + var(--row-gap));
   display: block;
-  background: var(--panel);
-  border-radius: 10px;
   flex: 0 1 auto;
-  border: 1px solid var(--stroke);
 }
 #activity-section .activity-card {
-  border: 0;
+  border-block: 0;
   border-radius: 0;
+  box-shadow: none;
+  overflow: clip;
   padding: 0;
   min-height: 0;
   --tone: var(--blue);
+}
+#activity-section .activity-card:first-child {
+  border-top: 1px solid var(--stroke);
+  border-top-left-radius: 10px;
+  border-top-right-radius: 10px;
+}
+#activity-section .activity-card:last-child {
+  border-bottom: 1px solid var(--stroke);
+  border-bottom-left-radius: 10px;
+  border-bottom-right-radius: 10px;
 }
 .call,
 .inspect {
@@ -880,7 +922,7 @@ body {
   border: 0;
 }
 .quiet {
-  padding: clamp(16px, 7vh, 80px) 16px 18px;
+  padding: 16px 16px 18px;
 }
 .quiet > .glyph {
   display: grid;
@@ -897,6 +939,7 @@ body {
 .quiet b {
   color: var(--ink);
   font-size: 15px;
+  font-weight: 400;
   letter-spacing: -0.02em;
 }
 .quiet p {
@@ -1016,18 +1059,77 @@ body {
   background: color-mix(in srgb, var(--accent) 9%, transparent);
   text-decoration: none;
 }
-.panel .example-cmd {
+.examples-content > p {
+  margin: 2px 2px 10px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.example-list {
+  overflow: clip;
+  border: 1px solid var(--stroke);
+  border-radius: 11px;
   background: var(--panel);
-  border-radius: 8px;
-  padding: 10px 12px;
-  gap: 12px;
-  font: 12px/1.45 system-ui;
 }
-.example-cmd + .example-cmd {
-  margin-top: 8px;
+.example-list .example-cmd.copy-step {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 40px;
+  grid-template-areas: 'art title copy' 'art prompt prompt';
+  gap: 3px 11px;
+  padding: 12px 13px 12px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font: 400 12px/1.45 system-ui;
+  user-select: none;
 }
-.view-body .example-cmd:hover {
-  border-color: var(--muted);
+.example-cmd + .example-cmd::before {
+  content: '';
+  position: absolute;
+  inset: 0 13px auto;
+  height: 1px;
+  background: var(--stroke);
+}
+.example-cmd img {
+  grid-area: art;
+  width: 100%;
+  aspect-ratio: 5 / 4;
+}
+.example-cmd strong {
+  grid-area: title;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.example-cmd code {
+  grid-area: prompt;
+  color: color-mix(in srgb, var(--ink) 33%, var(--muted));
+}
+.example-cmd > .glyph,
+.example-cmd [role='status'] {
+  grid-area: copy;
+}
+.example-list .example-cmd:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--teal) 5%, var(--panel));
+}
+.example-cmd:is(:hover, :focus-visible) > .glyph {
+  color: var(--teal);
+}
+.example-cmd:has([role='status']:not(:empty)) > .glyph {
+  visibility: hidden;
+}
+.example-cmd.copy-step [role='status']:not(:empty) {
+  position: static;
+  justify-self: end;
+  background: none;
+  color: var(--teal);
+  font: 500 11px system-ui;
+}
+@media (max-width: 375px) {
+  .example-list .example-cmd.copy-step {
+    grid-template-columns: 48px minmax(0, 1fr) 40px;
+    gap: 3px 8px;
+    padding: 10px 10px 10px 6px;
+  }
 }
 .resources h2 {
   font-size: 15px;

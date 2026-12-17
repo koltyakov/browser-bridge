@@ -1732,17 +1732,6 @@ button:hover {
   margin-top: 12px;
 }
 
-#activity-section[data-more-below="true"]:has(.activity-card)::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 8px;
-  height: 24px;
-  background: linear-gradient(transparent, var(--bg));
-  pointer-events: none;
-}
-
 #activity-section:not(:has(.activity-card)) {
   margin-top: 18px;
   min-height: fit-content;
@@ -1924,12 +1913,10 @@ button:hover {
   align-content: start;
 }
 
-#activity-section .stack::-webkit-scrollbar,
 .setup-status-matrix-wrap::-webkit-scrollbar {
   width: 4px;
   height: 4px;
 }
-#activity-section .stack::-webkit-scrollbar-thumb,
 .setup-status-matrix-wrap::-webkit-scrollbar-thumb {
   background: var(--stroke);
   border-radius: 2px;

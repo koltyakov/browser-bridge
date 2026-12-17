@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="64" viewBox="0 0 80 64" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8">
+  <style>
+    :root { --ink: #35425a; --paper: #fff; --line: #94a4ba; --wash: .16 }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #d0d9ea; --paper: #272e3d; --line: #94a4ba; --wash: .22 }
+    }
+    .scene { display: none }
+    .scene:target { display: inline }
+    .paper { fill: var(--paper); stroke: var(--ink) }
+    .lines { stroke: var(--line); stroke-width: 2.4 }
+    .color { fill: currentColor; stroke: var(--ink) }
+  </style>
+  <defs>
+    <g id="wash">
+      <path d="M7 37C4 23 14 16 24 10S45 1 57 9s20 19 15 32-17 18-32 18S10 53 7 37Z" fill="currentColor" opacity="var(--wash)"/>
+      <path d="M66 6v7m-3.5-3.5h7M8 43v5m-2.5-2.5h5" stroke="currentColor"/>
+    </g>
+    <g id="window">
+      <rect x="12" y="12" width="51" height="36" rx="5" class="paper"/>
+      <path d="M12 21v-4a5 5 0 0 1 5-5h41a5 5 0 0 1 5 5v4Z" class="color"/>
+      <path d="M18 16.5h.1m4 0h.1m4 0h.1" stroke="#29364e" stroke-width="2.2"/>
+    </g>
+    <g id="tick">
+      <circle r="11" fill="#55cfa2" stroke="var(--ink)"/>
+      <path d="m-5 0 3.6 3.5L5-4" stroke="#17453a" stroke-width="2.5"/>
+    </g>
+  </defs>
+  <g id="testing" class="scene" color="#7caeff">
+    <use href="#wash"/>
+    <use href="#window"/>
+    <path d="m19 28 2 2 4-5m-6 13 2 2 4-5" stroke="#26a47c" stroke-width="2.3"/>
+    <path d="M31 28h21M31 38h12" class="lines"/>
+    <use href="#tick" x="58" y="44"/>
+  </g>
+  <g id="docs" class="scene" color="#ffac5c">
+    <use href="#wash" transform="translate(80 0) scale(-1 1)"/>
+    <rect x="19" y="11" width="34" height="43" rx="4" transform="rotate(-9 36 32)" class="color"/>
+    <path d="M26 9h20l11 11v28q0 4-4 4H26q-4 0-4-4V13q0-4 4-4Z" class="paper"/>
+    <path d="M46 9v8q0 3 3 3h8" stroke="var(--ink)"/>
+    <path d="M29 19h10" stroke="currentColor" stroke-width="3.5"/>
+    <path d="M29 27h20M29 33h15M29 39h9" class="lines"/>
+    <g transform="rotate(35 55 39)" stroke="var(--ink)">
+      <path d="M51 21a4 4 0 0 1 8 0v28l-4 8-4-8Z" fill="#ffce62"/>
+      <path d="M51 23v-2a4 4 0 0 1 8 0v2Z" fill="#ff8f79"/>
+      <path d="M51 49h8l-4 8Z" fill="#ffe7c0"/>
+    </g>
+  </g>
+  <g id="dashboard" class="scene" color="#56c6bb">
+    <use href="#wash"/>
+    <path d="M33 45v9h14v-9M27 54h26" class="paper"/>
+    <rect x="12" y="12" width="56" height="35" rx="4" class="paper"/>
+    <circle cx="27" cy="29" r="8" stroke="#58c5bc" stroke-width="5"/>
+    <path d="M27 21a8 8 0 0 1 8 8" stroke="#ff9d65" stroke-width="5" stroke-linecap="butt"/>
+    <path d="M43 38v-5m8 5V28m8 10V24" stroke="#80aaf8" stroke-width="4"/>
+    <path d="m41 26 8-6 6 1 7-7" stroke="#259b8c" stroke-width="2.3"/>
+  </g>
+  <g id="access" class="scene" color="#ab92ed">
+    <use href="#wash"/>
+    <rect x="11" y="15" width="51" height="33" rx="5" class="paper"/>
+    <rect x="30" y="11" width="13" height="8" rx="3" class="color"/>
+    <circle cx="25" cy="28" r="5" class="color"/>
+    <path d="M16 41a9 7 0 0 1 18 0Z" class="color"/>
+    <path d="M40 26h14M40 32h7" class="lines"/>
+    <path d="M58 29q5 4 12 5-1 16-12 21-11-5-12-21 7-1 12-5Z" fill="#7fa9fa" stroke="var(--ink)"/>
+    <path d="m53 41 3 3 6-7" stroke="#233857" stroke-width="2.4"/>
+  </g>
+  <g id="research" class="scene" color="#65bade">
+    <use href="#wash"/>
+    <rect x="13" y="14" width="34" height="38" rx="4" transform="rotate(-10 30 33)" class="color"/>
+    <rect x="22" y="9" width="34" height="40" rx="4" class="paper"/>
+    <path d="M29 17h13" stroke="#ff9962" stroke-width="3"/>
+    <path d="M29 24h20M29 30h12M29 36h8" class="lines"/>
+    <path d="m57 44 10 10" stroke="var(--ink)" stroke-width="7"/>
+    <path d="m57 44 10 10" stroke="#ffa863" stroke-width="3.5"/>
+    <circle cx="49" cy="35" r="12" fill="#ace4f5" fill-opacity=".87" stroke="var(--ink)" stroke-width="2.6"/>
+    <path d="M42 34q1-5 6-6" stroke="white" stroke-width="2.5"/>
+  </g>
+  <g id="invoices" class="scene" color="#6ccb9e">
+    <use href="#wash"/>
+    <path d="M12 11h29v37l-5-3-5 3-5-3-5 3-5-3-4 3Z" class="paper"/>
+    <path d="M19 18h10M19 25h15M19 31h11" class="lines"/>
+    <path d="M48 12q11 0 11 10m-5-4 5 5 5-5" stroke="#36ac7a" stroke-width="2.4"/>
+    <rect x="31" y="28" width="36" height="27" rx="3" class="paper"/>
+    <path d="M31 36v-5a3 3 0 0 1 3-3h30a3 3 0 0 1 3 3v5Z" class="color"/>
+    <path d="M31 45h36M43 36v19m12-19v19" stroke="var(--ink)" stroke-width="1.4"/>
+  </g>
+  <g id="compare" class="scene" color="#80aaf8">
+    <use href="#wash"/>
+    <rect x="9" y="12" width="29" height="38" rx="4" class="paper"/>
+    <rect x="42" y="12" width="29" height="38" rx="4" class="paper"/>
+    <path d="M15 19h16m-16 6h11M48 19h16m-16 6h11" class="lines"/>
+    <path d="M15 32h16v10H15Z" class="color"/>
+    <path d="M48 32h16v10H48Z" fill="#ffb574" stroke="var(--ink)"/>
+    <circle cx="40" cy="45" r="11" class="paper"/>
+    <path d="M34 42h11l-3-3m4 9H35l3 3" stroke="var(--ink)"/>
+  </g>
+  <g id="devices" class="scene" color="#58c7b9">
+    <use href="#wash"/>
+    <rect x="10" y="12" width="49" height="32" rx="4" class="paper"/>
+    <path d="M7 44h54l-4 5H11Z" class="color"/>
+    <path d="M17 20h22v6H17Z" fill="currentColor"/>
+    <path d="M17 32h14m-14 5h23" class="lines"/>
+    <rect x="47" y="21" width="21" height="34" rx="4" class="paper"/>
+    <path d="M52 28h11v8H52Z" fill="currentColor"/>
+    <path d="M52 41h11m-11 4h7" class="lines"/>
+    <path d="M56 50h3" stroke="var(--ink)"/>
+  </g>
+  <g id="keyboard" class="scene" color="#7caeff">
+    <use href="#wash"/>
+    <rect x="10" y="23" width="58" height="27" rx="5" class="paper"/>
+    <path d="M17 30h2m6 0h2m6 0h2m6 0h2m-26 6h2m6 0h2m6 0h2m6 0h2m6 0h2m6 0h2M17 43h4m6 0h24m6 0h3" stroke="var(--line)" stroke-width="3"/>
+    <circle cx="55" cy="20" r="13" class="color"/>
+    <circle cx="55" cy="14" r="2.5" fill="#203960"/>
+    <path d="m48 18 7 1 7-1m-7 1v4m-4 5 4-5 4 5" stroke="#203960" stroke-width="2.6"/>
+  </g>
+  <g id="form" class="scene" color="#f5b457">
+    <use href="#wash"/>
+    <use href="#window"/>
+    <rect x="18" y="26" width="32" height="6" rx="2" stroke="var(--line)"/>
+    <rect x="18" y="36" width="32" height="6" rx="2" stroke="#ee745b"/>
+    <path d="M56 31q2-3 4 0l11 19q2 3-2 3H47q-4 0-2-3Z" class="color"/>
+    <path d="M58 37v6m0 5v.1" stroke="#5e3d1c" stroke-width="2.8"/>
+  </g>
+  <g id="click" class="scene" color="#ff9774">
+    <use href="#wash"/>
+    <use href="#window"/>
+    <rect x="22" y="27" width="31" height="13" rx="5" class="color"/>
+    <path d="M30 33h13" stroke="#7c382a" stroke-width="2.5"/>
+    <path d="m43 34 24 11-10 2 5 8-6 3-5-9-6 7Z" class="paper"/>
+    <path d="m60 26 4-4m-8 2 1-6m6 13 6-1" stroke="#e46e4c" stroke-width="2.2"/>
+  </g>
+  <g id="layout" class="scene" color="#ad98f4">
+    <use href="#wash"/>
+    <use href="#window"/>
+    <rect x="18" y="26" width="12" height="16" rx="2" class="color"/>
+    <path d="M36 26h20v16H36Z" stroke="var(--line)" stroke-dasharray="2 3"/>
+    <g transform="rotate(-31 53 43)">
+      <rect x="34" y="37" width="38" height="12" rx="2" fill="#ffcf76" stroke="var(--ink)"/>
+      <path d="M40 37v5m6-5v3m6-3v5m6-5v3m6-3v5" stroke="#735135" stroke-width="1.5"/>
+    </g>
+  </g>
+  <g id="network" class="scene" color="#77a6fa">
+    <use href="#wash"/>
+    <use href="#window"/>
+    <path d="M19 28h13m5 0h7M26 34h14m5 0h8M19 40h5m6 0h16" stroke="currentColor" stroke-width="3.2"/>
+    <circle cx="58" cy="43" r="11" fill="#ff947a" stroke="var(--ink)"/>
+    <path d="M58 37v7m0 4v.2" stroke="#782f21" stroke-width="2.8"/>
+  </g>
+</svg>

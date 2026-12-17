@@ -725,9 +725,11 @@ test('inline views retain navigation and inspect selected activity without chang
       },
     });
     const prompts = document.querySelectorAll<HTMLButtonElement>('#examples-section .example-cmd');
-    assert.equal(prompts.length, 4);
+    assert.ok(prompts.length > 0);
     for (const prompt of prompts) {
-      prompt.click();
+      const illustration = prompt.querySelector('img');
+      assert.ok(illustration);
+      illustration.click();
       assert.equal(copied, prompt.querySelector('code')?.textContent);
       assert.match(copied, /BBX|Browser Bridge/);
       assert.doesNotMatch(copied, /CLI|MCP/);

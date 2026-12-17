@@ -1,5 +1,6 @@
 import { copyCommand, icon as panelIcon, versionLabel } from './panel-controls.js';
 import { createPanelActivity } from './panel-activity.js';
+import { renderExamples } from './panel-examples.js';
 import type {
   SidePanelCurrentTab,
   UiSnapshot,
@@ -228,16 +229,7 @@ for (const button of views.querySelectorAll('button')) {
   button.prepend(panelIcon(glyphs[view]));
   button.addEventListener('click', () => selectView(view));
 }
-for (const prompt of [
-  'Use Browser Bridge to find out why I can’t click this button.',
-  'Use BBX to inspect the spacing on this page. Try a temporary fix and verify the result.',
-  'Use BBX to test this form with sample data. Check each field for errors and stop before submitting.',
-  'Use Browser Bridge to record network requests while I reproduce the problem. Explain which request failed and why.',
-]) {
-  const button = copyCommand(prompt);
-  button.classList.add('example-cmd');
-  examplesSection.append(button);
-}
+renderExamples(examplesSection);
 document.querySelector('.versions')!.prepend(nativeLoading.querySelector('svg')!.cloneNode(true));
 document.getElementById('extension-build')!.textContent = versionLabel(
   manifest.version_name ?? manifest.version
