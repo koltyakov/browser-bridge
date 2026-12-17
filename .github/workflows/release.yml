@@ -124,9 +124,14 @@ jobs:
       (needs.package.result == 'success' ||
        (github.event_name == 'workflow_dispatch' && needs.package.result == 'skipped'))
     runs-on: macos-15
-    environment: macos-signing
-    timeout-minutes: 60
+    environment:
+      name: macos-signing
+      deployment: false
+    timeout-minutes: 20
     outputs:
+      submission_id: ${{ steps.sign.outputs.submission_id }}
+      archive_sha256: ${{ steps.sign.outputs.archive_sha256 }}
+      code_hashes: ${{ steps.sign.outputs.code_hashes }}
       arm64: ${{ steps.sign.outputs.arm64 }}
       x64: ${{ steps.sign.outputs.x64 }}
     steps:
@@ -157,7 +162,7 @@ jobs:
           make package-native TARGET=darwin-amd64
           make package-native TARGET=darwin-arm64
 
-      - name: Sign both architectures and verify with Apple
+      - name: Sign both architectures and submit or check credentials
         id: sign
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -167,21 +172,67 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ vars.APPLE_API_ISSUER_ID }}
-          SIGN_TARGET: ${{ (github.event_name == 'push' || inputs.notarize) && 'sign-macos' || 'check-macos-signing' }}
+          SIGN_TARGET: ${{ (github.event_name == 'push' || inputs.notarize) && 'submit-macos' || 'check-macos-signing' }}
         run: make "$SIGN_TARGET"
 
-      - name: Retain the exact notarized bytes for publication and retries
+      - name: Retain the submitted bytes for verification and retries
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
-          name: notarized-darwin
+          name: signed-darwin
           path: |
             dist/cli/bbx-darwin-arm64
             dist/cli/bbx-darwin-x64
           if-no-files-found: error
 
+  notary:
+    needs: macos
+    if: >-
+      !cancelled() && needs.macos.result == 'success' &&
+      (github.event_name == 'push' || inputs.notarize)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    environment:
+      name: macos-signing
+      deployment: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Wait for acceptance and verify both tickets
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ vars.APPLE_API_ISSUER_ID }}
+          SUBMISSION_ID: ${{ needs.macos.outputs.submission_id }}
+          SUBMISSION_SHA256: ${{ needs.macos.outputs.archive_sha256 }}
+          CODE_HASHES: ${{ needs.macos.outputs.code_hashes }}
+        run: node scripts/wait-notary.mjs
+
+  tickets:
+    needs: [macos, notary]
+    if: github.event_name == 'push'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-darwin
+      - name: Check the submitted executables online
+        env:
+          ARM64: ${{ needs.macos.outputs.arm64 }}
+          X64: ${{ needs.macos.outputs.x64 }}
+        run: |
+          [[ $ARM64 =~ ^[a-f0-9]{64}$ && $X64 =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  bbx-darwin-arm64\n%s  bbx-darwin-x64\n' "$ARM64" "$X64" | shasum -a 256 -c -
+          for file in bbx-darwin-arm64 bbx-darwin-x64; do
+            chmod +x "$file"
+            codesign --verify --strict --check-notarization "$file"
+          done
+
   publish:
-    needs: [package, macos]
+    needs: [package, macos, tickets]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     environment: release
@@ -202,7 +253,7 @@ jobs:
           path: dist
       - uses: actions/download-artifact@v8
         with:
-          name: notarized-darwin
+          name: signed-darwin
           path: dist/cli
 
       - name: Verify assets and publish or resume the GitHub release

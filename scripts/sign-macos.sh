@@ -6,7 +6,7 @@ umask 077
 
 fail() { echo "macOS signing: $*" >&2; exit 1; }
 mode=${1:-}
-[[ $mode == check || $mode == notarize ]] || fail 'expected check or notarize'
+[[ $mode == check || $mode == submit || $mode == notarize ]] || fail 'expected check, submit or notarize'
 [[ $(uname -s) == Darwin ]] || fail 'requires macOS'
 for name in APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8_BASE64 \
   APPLE_SIGNING_IDENTITY APPLE_TEAM_ID APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
@@ -115,25 +115,42 @@ fi
 xcrun notarytool submit "$work/submission.zip" "${auth[@]}" --no-progress --output-format json > "$work/submission.json"
 id=$(jq -er '.id | select(type == "string" and length > 0)' "$work/submission.json")
 echo "Apple notarization submission: $id"
-wait_status=0
-xcrun notarytool wait "$id" "${auth[@]}" --timeout 30m --output-format json > "$work/status.json" || wait_status=$?
-if [[ $wait_status != 0 ]] || ! jq -e --arg id "$id" '.id == $id and .status == "Accepted"' "$work/status.json" >/dev/null; then
-  xcrun notarytool log "$id" "${auth[@]}" | jq '.issues' >&2 || true
-  fail "submission $id not accepted; check its status before retrying"
+if [[ $mode == submit ]]; then
+  # CI releases this runner now. Ubuntu verifies Apple's log against these
+  # hashes, then a fresh Mac checks the exact release files online.
+  [[ $id =~ ^[a-fA-F0-9-]{36}$ ]] || fail 'invalid submission ID'
+  hashes=()
+  for asset in "${assets[@]}"; do
+    hash=$(codesign -d --verbose=4 "$work/payload/$asset" 2>&1 | sed -n 's/^CDHash=//p')
+    [[ $hash =~ ^[a-f0-9]{40}$ ]] || fail "invalid code hash for $asset"
+    hashes+=("$hash")
+  done
+  {
+    echo "submission_id=$id"
+    echo "archive_sha256=$(shasum -a 256 "$work/submission.zip" | cut -d ' ' -f 1)"
+    echo "code_hashes=${hashes[0]},${hashes[1]}"
+  } >> "${GITHUB_OUTPUT:?missing submission output file}"
+else
+  # Local make sign-macos runs the entire operation on one trusted machine.
+  wait_status=0
+  xcrun notarytool wait "$id" "${auth[@]}" --timeout 30m --output-format json > "$work/status.json" || wait_status=$?
+  if [[ $wait_status != 0 ]] || ! jq -e --arg id "$id" '.id == $id and .status == "Accepted"' "$work/status.json" >/dev/null; then
+    xcrun notarytool log "$id" "${auth[@]}" | jq '.issues' >&2 || true
+    fail "submission $id not accepted; check its status before retrying"
+  fi
+  xcrun notarytool log "$id" "${auth[@]}" > "$work/log.json"
+  jq '.issues // []' "$work/log.json"
+  for asset in "${assets[@]}"; do
+    file="$work/payload/$asset"
+    cdhash=$(codesign -d --verbose=4 "$file" 2>&1 | sed -n 's/^CDHash=//p')
+    [[ -n $cdhash ]] && jq -e --arg hash "$cdhash" \
+      'any(.ticketContents[]; .cdhash == $hash)' "$work/log.json" >/dev/null ||
+      fail "missing ticket for $asset in Apple's log"
+    codesign --verify --strict --check-notarization "$file"
+  done
 fi
-xcrun notarytool log "$id" "${auth[@]}" > "$work/log.json"
-jq '.issues // []' "$work/log.json"
-for asset in "${assets[@]}"; do
-  file="$work/payload/$asset"
-  cdhash=$(codesign -d --verbose=4 "$file" 2>&1 | sed -n 's/^CDHash=//p')
-  [[ -n $cdhash ]] && jq -e --arg hash "$cdhash" \
-    'any(.ticketContents[]; .cdhash == $hash)' "$work/log.json" >/dev/null ||
-    fail "missing ticket for $asset in Apple's log"
-  codesign --verify --strict --check-notarization "$file"
-done
 
-# Only hand off after BOTH tickets have been checked. Bind the publisher to
-# these exact bytes via job outputs, independent of the artifact transport.
+# A submitted file is not publishable until the verification jobs pass.
 for asset in "${assets[@]}"; do
   mv "$work/payload/$asset" "dist/cli/$asset"
   digest=$(shasum -a 256 "dist/cli/$asset" | cut -d ' ' -f 1)

@@ -35,9 +35,10 @@ The combined release workflow labels all artifacts with that resolved version. T
 ## macOS signing and rehearsals
 
 Restrict the `macos-signing` GitHub environment to **tags** matching `v*`.
-Only trusted maintainers should be able to create these tags. The `macos` job
-uses an ephemeral macOS runner with read-only repository access. Only its
-signing step receives the following environment settings:
+Only trusted maintainers should be able to create these tags. The `macos`
+signing step uses all seven settings below. The Ubuntu `notary` step receives
+only the P8 key, key ID and issuer ID. Both jobs have read-only repository
+access and request no GitHub deployment.
 
 | Kind | Name | Value |
 | --- | --- | --- |
@@ -73,15 +74,20 @@ Apple result. A skipped signing job (for example on a branch) is not a pass.
   a submission.
 - **Full, `notarize=true`:** Add `-f notarize=true` to the dispatch command.
   This sends **both signed binaries to Apple** in one temporary ZIP and can
-  issue real tickets. It requires `Accepted`, a ticket for each code hash and
-  successful online verification for both executables. Standalone binaries
+  issue real tickets. After submission the Mac exits. Ubuntu checks Apple's
+  status every 30 seconds for up to one hour. It requires `Accepted`, the
+  submitted ZIP's SHA-256 and a ticket for each code hash in Apple's log.
+  Release pushes additionally verify both executables online with `codesign`
+  on a fresh Mac before publication. Standalone binaries
   [cannot be stapled](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
-  After a timeout, use the logged submission ID with `notarytool info` or
-  `notarytool log` to check the previous submission before trying again.
+  After a timeout, **re-run failed jobs** to resume the existing submission.
+  Re-running the signing job would create a new submission. Use the logged
+  submission ID with `notarytool info` or `notarytool log` for diagnostics.
 
 `make release-check` remains local and credential-free. On a trusted Mac with
 the seven settings securely supplied in the environment, `make check-macos-signing`
 and `make sign-macos` implement the two modes above on existing release builds.
+The latter waits locally and verifies both executables before returning.
 Both need the Apple command-line tools, Node, `jq` and `zip`. Test the finalized
 `--self-test` on each native architecture with automatic updates disabled,
 and check a quarantined first launch and browser-initiated update on clean Macs.
@@ -149,7 +155,7 @@ release without publishing it again. Missing tags and mismatched assets fail
 closed; the publisher never recreates a deleted tag.
 
 For a failed publishing job, **re-run failed jobs** in the original push run
-to reuse `release-files`, `notarized-darwin` and the original job outputs.
+to reuse `release-files`, `signed-darwin` and the original job outputs.
 Re-signing changes the secure timestamp and digest. Never rebuild or re-sign
 to complete a partial release. If the original verified files are unavailable,
 stop and use a new version.

@@ -30,19 +30,29 @@ test('manual signing rehearsals require a v tag and cannot publish GitHub or npm
   assert.match(workflow, /notarize:[\s\S]*?type: boolean\s+default: false/);
   const jobs = workflow.split(/^  (?=\w+:$)/m).filter((job) => job.includes('runs-on:'));
   const signing = jobs.find((job) => job.startsWith('macos:'))!;
+  const notary = jobs.find((job) => job.startsWith('notary:'))!;
+  const tickets = jobs.find((job) => job.startsWith('tickets:'))!;
   assert.match(signing, /startsWith\(github.ref, 'refs\/tags\/v'\)/);
-  assert.match(signing, /environment: macos-signing/);
-  assert.match(signing, /github.event_name == 'push' \|\| inputs.notarize/);
-  assert.doesNotMatch(signing, /contents: write|id-token: write|make publish/);
+  for (const job of [signing, notary]) {
+    assert.match(job, /name: macos-signing\s+deployment: false/);
+    assert.match(job, /github.event_name == 'push' \|\| inputs.notarize/);
+    assert.doesNotMatch(job, /contents: write|id-token: write|make publish/);
+  }
+  assert.match(signing, /'submit-macos' \|\| 'check-macos-signing'/);
+  assert.match(notary, /runs-on: ubuntu-24.04/);
+  assert.match(notary, /node scripts\/wait-notary.mjs/);
+  assert.doesNotMatch(notary, /APPLE_CERTIFICATE|upload-artifact/);
+  assert.match(tickets, /needs: \[macos, notary\]/);
+  assert.match(tickets, /--check-notarization/);
   for (const step of signing
     .split(/^      - /m)
     .filter((s) => s.includes('actions/upload-artifact')))
     assert.match(step, /if: github.event_name == 'push'/);
-  for (const job of jobs.filter((job) => job !== signing)) {
+  for (const job of jobs.filter((job) => job !== signing && job !== notary)) {
     assert.match(job, /^.+:\s+(?:needs: .+\s+)?if: github.event_name == 'push'/);
     assert.doesNotMatch(job, /secrets\.APPLE_/);
   }
-  assert.match(workflow, /publish:\s+needs: \[package, macos\]/);
+  assert.match(workflow, /publish:\s+needs: \[package, macos, tickets\]/);
   assert.match(workflow, /npm:\s+needs: publish/);
 });
 

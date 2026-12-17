@@ -55,7 +55,9 @@ case "$(basename "$0")" in
         echo "TeamIdentifier=$APPLE_TEAM_ID"
         echo "CodeDirectory v=20500 flags=0x10000(runtime)"
         if [[ "$fault" != timestamp ]]; then echo Timestamp=now; fi
-        echo "CDHash=$(basename "$file")" ;;
+        if [[ "$fault" == submitted ]]; then
+          if [[ "$file" == *arm64 ]]; then printf 'CDHash=%040d\\n' 1; else printf 'CDHash=%040d\\n' 2; fi
+        else echo "CDHash=$(basename "$file")"; fi ;;
       --verify)
         if [[ "$*" == *--check-notarization* ]]; then
           echo "ticket $(basename "$file")" >> "$events"
@@ -66,7 +68,10 @@ case "$(basename "$0")" in
     echo "$2" >> "$events"
     case "$2" in
       history) [[ "$fault" != auth ]] ;;
-      submit) [[ -s "$3" ]]; echo '{"id":"submission"}' ;;
+      submit)
+        [[ -s "$3" ]]
+        if [[ "$fault" == submitted ]]; then echo '{"id":"11111111-1111-1111-1111-111111111111"}'
+        else echo '{"id":"submission"}'; fi ;;
       wait)
         if [[ "$fault" == timeout ]]; then exit 1; fi
         if [[ "$fault" == rejected ]]; then echo '{"id":"submission","status":"Invalid"}'
@@ -81,7 +86,7 @@ esac
 `;
 
 test(
-  'macOS signing gates both outputs on acceptance and individual tickets',
+  'CI submits once without waiting, while local signing requires acceptance and both tickets',
   {
     skip: process.platform === 'win32',
   },
@@ -109,14 +114,17 @@ test(
       'rejected',
       'partial',
       'accepted',
+      'submitted',
     ]) {
       const rehearsal = ['check', 'auth'].includes(fault);
       const accepted = fault === 'accepted';
+      const handoff = accepted || fault === 'submitted';
       await fs.writeFile(events, '');
       await fs.writeFile(output, '');
       for (const arch of ['x64', 'arm64'])
         await fs.writeFile(path.join(cwd, `dist/cli/bbx-darwin-${arch}`), arch);
-      const result = spawnSync('/bin/bash', [script, rehearsal ? 'check' : 'notarize'], {
+      const mode = rehearsal ? 'check' : fault === 'submitted' ? 'submit' : 'notarize';
+      const result = spawnSync('/bin/bash', [script, mode], {
         cwd,
         encoding: 'utf8',
         env: {
@@ -134,11 +142,7 @@ test(
           events,
         },
       });
-      assert.equal(
-        result.status === 0,
-        accepted || fault === 'check',
-        `${fault}: ${result.stderr}`
-      );
+      assert.equal(result.status === 0, handoff || fault === 'check', `${fault}: ${result.stderr}`);
       assert.doesNotMatch(result.stdout + result.stderr, /fixture-password|fake-key|fake-cert/);
       const calls = await fs.readFile(events, 'utf8');
       assert.match(calls, /restored\ncleanup\n$/);
@@ -151,11 +155,17 @@ test(
       if (accepted)
         assert.match(calls, /submit\nwait\nlog\nticket bbx-darwin-arm64\nticket bbx-darwin-x64/);
       const outputs = await fs.readFile(output, 'utf8');
-      if (!accepted) assert.equal(outputs, '');
+      if (!handoff) assert.equal(outputs, '');
+      if (fault === 'submitted') {
+        assert.equal(calls, 'submit\nrestored\ncleanup\n');
+        assert.match(outputs, /^submission_id=11111111-1111-1111-1111-111111111111$/m);
+        assert.match(outputs, /^archive_sha256=[a-f0-9]{64}$/m);
+        assert.match(outputs, /^code_hashes=[a-f0-9]{40},[a-f0-9]{40}$/m);
+      }
       for (const arch of ['x64', 'arm64']) {
         const bytes = await fs.readFile(path.join(cwd, `dist/cli/bbx-darwin-${arch}`), 'utf8');
-        assert.equal(bytes, accepted ? `${arch}signed` : arch);
-        if (accepted)
+        assert.equal(bytes, handoff ? `${arch}signed` : arch);
+        if (handoff)
           assert.ok(
             outputs.includes(`${arch}=${createHash('sha256').update(bytes).digest('hex')}\n`)
           );
