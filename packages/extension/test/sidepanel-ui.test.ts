@@ -707,6 +707,7 @@ test('inline views retain navigation and inspect selected activity without chang
         url,
         at: now - 60000,
         ok: false,
+        summary: 'Session storage read failed: SENSITIVE_TARGET_NOT_FOUND.',
         sensitiveAccess: { category: 'storage_value', source: 'session_storage', keyLength: 10 },
       }),
     ];
@@ -750,6 +751,9 @@ test('inline views retain navigation and inspect selected activity without chang
       document.querySelector('.inspect')?.textContent ?? '',
       /Session storage · value omitted/
     );
+    assert.equal(document.querySelector('.inspect dd')?.textContent, events[1].summary);
+    document.querySelector<HTMLButtonElement>('.copy-summary')!.click();
+    assert.equal(copied, `page.get_storage: ${events[1].summary} (200 estimated tokens)`);
     document.querySelector<HTMLButtonElement>('.page-address')!.click();
     assert.equal(copied, url);
     pair.left.dispatchMessage(sync);
@@ -1630,6 +1634,11 @@ test('sidepanel UI groups consecutive pings with a repeat count and combined tok
       'OpenCode\nDetected via env var\n\nClaude Code\nVersion: 2.1.0\nDetected with MCP client'
     );
     assert.equal(cards[0].querySelector('.activity-tokens')?.textContent, '≈600 tok');
+    cards[0].querySelector<HTMLButtonElement>('.call')!.click();
+    assert.deepEqual(
+      [...cards[0].querySelectorAll('.inspect dd')].map((field) => field.firstChild?.textContent),
+      ['example.com/', 'OpenCode · CLI, Claude Code 2.1.0 · MCP', '2,400 bytes']
+    );
     assert.equal(
       cards[0].querySelector('.activity-time')?.textContent,
       new Date(entries[0].at).toLocaleTimeString()
@@ -2088,10 +2097,7 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
     );
     assert.match(actionLog.textContent ?? '', /access\.confirmed/);
     assert.match(actionLog.textContent ?? '', /Window access request confirmed\./);
-    assert.match(
-      actionLog.textContent ?? '',
-      /Connection check completed; window access is disabled\./
-    );
+    assert.match(actionLog.textContent ?? '', /Connection checked\. Access is off\./);
     assert.match(actionLog.textContent ?? '', /Use maxLength to continue reading the HTML\./);
     assert.match(actionLog.textContent ?? '', /3n/);
     assert.match(actionLog.textContent ?? '', /512 B img/);
@@ -2101,6 +2107,23 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
     assert.equal(intervalCallbacks.length, 1);
     intervalCallbacks[0]();
     assert.equal(summaryTokens.dataset.costClass, 'cheap');
+
+    portPair.left.dispatchMessage(
+      createSidepanelStateSync(true, null, null, [
+        createActionLogEntry('recent', 'dom.query', 100),
+        createActionLogEntry('older', 'screenshot.capture_element', 150, {
+          at: baseTime - 700_000,
+          imageApproxTokens: 500,
+        }),
+      ])
+    );
+    assert.equal(summaryTokens.textContent, '≈750 tok');
+    assert.equal(bars.querySelectorAll('.activity-histogram-segment').length, 1);
+    Date.now = () => baseTime + 700_000;
+    intervalCallbacks[0]();
+    assert.equal(histogram.hidden, true);
+    assert.equal(summaryTokens.hidden, false);
+    assert.equal(summaryTokens.textContent, '≈750 tok');
 
     Date.now = () => Number.NaN;
     portPair.left.dispatchMessage(

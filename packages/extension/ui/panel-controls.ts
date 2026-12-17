@@ -14,6 +14,10 @@ const shapes = {
   screenshot: 'M3 6h5l2-3h4l2 3h5v14H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
   styles: 'M5 4h14v7H5zM19 7h3v7H12v3m-1 0h2v5h-2z',
   copy: 'M8 8h12v13H8zM4 16H3V3h12v1',
+  link: 'M9 15l6-6m-3-2 3-3a4.24 4.24 0 0 1 6 6l-4 4a4 4 0 0 1-5 1M12 17l-3 3a4.24 4.24 0 0 1-6-6l4-4a4 4 0 0 1 5-1',
+  caller:
+    'M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM12 7V3H9M8 12v3m8-3v3',
+  size: 'M12 2l10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',
   check: 'M4 12l5 5L20 6',
   update: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   switch: 'M4 12h16m-6-6 6 6-6 6',
@@ -77,7 +81,7 @@ export function pageAddress(url: string): HTMLButtonElement {
   button.setAttribute('aria-label', 'Copy page URL');
   button.title = url;
   const address = document.createElement('span');
-  address.textContent = url;
+  address.textContent = url.replace(/^https:\/\//iu, '');
   const status = document.createElement('span');
   status.className = 'visually-hidden';
   status.setAttribute('role', 'status');

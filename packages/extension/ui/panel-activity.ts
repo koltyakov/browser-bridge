@@ -1,5 +1,10 @@
+import { normalizeBridgeCaller } from '../../../protocol/src/caller.js';
 import type { ActionLogEntry, UiSnapshot } from '../src/sidepanel-runtime.js';
-import { getActivitySourcePills, getActivityCallerTooltip } from '../src/sidepanel-helpers.js';
+import {
+  getActivitySourcePills,
+  getActivitySourceTag,
+  getActivityCallerTooltip,
+} from '../src/sidepanel-helpers.js';
 import { icon, pageAddress } from './panel-controls.js';
 import { pingCount } from '../src/sidepanel-runtime.js';
 const ACTIVITY_HISTOGRAM_WINDOW_MS = 10 * 60 * 1000;
@@ -26,6 +31,7 @@ function renderActionLogEntry(
 ): HTMLElement {
   const container = document.createElement('article');
   container.className = 'card activity-card';
+  const group = entries.slice(index, index + repeatCount);
 
   const header = document.createElement('span');
   header.className = 'activity-header';
@@ -58,12 +64,7 @@ function renderActionLogEntry(
     sourceTag.className = 'activity-source-tag';
     sourceTag.textContent = activitySourcePills.source;
     const callerTooltip = [
-      ...new Set(
-        entries
-          .slice(index, index + repeatCount)
-          .map((item) => getActivityCallerTooltip(item.caller))
-          .filter(Boolean)
-      ),
+      ...new Set(group.map((item) => getActivityCallerTooltip(item.caller)).filter(Boolean)),
     ].join('\n\n');
     if (callerTooltip) sourceTag.title = callerTooltip;
     sourceTags.append(sourceTag);
@@ -93,15 +94,7 @@ function renderActionLogEntry(
   summary.className = 'activity-summary';
   if (!entry.ok) summary.classList.add('activity-summary-error');
   const summaryText = document.createElement('span');
-  summaryText.textContent =
-    entry.summary === 'Completed successfully.'
-      ? entry.overBudget
-        ? 'Partial result'
-        : 'Completed'
-      : entry.summary.replace(
-          /^(\d+) node\(s\) returned\.$/u,
-          (_, count: string) => `${count} ${count === '1' ? 'node' : 'nodes'} returned`
-        );
+  summaryText.textContent = activitySummary(entry);
   summaryText.title = entry.summary;
   summary.append(summaryText);
   footer.append(summary);
@@ -109,9 +102,23 @@ function renderActionLogEntry(
   const badges = document.createElement('span');
   badges.className = 'activity-badges';
 
-  const transportTokens = entries
-    .slice(index, index + repeatCount)
-    .reduce((total, item) => total + getEntryTransportTokens(item), 0);
+  if (entry.debuggerBacked) {
+    badges.append(createActivityBadge('Debugger', 'activity-badge-warn'));
+  }
+  if (entry.overBudget) {
+    badges.append(createActivityBadge('Truncated', 'activity-badge-warn'));
+  }
+  if (entry.hasScreenshot) {
+    badges.append(createActivityBadge('Image', 'activity-badge-neutral'));
+  }
+  if (countRecentExpensiveRepeats(entries, index) >= 2) {
+    badges.append(createActivityBadge('Repeat', 'activity-badge-warn'));
+  }
+  if (entry.sensitiveAccess) badges.append(createActivityBadge('Sensitive', 'sensitive'));
+
+  if (badges.childElementCount) title.append(badges);
+
+  const transportTokens = totalTransportTokens(group);
   if (transportTokens > 0 || entry.imageBytes > 0) {
     const tokenLine = document.createElement('span');
     tokenLine.className = 'muted activity-tokens';
@@ -131,27 +138,9 @@ function renderActionLogEntry(
     }
     tokenLine.textContent = parts.join(' \u00b7 ');
     tokenLine.dataset.costClass = getActivityTokenCostClass(transportTokens);
-    badges.append(tokenLine);
+    footer.append(tokenLine);
   }
 
-  if (entry.debuggerBacked) {
-    badges.append(createActivityBadge('Debugger', 'activity-badge-warn'));
-  }
-
-  if (entry.overBudget) {
-    badges.append(createActivityBadge('Truncated', 'activity-badge-warn'));
-  }
-
-  if (entry.hasScreenshot) {
-    badges.append(createActivityBadge('Image', 'activity-badge-neutral'));
-  }
-
-  if (countRecentExpensiveRepeats(entries, index) >= 2) {
-    badges.append(createActivityBadge('Repeat', 'activity-badge-warn'));
-  }
-
-  if (entry.sensitiveAccess) badges.append(createActivityBadge('Sensitive', 'sensitive'));
-  if (badges.childElementCount) footer.append(badges);
   const family = entry.method.split('.')[0];
   const kind = !entry.ok ? 'error' : entry.sensitiveAccess ? 'sensitive' : family;
   container.dataset.kind = kind;
@@ -161,16 +150,38 @@ function renderActionLogEntry(
   button.dataset.id = entry.id;
   const symbol = document.createElement('span');
   symbol.className = 'symbol';
-  symbol.append(icon(kind));
+  symbol.append(icon(kind === 'health' ? 'pulse' : kind));
   const body = document.createElement('span');
   body.className = 'call-body';
   body.append(header, footer);
   button.append(symbol, body, icon('down'));
-  const info = details(entry, entries.slice(index, index + repeatCount));
+  const info = details(entry, group, transportTokens);
   info.id = `activity-detail-${index}`;
   button.setAttribute('aria-controls', info.id);
   container.append(button, info);
   return container;
+}
+
+function activitySummary(entry: ActionLogEntry): string {
+  if (entry.method === 'health.ping') {
+    switch (entry.summary) {
+      case 'Connection check completed; window access is ready.':
+        return 'Connection checked. Access is ready.';
+      case 'Connection check completed; window access is disabled.':
+        return 'Connection checked. Access is off.';
+      case 'Connection check completed; window access is enabled but unavailable.':
+        return 'Access is on but unavailable.';
+      case 'Connection check completed.':
+        return 'Connection checked.';
+    }
+  }
+  if (entry.summary === 'Completed successfully.') {
+    return entry.overBudget ? 'Partial result' : 'Completed';
+  }
+  return entry.summary.replace(
+    /^(\d+) node\(s\) returned\.$/u,
+    (_, count: string) => `${count} ${count === '1' ? 'node' : 'nodes'} returned`
+  );
 }
 
 function createActivityBadge(label: string, className: string): HTMLElement {
@@ -208,7 +219,12 @@ function formatByteCount(value: number): string {
 }
 
 function getEntryTransportTokens(entry: ActionLogEntry): number {
-  return Math.max(0, entry.approxTokens + entry.imageApproxTokens);
+  const tokens = entry.approxTokens + entry.imageApproxTokens;
+  return Number.isFinite(tokens) ? Math.max(0, tokens) : 0;
+}
+
+function totalTransportTokens(entries: ActionLogEntry[]): number {
+  return entries.reduce((total, item) => total + getEntryTransportTokens(item), 0);
 }
 
 /** Snap the histogram window to the active bucket boundary so bars only shift
@@ -223,7 +239,6 @@ function alignHistogramEndAt(value: number): number {
 export type ActivityHistogramModel = {
   startAt: number;
   endAt: number;
-  totalTokens: number;
   buckets: Array<{
     bucketStart: number;
     totalTokens: number;
@@ -247,11 +262,9 @@ function buildActivityHistogram(entries: ActionLogEntry[]): ActivityHistogramMod
   const bucketFamilies: Map<number, Map<string, number>> = new Map(
     buckets.map((_, index) => [index, new Map()])
   );
-  let totalTokens = 0;
-
   for (const entry of entries) {
     const transportTokens = getEntryTransportTokens(entry);
-    if (!Number.isFinite(transportTokens) || transportTokens <= 0) {
+    if (!transportTokens) {
       continue;
     }
     if (!Number.isFinite(entry.at) || entry.at < startAt || entry.at > endAt) {
@@ -263,7 +276,6 @@ function buildActivityHistogram(entries: ActionLogEntry[]): ActivityHistogramMod
     const familyTotals = bucketFamilies.get(offset) as Map<string, number>;
     familyTotals.set(family, (familyTotals.get(family) ?? 0) + transportTokens);
     buckets[offset].totalTokens += transportTokens;
-    totalTokens += transportTokens;
   }
 
   for (let index = 0; index < buckets.length; index += 1) {
@@ -277,7 +289,6 @@ function buildActivityHistogram(entries: ActionLogEntry[]): ActivityHistogramMod
   return {
     startAt,
     endAt,
-    totalTokens,
     buckets,
   };
 }
@@ -443,45 +454,56 @@ const sources = {
   response_body: 'Response body',
   indexeddb: 'IndexedDB record',
 };
-function details(row: ActionLogEntry, group: ActionLogEntry[]) {
-  const tokens = group.reduce((sum, item) => sum + item.approxTokens, 0);
+function details(row: ActionLogEntry, group: ActionLogEntry[], transportTokens: number) {
+  const callers = new Set<string>();
+  for (const item of group) {
+    const caller = normalizeBridgeCaller(item.caller);
+    if (!caller) continue;
+    const name = [caller.name, caller.version].filter(Boolean).join(' ');
+    callers.add([name, getActivitySourceTag(item.source, item.mcpEra)].filter(Boolean).join(' · '));
+  }
   const bytes = group.reduce((sum, item) => sum + item.responseBytes, 0);
   const block = document.createElement('div');
   block.className = 'inspect';
   block.hidden = true;
   const fields = document.createElement('dl');
-  for (const [name, value] of [
-    ['Result', row.ok ? (row.overBudget ? 'Truncated' : 'Success') : 'Error'],
-    ['Method', row.method],
-    ['Summary', row.summary],
-    ['Page', row.url],
-
-    [
-      'Caller',
-      [...new Set(group.map((item) => getActivityCallerTooltip(item.caller)).filter(Boolean))].join(
-        '\n'
-      ) || 'Unreported',
-    ],
-    ['Response', `${bytes.toLocaleString()} bytes · ≈${tokens.toLocaleString()} tok`],
+  for (const [name, glyph, value] of [
+    ['Error', 'error', row.ok ? '' : row.summary],
+    ['Page', 'link', row.url],
+    ['Caller', 'caller', [...callers].join(', ')],
     [
       'Image',
+      'screenshot',
       row.imageBytes
         ? `${row.imageBytes.toLocaleString()} bytes · ≈${row.imageApproxTokens} tok`
         : '',
     ],
-    ['Debugger', row.debuggerBacked ? 'Used' : ''],
-
-    ['Read', row.sensitiveAccess ? `${sources[row.sensitiveAccess.source]} · value omitted` : ''],
-    ['Hint', row.continuationHint],
-  ]) {
+    [
+      'Read',
+      'sensitive',
+      row.sensitiveAccess ? `${sources[row.sensitiveAccess.source]} · value omitted` : '',
+    ],
+    ['Hint', 'help', row.continuationHint],
+    ['Size', 'size', `${bytes.toLocaleString()} bytes`],
+  ] as const) {
     if (!value) continue;
     const term = document.createElement('dt'),
       text = document.createElement('dd');
-    term.textContent = name;
+    const caption = document.createElement('span');
+    caption.className = 'visually-hidden';
+    caption.textContent = name;
+    term.title = name;
+    term.append(icon(glyph), caption);
     if (name === 'Page') text.append(pageAddress(value));
     else text.textContent = value;
+    if (name === 'Size') text.append(copySummaryButton(row, transportTokens));
     fields.append(term, text);
   }
+  block.append(fields);
+  return block;
+}
+
+function copySummaryButton(row: ActionLogEntry, transportTokens: number): HTMLButtonElement {
   const copy = document.createElement('button');
   copy.className = 'copy-summary';
   copy.type = 'button';
@@ -492,7 +514,7 @@ function details(row: ActionLogEntry, group: ActionLogEntry[]) {
   copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(
-        `${row.method}: ${row.summary} (${tokens + row.imageApproxTokens} estimated tokens)`
+        `${row.method}: ${row.summary} (${transportTokens} estimated tokens)`
       );
       label.textContent = 'Copied';
     } catch {
@@ -502,8 +524,7 @@ function details(row: ActionLogEntry, group: ActionLogEntry[]) {
       label.textContent = 'Copy summary';
     }, 1400);
   });
-  block.append(fields, copy);
-  return block;
+  return copy;
 }
 
 export function createPanelActivity(
@@ -758,7 +779,6 @@ export function createPanelActivity(
   function updateChart() {
     histogram = buildActivityHistogram(entries);
     renderActivityHistogram(histogram, chart, bars, range);
-    renderActivitySummary(total, histogram.totalTokens);
     if (selectedAt !== null) {
       const index = histogram.buckets.findIndex((bin) => bin.bucketStart === selectedAt);
       if (index < 0 || chart.hidden) selectedAt = null;
@@ -788,6 +808,7 @@ export function createPanelActivity(
     entries = state.actionLog;
     for (const id of expanded) if (!entries.some((row) => row.id === id)) expanded.delete(id);
     panel.classList.toggle('idle', !entries.length);
+    renderActivitySummary(total, totalTransportTokens(entries));
     updateChart();
     const added = changed
       ? 0

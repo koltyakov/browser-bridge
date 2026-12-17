@@ -605,10 +605,6 @@ body {
 #activity-summary-tokens {
   font-size: 11px;
 }
-#activity-summary-tokens::after {
-  content: ' / 10m';
-  color: var(--muted);
-}
 .filters {
   display: flex;
   gap: 4px;
@@ -617,7 +613,6 @@ body {
 }
 .filters button,
 .quiet button,
-.inspect button,
 .no-match {
   padding: 5px 8px;
   min-height: 26px;
@@ -630,7 +625,6 @@ body {
 }
 .filters button:hover,
 .quiet button:hover,
-.inspect button:hover,
 .no-match:hover {
   border-color: var(--muted);
 }
@@ -646,6 +640,11 @@ body {
   color: var(--violet);
 }
 #action-log:has(.activity-card) {
+  --row-padding: 10px;
+  --row-gap: 11px;
+  --row-inset: 7px;
+  --axis: 24px;
+  --text-start: calc(var(--axis) + 10px + var(--row-gap));
   display: block;
   background: var(--panel);
   border-radius: 10px;
@@ -659,8 +658,28 @@ body {
   min-height: 0;
   --tone: var(--blue);
 }
-#activity-section .activity-card + .activity-card {
-  border-top: 1px solid var(--stroke);
+.call,
+.inspect {
+  position: relative;
+}
+.activity-card:where(:not(:first-child)) .call::before,
+.activity-card:where(:not(:last-child)) .call::after,
+.activity-card:where(:not(:last-child)) .inspect::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 calc(var(--axis) - 0.5px);
+  width: 1px;
+  background: var(--stroke);
+  pointer-events: none;
+}
+.activity-card .call::before {
+  bottom: calc(50% + 12px);
+}
+.activity-card .call::after {
+  top: calc(50% + 12px);
+}
+#activity-section [data-kind='health'] {
+  --tone: var(--muted);
 }
 #activity-section [data-kind='error'] {
   --tone: var(--danger);
@@ -682,8 +701,8 @@ body {
   width: 100%;
   text-align: left;
   align-items: center;
-  gap: 9px;
-  padding: 9px 10px;
+  gap: var(--row-gap);
+  padding: var(--row-inset) var(--row-padding) var(--row-inset) calc(var(--axis) - 10px);
   margin: 0;
   font: inherit;
   color: var(--ink);
@@ -696,15 +715,12 @@ body {
 .lit .call {
   background: color-mix(in srgb, var(--tone) 6%, transparent);
 }
-.symbol,
-.quiet > .glyph {
+.symbol {
   display: grid;
   place-items: center;
   color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 10%, transparent);
-  border-radius: 8px;
-  width: 30px;
-  height: 30px;
+  width: 20px;
+  height: 18px;
   flex: none;
 }
 .call-body {
@@ -712,42 +728,68 @@ body {
   min-width: 0;
 }
 .call > .glyph {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   color: var(--muted);
+  opacity: 0.7;
   transform: rotate(-90deg);
 }
 .call[aria-expanded='true'] > .glyph {
+  opacity: 1;
   transform: none;
 }
 .call .activity-header {
-  gap: 4px;
-  align-items: center;
+  gap: 6px;
+  align-items: baseline;
 }
 .call .activity-title {
-  font: 600 12px/1.4 system-ui;
-  gap: 5px;
-  flex: 1;
+  font: 600 13px/18px system-ui;
+  gap: 3px 5px;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+[data-kind='error'] .activity-method {
+  color: var(--danger);
 }
 .call .activity-method {
   flex: 0 1 auto;
+  max-width: 100%;
+}
+.call[aria-expanded='true'] .activity-method,
+.call[aria-expanded='true'] .activity-summary:not(.activity-summary-error) > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .call .activity-footer {
   display: flex;
-  gap: 4px;
+  gap: 2px 6px;
   margin-top: 2px;
+  align-items: center;
 }
 .call .activity-badges {
   max-width: 100%;
+  margin: 0;
+  justify-content: flex-start;
+  font-weight: 400;
 }
 .call .activity-summary {
-  flex-basis: 58px;
-  align-items: center;
+  flex-basis: 70px;
+  font-size: 12px;
+  line-height: 18px;
+  color: color-mix(in srgb, var(--ink) 25%, var(--muted));
+}
+.call .activity-summary > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .call .activity-badge,
 .call .activity-tokens {
   box-sizing: border-box;
   line-height: 14px;
+}
+.call .activity-tokens {
+  margin-left: auto;
 }
 .call .activity-badge-warn {
   color: var(--warning);
@@ -758,25 +800,26 @@ body {
   background: color-mix(in srgb, var(--violet) 12%, transparent);
 }
 .inspect {
-  padding: 0 12px 11px;
+  padding: 11px 13px 12px var(--text-start);
   background: color-mix(in srgb, var(--tone) 2%, var(--panel));
 }
 @media (prefers-color-scheme: dark) {
   .inspect {
-    background: color-mix(in srgb, var(--tone) 10%, var(--panel));
+    background: color-mix(in srgb, var(--ink) 5%, var(--panel));
   }
 }
 .inspect dl {
   margin: 0;
-  padding: 9px 0;
   display: grid;
-  grid-template-columns: 63px 1fr;
+  grid-template-columns: 14px minmax(0, 1fr);
   font-size: 12px;
-  gap: 6px 8px;
-  border-top: 1px solid var(--stroke);
-  line-height: 1.38;
+  gap: 8px;
+  line-height: 17px;
+  color: color-mix(in srgb, var(--ink) 85%, var(--muted));
 }
 .inspect dt {
+  display: flex;
+  padding-top: 1px;
   color: var(--muted);
 }
 .inspect dd {
@@ -784,14 +827,16 @@ body {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.inspect dd:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .inspect .page-address {
   width: 100%;
-  min-height: 24px;
-  margin: -4px 0;
-  padding: 0;
-  border: 0;
+  margin: -3.5px 0;
   text-align: left;
-  background: none;
   color: inherit;
   font: inherit;
 }
@@ -803,7 +848,6 @@ body {
 .page-address .glyph {
   margin-left: auto;
   color: var(--muted);
-  padding: 0 5px;
 }
 .page-address:hover .glyph {
   color: var(--accent);
@@ -812,10 +856,22 @@ body {
   display: flex;
   gap: 6px;
   align-items: center;
+  min-height: 24px;
+  padding: 0;
+  background: none;
+}
+.inspect .copy-summary {
+  margin: -3.5px 0 -3.5px auto;
+  font: 400 11.5px/1.3 system-ui;
+  color: var(--teal);
+  user-select: none;
+}
+.inspect .copy-summary:is(:hover, :focus-visible) {
+  color: var(--ink);
 }
 .inspect .glyph {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 #action-log:not(:has(.activity-card)) {
   padding: 0;
@@ -827,6 +883,10 @@ body {
   padding: clamp(16px, 7vh, 80px) 16px 18px;
 }
 .quiet > .glyph {
+  display: grid;
+  place-items: center;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 8%, transparent);
   margin: 0 auto 14px;
   --tone: var(--accent);
   width: 25px;
@@ -1071,15 +1131,15 @@ body {
   .control-heading #agent-status {
     font-size: 13px;
   }
-  .call {
-    gap: 6px;
-    padding: 8px;
-  }
-  .call .symbol {
-    width: 23px;
-    height: 26px;
+  #action-log:has(.activity-card) {
+    --row-padding: 8px;
+    --axis: 17px;
+    --row-gap: 6px;
   }
   .call .activity-title {
+    font-size: 12px;
+  }
+  .call .activity-summary {
     font-size: 11px;
   }
   .call .activity-badges {
@@ -1140,8 +1200,8 @@ body {
   .panel .activity-histogram-meta {
     width: 100%;
   }
-  .call {
-    padding-block: 6px;
+  #action-log:has(.activity-card) {
+    --row-inset: 6px;
   }
   .views button {
     min-height: 32px;
