@@ -157,6 +157,7 @@ for (const [index, tab] of setupInstallTabs.entries()) {
 let standaloneInstallCommand: string | null = null;
 void renderStandaloneInstall();
 const controlSection = document.getElementById('control-section') as HTMLElement;
+const sky = controlSection.querySelector<HTMLElement>('.sky')!;
 const installationSection = document.getElementById('installation-section') as HTMLElement;
 const setupStatusNote = document.getElementById('setup-status-note') as HTMLParagraphElement;
 const proxyStatusEl = document.getElementById('proxy-connection') as HTMLDetailsElement;
@@ -656,7 +657,30 @@ versionMismatchDismiss.addEventListener('click', () => {
   versionMismatchBanner.hidden = true;
 });
 
+let skyTimer: ReturnType<typeof setTimeout>;
+function updateSky(): void {
+  clearTimeout(skyTimer);
+  if (document.hidden) return;
+
+  const now = new Date();
+  const hour = now.getHours() + now.getMinutes() / 60;
+  const night = hour < 6 || hour >= 18;
+  sky.dataset.phase = night ? 'night' : hour < 8 ? 'dawn' : hour < 16 ? 'day' : 'dusk';
+
+  // The sun and moon each cross the 600 × 154 viewBox in twelve local hours.
+  const progress = ((hour + 6) % 12) / 12;
+  const elevation = Math.sin(Math.PI * progress);
+  sky.style.setProperty('--sun-x', `${80 + 440 * progress}px`);
+  sky.style.setProperty('--sun-y', `${94 - 58 * elevation}px`);
+  sky.style.setProperty('--reflection', String(Math.min(0.8, 3 * elevation)));
+  skyTimer = setTimeout(updateSky, 60_000 - (now.getTime() % 60_000));
+}
+updateSky();
+document.addEventListener('visibilitychange', updateSky);
+
 window.addEventListener('beforeunload', () => {
+  clearTimeout(skyTimer);
+  document.removeEventListener('visibilitychange', updateSky);
   if (nativeStartupTimer !== null) clearTimeout(nativeStartupTimer);
   if (nativeDiagnosticTimer !== null) clearTimeout(nativeDiagnosticTimer);
   stopSetupStatusPolling();

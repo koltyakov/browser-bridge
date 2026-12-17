@@ -1,21 +1,4 @@
 :root:has(.views:not([hidden])) {
-  --sky: #f9b881;
-  --horizon: #ffe7be;
-  --water: #91c6cb;
-  --deep: #5597ac;
-  --cloud: #ffefd3;
-  --ridge: #dda68c;
-  --middle: #8996a0;
-  --buildings: #92889b;
-  --pier: #3a4059;
-  --land: #173e51;
-  --front: #47667a;
-  --sun: #fff4c5;
-  --stars: transparent;
-  --iron: #dd4922;
-  --rust: #992f20;
-  --beam: #fff3de;
-  --lamp: #ffe0ab;
   --flash: #ffdfbd;
   --blue: #315fb2;
   --violet: #7a46a3;
@@ -33,23 +16,6 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:has(.views:not([hidden])) {
-    --sky: #172342;
-    --horizon: #885e80;
-    --water: #516b98;
-    --deep: #1f3961;
-    --cloud: #987b9c;
-    --ridge: #565583;
-    --middle: #434a75;
-    --buildings: #333562;
-    --pier: #b5bbd7;
-    --land: #101f36;
-    --front: #223759;
-    --sun: #ffe5ac;
-    --stars: #f9edcf;
-    --iron: #ff7946;
-    --rust: #a24439;
-    --beam: #fcd1a8;
-    --lamp: #fff0bd;
     --flash: #623321;
     --blue: #94baff;
     --violet: #cfabff;
@@ -104,11 +70,81 @@ body {
   flex: none;
 }
 .sky {
+  /* Dawn is the base palette for the daylight scenes. */
+  --sky: #f9b881;
+  --horizon: #ffe7be;
+  --water: #91c6cb;
+  --deep: #5597ac;
+  --cloud: #ffefd3;
+  --ridge: #dda68c;
+  --middle: #8996a0;
+  --buildings: #92889b;
+  --pier: #3a4059;
+  --land: #173e51;
+  --front: #47667a;
+  --sun: #fff4c5;
+  --stars: transparent;
+  --iron: #dd4922;
+  --rust: #992f20;
+  --beam: #fff3de;
+  --lamp: #ffe0ab;
   margin: 0 -12px 10px;
   border-radius: 10px 10px 0 0;
   overflow: hidden;
   height: clamp(72px, 24vw, 119px);
   background: var(--sky);
+}
+.sky[data-phase='day'] {
+  --sky: #72bce9;
+  --horizon: #d9f2f5;
+  --water: #6bc4d5;
+  --deep: #307ca3;
+  --cloud: #fff;
+  --ridge: #94bdc6;
+  --middle: #749eaf;
+  --buildings: #69849c;
+  --sun: #fffbdc;
+}
+.sky[data-phase='dusk'] {
+  --sky: #a074ac;
+  --horizon: #ffad73;
+  --water: #b58ba6;
+  --deep: #4b638b;
+  --cloud: #ffd1b1;
+  --ridge: #ad7488;
+  --middle: #76638a;
+  --buildings: #574e76;
+  --front: #393f67;
+  --land: #202944;
+  --sun: #ffe1a0;
+  --iron: #ff6937;
+}
+.sky[data-phase='night'] {
+  --sky: #172342;
+  --horizon: #885e80;
+  --water: #516b98;
+  --deep: #1f3961;
+  --cloud: #987b9c;
+  --ridge: #565583;
+  --middle: #434a75;
+  --buildings: #333562;
+  --pier: #b5bbd7;
+  --land: #101f36;
+  --front: #223759;
+  --sun: #fff1cc;
+  --sun-scale: 0.65;
+  --stars: #f9edcf;
+  --iron: #ff7946;
+  --rust: #a24439;
+  --beam: #fcd1a8;
+  --lamp: #fff0bd;
+}
+.sky .sun {
+  transform: translate(var(--sun-x), var(--sun-y)) scale(var(--sun-scale, 1));
+}
+.sky .reflection {
+  transform: translateX(var(--sun-x));
+  opacity: var(--reflection);
 }
 .sky > svg {
   display: block;
@@ -126,7 +162,7 @@ body {
   filter: grayscale(1);
   opacity: 0.52;
 }
-.restricted .sky :is(.boat, .cloud) {
+.restricted .sky :is(.boat, .cloud, .birds, .birds path) {
   animation: none;
 }
 .restricted-label .glyph {
@@ -153,15 +189,60 @@ body {
   transform: translateX(-50px);
 }
 @media (prefers-reduced-motion: no-preference) {
+  .sky :is([fill], [stroke], stop) {
+    transition: fill 2s, stroke 2s, stop-color 2s;
+  }
   .cloud {
-    animation: breeze 32s ease-in-out infinite alternate;
+    animation: breeze 90s linear infinite;
+  }
+  .cloud.distant {
+    animation-duration: 144s;
+  }
+  .birds {
+    animation: flight 36s linear -14s infinite;
+  }
+  .birds path {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: wingbeat 2.4s ease-in-out infinite;
+  }
+  .birds path:nth-child(2) {
+    animation-delay: -0.7s;
+  }
+  .birds path:nth-child(3) {
+    animation-delay: -1.8s;
   }
   .boat {
     animation: drift 19s ease-in-out infinite alternate;
   }
   @keyframes breeze {
     to {
-      transform: translateX(26px);
+      transform: translateX(600px);
+    }
+  }
+  @keyframes flight {
+    from {
+      transform: translate(-260px, 0);
+    }
+    25% {
+      transform: translate(-96px, -9px);
+    }
+    50% {
+      transform: translate(68px, 5px);
+    }
+    75% {
+      transform: translate(232px, -7px);
+    }
+    to {
+      transform: translate(396px, 0);
+    }
+  }
+  @keyframes wingbeat {
+    15%, 45% {
+      transform: scaleY(0.35);
+    }
+    30%, 60% {
+      transform: scaleY(1);
     }
   }
   @keyframes drift {

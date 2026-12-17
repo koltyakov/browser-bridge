@@ -665,6 +665,7 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
     assert.deepEqual(portPair.left.postedMessages.at(-1), { type: 'native.retry' });
     portPair.left.dispatchMessage({ type: 'native.status', connected: true });
     assert.equal(document.getElementById('native-setup')?.hidden, true);
+    window.dispatchEvent(new window.Event('beforeunload'));
   });
 });
 
@@ -1467,6 +1468,7 @@ test('agent tab card shows sibling work and preserves the chosen view', async (t
     assert.equal(examples.hidden, true);
     pair.left.dispatchMessage(createSidepanelStateSync(false));
     assert.equal(card.hidden, true);
+    window.dispatchEvent(new window.Event('beforeunload'));
   });
 });
 
@@ -1583,6 +1585,7 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
 
     portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '3.0.0'));
     assert.equal(mismatchBanner.hidden, false, 'a different mismatch should be visible');
+    window.dispatchEvent(new window.Event('beforeunload'));
   });
 });
 
