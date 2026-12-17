@@ -221,7 +221,14 @@ func nativeHost(ctx context.Context, c config, input io.Reader, output io.Writer
 			}
 			if !updateStarted && isIdentity {
 				updateStarted = true
-				go checkExtensionNativeUpdate(updateCtx, c, message, updateCompatibleNative, restartUpdatedNative)
+				go func(identity object) {
+					if err := checkExtensionNativeUpdate(updateCtx, c, identity, updateCompatibleNative, restartUpdatedNative); err != nil && updateCtx.Err() == nil {
+						fmt.Fprintln(os.Stderr, "Automatic Browser Bridge native update failed:", err)
+						if identity.boolean("nativeUpdateNotifications") {
+							_ = out.send(object{"type": value("host.native_update_failed")})
+						}
+					}
+				}(message)
 			}
 		}
 	}()

@@ -110,6 +110,7 @@ export type ExtensionState = {
   pendingNativePort: chrome.runtime.Port | null;
   nativeHostVersion: string | null;
   nativeUpdateSupported?: boolean;
+  nativeUpdateFailed?: boolean;
   nativeHostVersionRequestId: string | null;
   daemonProxy: DaemonProxyStatus | null;
   enabledWindow: EnabledWindowState | null;

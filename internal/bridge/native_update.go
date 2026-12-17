@@ -11,19 +11,16 @@ import (
 
 // Identity arrives on Chrome's native messaging pipe after every extension
 // reconnect, including an extension update. It needs no enabled page or agent.
-func checkExtensionNativeUpdate(ctx context.Context, c config, identity object, update compatibleNativeUpdate, restart func(config, string) error) {
+func checkExtensionNativeUpdate(ctx context.Context, c config, identity object, update compatibleNativeUpdate, restart func(config, string) error) error {
 	var supported []string
 	if err := json.Unmarshal(identity["supported_versions"], &supported); err != nil || len(supported) == 0 {
-		return
+		return nil
 	}
 	result, err := update(ctx, c, identity.text("extensionVersion"), supported)
 	if err == nil && result.boolean("updated") {
 		err = restart(c, result.text("executable"))
 	}
-	if err != nil {
-		// stdout is reserved for Chrome's framed native-messaging protocol.
-		fmt.Fprintln(os.Stderr, "Automatic Browser Bridge native update failed:", err)
-	}
+	return err
 }
 
 // A running daemon checks even if no browser reconnects or agent sends a command.

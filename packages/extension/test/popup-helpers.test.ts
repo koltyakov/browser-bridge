@@ -46,7 +46,8 @@ test('getPopupViewState returns the access requested variant when access is pend
     }),
     {
       eyebrow: 'Window access requested',
-      detail: 'An agent using MCP v2 requested permission to inspect pages in this window.',
+      detail:
+        'An agent using MCP v2 requested permission to inspect every supported tab in this window.',
       disclosureHidden: false,
       attention: true,
       buttonLabel: 'Enable window access',

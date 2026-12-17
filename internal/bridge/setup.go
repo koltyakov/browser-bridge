@@ -80,6 +80,10 @@ func setupStatus(c config) (object, error) {
 }
 
 func installCollectStatus(scope installScope) object {
+	return installStatusWithFailures(scope, nil)
+}
+
+func installStatusWithFailures(scope installScope, failures map[string]bool) object {
 	mcpClients, skillTargets := []object{}, []object{}
 	for _, target := range installAgentNames {
 		detected := installAgentDetected(target, scope)
@@ -130,7 +134,12 @@ func installCollectStatus(scope installScope) object {
 			installedVersion = &metadata.Version
 		}
 		skill := object{"name": value("browser-bridge"), "path": value(path), "exists": value(installed), "managed": value(managed), "version": value(installedVersion)}
-		skillTargets = append(skillTargets, object{"key": value(target), "label": value(installAgentLabels[target]), "detected": value(skillDetected), "basePath": value(base), "installed": value(installed), "managed": value(managed), "installedVersion": value(installedVersion), "currentVersion": value(version), "updateAvailable": value(managed && installVersionOutdated(metadata.Version, version)), "skills": value([]object{skill})})
+		outdated := managed && installVersionOutdated(metadata.Version, version)
+		status := object{"key": value(target), "label": value(installAgentLabels[target]), "detected": value(skillDetected), "basePath": value(base), "installed": value(installed), "managed": value(managed), "installedVersion": value(installedVersion), "currentVersion": value(version), "updateAvailable": value(outdated), "skills": value([]object{skill})}
+		if outdated && failures[path] {
+			status["autoUpdateFailed"] = value(true)
+		}
+		skillTargets = append(skillTargets, status)
 	}
 	scopeName := "global"
 	if !scope.global {

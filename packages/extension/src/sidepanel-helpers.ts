@@ -8,17 +8,6 @@ export type VersionMismatchView = {
   advisory?: true;
 };
 
-export function getAgentTabsInlineHeight(
-  availableHeight: number,
-  contentHeight: number
-): number | null {
-  if (!Number.isFinite(availableHeight) || !Number.isFinite(contentHeight) || contentHeight <= 0)
-    return null;
-  // Keep at least two tab rows usable when the rest of the list needs scrolling.
-  const minimumHeight = Math.min(contentHeight, 2 * 32 + 13);
-  return availableHeight >= minimumHeight ? Math.min(availableHeight, contentHeight) : null;
-}
-
 export function formatTabActivityAge(lastActivityAt: number | undefined, now = Date.now()): string {
   if (
     lastActivityAt == null ||
@@ -81,6 +70,7 @@ export type SkillTargetSetupState = {
   installedVersion: string | null;
   currentVersion: string | null;
   updateAvailable: boolean;
+  autoUpdateFailed?: boolean;
   skills: SkillInstallState[];
 };
 
@@ -149,7 +139,6 @@ export type SidepanelCurrentTabViewState = {
 export type SidepanelAgentStatusViewState = {
   title: string;
   detail: string;
-  disclosureHidden: boolean;
 };
 
 const MANAGED_CLIENT_PACKAGE = '@browserbridge/bbx';
@@ -252,28 +241,6 @@ export function needsAgentSetup(setupStatus: SetupStatusInstallState): boolean {
   return !hasConfiguredMcp && !hasInstalledCliSkill;
 }
 
-/** Pick which prompt-example set to show in the side panel.
-
-- `mcp`: MCP is installed, CLI skill is not.
-- `cli`: CLI skill is installed, MCP is not.
-- `grouped`: neither is installed, or both are installed. */
-export function getPromptExamplesMode(
-  setupStatus: SetupStatusInstallState | null
-): 'mcp' | 'cli' | 'grouped' {
-  if (!setupStatus) {
-    return 'grouped';
-  }
-
-  const { hasConfiguredMcp, hasInstalledCliSkill } = getSetupInstallState(setupStatus);
-  if (hasConfiguredMcp && !hasInstalledCliSkill) {
-    return 'mcp';
-  }
-  if (hasInstalledCliSkill && !hasConfiguredMcp) {
-    return 'cli';
-  }
-  return 'grouped';
-}
-
 /** Pick the explicit activity source tag to display in the side panel. */
 export function getActivitySourceTag(
   source: string | null | undefined,
@@ -290,7 +257,7 @@ export function getAccessRequestDetail(
   const source = getActivitySourceTag(context?.source, context?.mcpEra);
   const agent = source ? `An agent using ${source}` : 'A connected agent';
   const action = {
-    inspect: 'inspect pages',
+    inspect: 'inspect every supported tab',
     interact: 'interact with pages',
     capture: 'capture pages',
     navigate: 'navigate between pages',
@@ -361,6 +328,12 @@ export function getSetupStatusView(
     noteParts.push(`Last install failed: ${installError}`);
   } else if (error) {
     noteParts.push(error);
+  } else if (
+    setupStatus.skillTargets.some(
+      (entry) => isSkillTargetSetupState(entry) && entry.updateAvailable && entry.autoUpdateFailed
+    )
+  ) {
+    noteParts.push('Could not update the CLI skill. Retry the affected installation below.');
   }
 
   const rows = buildSetupMatrixRows(setupStatus);
@@ -521,7 +494,7 @@ export function getSkillSetupCellState(
     uninstallLabel,
   };
 
-  if (entry.installed && entry.managed && !entry.updateAvailable) {
+  if (entry.installed && entry.managed && !(entry.updateAvailable && entry.autoUpdateFailed)) {
     return {
       kind: 'badge',
       label: 'Installed',
@@ -531,14 +504,14 @@ export function getSkillSetupCellState(
     };
   }
 
-  if (entry.installed && entry.managed && entry.updateAvailable) {
+  if (entry.installed && entry.managed) {
     return {
       kind: 'button',
       setupKind: 'skill',
       target: row.key,
       pending: installPendingKey === getInstallKey('skill', row.key),
       variant: 'update',
-      label: 'Update',
+      label: 'Retry',
       pendingLabel: 'Updating…',
       title: createSkillCellTitle(entry),
       contextAction,
@@ -564,21 +537,6 @@ export function shouldPollSetupStatus(
 ): boolean {
   return connected && !installationHidden && installationOpen;
 }
-
-export type PromptExamplesGroup = {
-  title: string | null;
-  prompts: readonly string[];
-};
-
-export type PromptExampleItem = {
-  copyPrompt: string;
-  copyLabel: string;
-};
-
-export type PromptExamplesRenderGroup = {
-  title: string | null;
-  prompts: PromptExampleItem[];
-};
 
 export type SidepanelNativeStatusView = {
   hidden: boolean;
@@ -669,15 +627,17 @@ export function getSidepanelAgentStatusView(
     return {
       title: 'Window access unavailable',
       detail: 'Open a normal web page in this browser window to enable Browser Bridge.',
-      disclosureHidden: false,
     };
   }
 
-  if (currentTab.enabled && currentTab.restricted) {
+  if (currentTab.restricted && !currentTab.accessRequested) {
     return {
-      title: currentTab.accessScope === 'tab' ? 'Tab access enabled' : 'Window access enabled',
-      detail: `${browserName ?? 'Your browser'} blocks access to this page. Switch to a regular website to continue.`,
-      disclosureHidden: true,
+      title: !currentTab.enabled
+        ? 'Window access off'
+        : currentTab.accessScope === 'tab'
+          ? 'Tab access enabled'
+          : 'Window access enabled',
+      detail: `${browserName ?? 'Your browser'} blocks automation on this page.`,
     };
   }
 
@@ -688,7 +648,6 @@ export function getSidepanelAgentStatusView(
         currentTab.accessScope === 'tab'
           ? 'Agents can access this tab, tabs opened from it and tabs they create.'
           : 'Agents can access every tab in this window.',
-      disclosureHidden: true,
     };
   }
 
@@ -696,49 +655,13 @@ export function getSidepanelAgentStatusView(
     return {
       title: 'Window access requested',
       detail: getAccessRequestDetail(currentTab.accessRequestContext),
-      disclosureHidden: false,
     };
   }
 
   return {
     title: 'Window access off',
     detail: `Enabling access lets agents inspect and interact with every supported tab in this window. Access stays on until you disable it, close the window or restart ${browserName ?? 'your browser'}.`,
-    disclosureHidden: true,
   };
-}
-
-export function getPromptExamplesGroups(
-  setupStatus: SetupStatusInstallState | null,
-  cliPromptExamples: readonly string[],
-  mcpPromptExamples: readonly string[]
-): PromptExamplesGroup[] {
-  const mode = getPromptExamplesMode(setupStatus);
-  if (mode === 'cli') {
-    return [{ title: null, prompts: cliPromptExamples }];
-  }
-  if (mode === 'mcp') {
-    return [{ title: null, prompts: mcpPromptExamples }];
-  }
-  return [
-    { title: 'CLI skill', prompts: cliPromptExamples },
-    { title: 'MCP', prompts: mcpPromptExamples },
-  ];
-}
-
-export function getPromptExamplesRenderGroups(
-  setupStatus: SetupStatusInstallState | null,
-  cliPromptExamples: readonly string[],
-  mcpPromptExamples: readonly string[]
-): PromptExamplesRenderGroup[] {
-  return getPromptExamplesGroups(setupStatus, cliPromptExamples, mcpPromptExamples).map(
-    (group) => ({
-      title: group.title,
-      prompts: group.prompts.map((prompt) => ({
-        copyPrompt: prompt,
-        copyLabel: `Copy prompt: ${prompt}`,
-      })),
-    })
-  );
 }
 
 /** Prompt for an agent missing from the Connect agent list. The agent wires

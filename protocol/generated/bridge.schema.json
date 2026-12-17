@@ -698,6 +698,9 @@
         "updateAvailable": {
           "type": "boolean"
         },
+        "autoUpdateFailed": {
+          "type": "boolean"
+        },
         "skills": {
           "type": "array",
           "items": {

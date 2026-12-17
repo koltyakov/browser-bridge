@@ -98,6 +98,7 @@ export function clearSetupStatus(state: ExtensionState, errorMessage: string | n
   clearSetupStatusTimer(state);
   state.nativeHostVersion = null;
   state.nativeUpdateSupported = false;
+  state.nativeUpdateFailed = false;
   state.nativeHostVersionRequestId = null;
   state.daemonProxy = null;
   state.otherEnabledWindows = [];
@@ -186,6 +187,7 @@ export function sendIdentity(
           ...(chromeObj.runtime?.getManifest
             ? {
                 extensionVersion: chromeObj.runtime.getManifest().version,
+                nativeUpdateNotifications: true,
                 supported_versions: getSupportedProtocolVersions(),
               }
             : {}),
@@ -518,6 +520,7 @@ when it has recovered without requiring another connect/disconnect event. */
     deps.clearSetupStatus(errorMessage);
     state.nativeHostVersion = null;
     state.nativeUpdateSupported = false;
+    state.nativeUpdateFailed = false;
     state.nativeHostVersionRequestId = null;
 
     if (updateDisconnectedUi) {
@@ -699,6 +702,11 @@ export function handleHostStatusMessage(
   }
 
   const candidate = message as Record<string, unknown>;
+  if (candidate.type === 'host.native_update_failed') {
+    state.nativeUpdateFailed = true;
+    void deps.emitUiState().catch(reportAsyncError);
+    return true;
+  }
   if (candidate.type === 'host.window_access') {
     state.otherEnabledWindows = Array.isArray(candidate.otherEnabledWindows)
       ? candidate.otherEnabledWindows.filter(isBrowserWindowAccess)

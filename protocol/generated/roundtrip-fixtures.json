@@ -141,6 +141,7 @@
             "installedVersion": "wire-✓",
             "currentVersion": "wire-✓",
             "updateAvailable": false,
+            "autoUpdateFailed": false,
             "skills": [
               {
                 "name": "wire-✓",
@@ -585,6 +586,7 @@
           "installedVersion": "wire-✓",
           "currentVersion": "wire-✓",
           "updateAvailable": false,
+          "autoUpdateFailed": false,
           "skills": [
             {
               "name": "wire-✓",
@@ -656,6 +658,7 @@
       "installedVersion": "wire-✓",
       "currentVersion": "wire-✓",
       "updateAvailable": false,
+      "autoUpdateFailed": false,
       "skills": [
         {
           "name": "wire-✓",

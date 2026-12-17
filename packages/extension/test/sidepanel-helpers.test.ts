@@ -6,16 +6,12 @@ import {
   buildSetupMatrixRows,
   createSetupInstallMessage,
   formatTabActivityAge,
-  getAgentTabsInlineHeight,
   getActivitySourcePills,
   getActivityCallerTooltip,
   getActivitySourceTag,
   getInstallKey,
   getMcpSetupCellState,
   getNpmInstallCommand,
-  getPromptExamplesGroups,
-  getPromptExamplesRenderGroups,
-  getPromptExamplesMode,
   getSidepanelAgentStatusView,
   getSidepanelCurrentTabView,
   getSidepanelNativeStatusView,
@@ -109,18 +105,6 @@ test('standalone setup omits the extension override for the Chrome Web Store ins
     windows?.command,
     'irm https://raw.githubusercontent.com/koltyakov/browser-bridge/main/scripts/install.ps1 | iex'
   );
-});
-
-test('active tabs use inline space only when enough tab rows remain usable', () => {
-  assert.equal(getAgentTabsInlineHeight(500, 174), 174);
-  assert.equal(getAgentTabsInlineHeight(150, 500), 150);
-  assert.equal(getAgentTabsInlineHeight(100, 500), 100);
-  assert.equal(getAgentTabsInlineHeight(60, 500), null);
-  assert.equal(getAgentTabsInlineHeight(50, 45), 45);
-  assert.equal(getAgentTabsInlineHeight(-1, 174), null);
-  assert.equal(getAgentTabsInlineHeight(500, 0), null);
-  assert.equal(getAgentTabsInlineHeight(Number.NaN, 174), null);
-  assert.equal(getAgentTabsInlineHeight(500, Number.NaN), null);
 });
 
 test('tab activity age uses compact minute/second labels and handles missing timestamps', () => {
@@ -504,8 +488,8 @@ test('getSkillSetupCellState covers custom, installed, update, and install varia
           installed: true,
           managed: true,
           installedVersion: '1.0.0',
-          currentVersion: '1.0.0',
-          updateAvailable: false,
+          currentVersion: '1.2.0',
+          updateAvailable: true,
           skills: [{ exists: true, managed: true }],
         },
       },
@@ -516,7 +500,7 @@ test('getSkillSetupCellState covers custom, installed, update, and install varia
       label: 'Installed',
       ok: true,
       title:
-        '/skills/cursor\nInstalled with @browserbridge/bbx 1.0.0\nCurrent @browserbridge/bbx 1.0.0',
+        '/skills/cursor\nInstalled with @browserbridge/bbx 1.0.0\nCurrent @browserbridge/bbx 1.2.0',
       contextAction: {
         kind: 'skill',
         target: 'cursor',
@@ -542,6 +526,7 @@ test('getSkillSetupCellState covers custom, installed, update, and install varia
           installedVersion: '1.0.0',
           currentVersion: '1.2.0',
           updateAvailable: true,
+          autoUpdateFailed: true,
           skills: [{ exists: true, managed: true }],
         },
       },
@@ -553,7 +538,7 @@ test('getSkillSetupCellState covers custom, installed, update, and install varia
       target: 'cursor',
       pending: true,
       variant: 'update',
-      label: 'Update',
+      label: 'Retry',
       pendingLabel: 'Updating…',
       title:
         '/skills/cursor\nInstalled with @browserbridge/bbx 1.0.0\nCurrent @browserbridge/bbx 1.2.0',
@@ -648,40 +633,6 @@ test('needsAgentSetup returns false when an unknown CLI skill exists', () => {
       skillTargets: [{ skills: [{ exists: false }] }, { skills: [{ exists: true }] }],
     }),
     false
-  );
-});
-
-test('getPromptExamplesMode returns grouped when setup status is unavailable', () => {
-  assert.equal(getPromptExamplesMode(null), 'grouped');
-});
-
-test('getPromptExamplesMode returns mcp when only MCP is configured', () => {
-  assert.equal(
-    getPromptExamplesMode({
-      mcpClients: [{ configured: true }],
-      skillTargets: [{ skills: [{ exists: false }] }],
-    }),
-    'mcp'
-  );
-});
-
-test('getPromptExamplesMode returns cli when only CLI skill exists', () => {
-  assert.equal(
-    getPromptExamplesMode({
-      mcpClients: [{ configured: false }],
-      skillTargets: [{ skills: [{ exists: true }] }],
-    }),
-    'cli'
-  );
-});
-
-test('getPromptExamplesMode returns grouped when both MCP and CLI skill exist', () => {
-  assert.equal(
-    getPromptExamplesMode({
-      mcpClients: [{ configured: true }],
-      skillTargets: [{ skills: [{ exists: true }] }],
-    }),
-    'grouped'
   );
 });
 
@@ -809,7 +760,6 @@ test('getSidepanelAgentStatusView covers unavailable, enabled, requested, and de
   assert.deepEqual(getSidepanelAgentStatusView(null), {
     title: 'Window access unavailable',
     detail: 'Open a normal web page in this browser window to enable Browser Bridge.',
-    disclosureHidden: false,
   });
 
   assert.deepEqual(
@@ -825,7 +775,6 @@ test('getSidepanelAgentStatusView covers unavailable, enabled, requested, and de
     {
       title: 'Window access enabled',
       detail: 'Agents can access every tab in this window.',
-      disclosureHidden: true,
     }
   );
 
@@ -850,7 +799,6 @@ test('getSidepanelAgentStatusView covers unavailable, enabled, requested, and de
     {
       title: 'Window access requested',
       detail: 'An agent using CLI requested permission to capture pages in this window.',
-      disclosureHidden: false,
     }
   );
 
@@ -875,8 +823,8 @@ test('getSidepanelAgentStatusView covers unavailable, enabled, requested, and de
     }),
     {
       title: 'Window access requested',
-      detail: 'An agent using MCP v1 requested permission to inspect pages in this window.',
-      disclosureHidden: false,
+      detail:
+        'An agent using MCP v1 requested permission to inspect every supported tab in this window.',
     }
   );
 
@@ -894,7 +842,6 @@ test('getSidepanelAgentStatusView covers unavailable, enabled, requested, and de
       title: 'Window access off',
       detail:
         'Enabling access lets agents inspect and interact with every supported tab in this window. Access stays on until you disable it, close the window or restart your browser.',
-      disclosureHidden: true,
     }
   );
 });
@@ -931,28 +878,7 @@ test('access-request notices omit page metadata and unavailable-tab fallback tex
         ? 'An agent using CLI requested permission to use pages in this window.'
         : 'A connected agent requested permission to use pages in this window.'
     );
-    assert.equal(view.disclosureHidden, false);
   }
-});
-
-test('getPromptExamplesGroups handles empty setup status gracefully', () => {
-  assert.deepEqual(getPromptExamplesGroups(null, ['cli one'], ['mcp one']), [
-    { title: 'CLI skill', prompts: ['cli one'] },
-    { title: 'MCP', prompts: ['mcp one'] },
-  ]);
-});
-
-test('getPromptExamplesRenderGroups expands prompt metadata for UI copy buttons', () => {
-  assert.deepEqual(getPromptExamplesRenderGroups(null, ['cli one'], ['mcp one']), [
-    {
-      title: 'CLI skill',
-      prompts: [{ copyPrompt: 'cli one', copyLabel: 'Copy prompt: cli one' }],
-    },
-    {
-      title: 'MCP',
-      prompts: [{ copyPrompt: 'mcp one', copyLabel: 'Copy prompt: mcp one' }],
-    },
-  ]);
 });
 
 test('getSidepanelNativeStatusView derives install commands and disconnected labels', () => {

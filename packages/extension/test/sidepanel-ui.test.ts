@@ -18,6 +18,7 @@ type SidepanelStateSync = {
     nativeConnected: true;
     nativeHostVersion: string | null;
     nativeUpdateSupported?: boolean;
+    nativeUpdateFailed?: boolean;
     currentTab: SidepanelCurrentTab | null;
     accessSettings?: import('../src/access-settings.js').AccessSettings;
     agentTabs?: import('../src/background-ui.js').AgentTabUiState[];
@@ -214,6 +215,7 @@ function createRichSetupStatus(): SetupStatus {
         installedVersion: '1.0.0',
         currentVersion: '1.2.0',
         updateAvailable: true,
+        autoUpdateFailed: true,
         skills: [
           {
             name: 'browser-bridge',
@@ -645,9 +647,7 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
       document.getElementById('agent-status-detail')?.textContent ?? '',
       /until you disable it, close the window or restart your browser/
     );
-    const disclosure = document.getElementById('agent-disclosure');
-    assert.ok(disclosure instanceof HTMLElement);
-    assert.equal(disclosure.hidden, true, 'the idle card should not repeat the access explanation');
+    assert.equal(document.getElementById('agent-disclosure'), null);
 
     portPair.left.dispatchMessage(createSidepanelStateSync(true));
     assert.equal(button.textContent, 'Disable window access');
@@ -668,17 +668,13 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
   });
 });
 
-test('compact help uses remaining height and dismisses without adding activity controls', async (t) => {
+test('inline views retain navigation and inspect selected activity without changing totals', async (t) => {
   const html = await readFile(SIDEPANEL_HTML_URL, 'utf8');
   const savedChrome = Reflect.get(globalThis, 'chrome') ?? MISSING;
-  const savedMatchMedia = Reflect.get(globalThis, 'matchMedia') ?? MISSING;
-  const savedInnerHeight = Reflect.get(globalThis, 'innerHeight') ?? MISSING;
   const savedSetInterval = globalThis.setInterval;
   const savedClearInterval = globalThis.clearInterval;
   t.after(() => {
     restoreGlobal('chrome', savedChrome);
-    restoreGlobal('matchMedia', savedMatchMedia);
-    restoreGlobal('innerHeight', savedInnerHeight);
     restoreGlobal('setInterval', savedSetInterval);
     restoreGlobal('clearInterval', savedClearInterval);
   });
@@ -698,61 +694,89 @@ test('compact help uses remaining height and dismisses without adding activity c
   );
   await withDocument(html, async ({ window }) => {
     Reflect.set(window, 'location', new URL('https://example.com/sidepanel.html'));
-    Reflect.set(window, 'innerHeight', 620);
-    const panelHelp = document.querySelector('.panel-help') as HTMLElement;
-    Reflect.set(panelHelp, 'getBoundingClientRect', () => ({ bottom: 180 }));
-    let compact = true;
-    Reflect.set(window, 'matchMedia', (query: string) => {
-      assert.equal(query, '(max-height: 700px)');
-      return { matches: compact };
-    });
     await importFreshSidepanelScript();
     await flushMicrotasks();
-    pair.left.dispatchMessage(
-      createSidepanelStateSync(false, null, null, [
-        createActionLogEntry('ping', 'health.ping', 487),
-      ])
-    );
-    const installation = document.getElementById('installation-section') as HTMLDetailsElement;
-    const examples = document.getElementById('examples-section') as HTMLDetailsElement;
-    assert.equal(installation.parentElement?.className, 'panel-help');
-    assert.equal(examples.parentElement, installation.parentElement);
-    assert.equal(panelHelp.style.getPropertyValue('--panel-help-height'), '422px');
-    Reflect.set(window, 'innerHeight', 480);
-    window.dispatchEvent(new window.Event('resize'));
-    assert.equal(panelHelp.style.getPropertyValue('--panel-help-height'), '282px');
-    Reflect.set(window, 'innerHeight', 100);
-    window.dispatchEvent(new window.Event('resize'));
-    assert.equal(panelHelp.style.getPropertyValue('--panel-help-height'), '0px');
-    installation.open = true;
-    installation.dispatchEvent(new window.Event('toggle'));
-    installation
-      .querySelector('summary')
-      ?.dispatchEvent(new window.Event('click', { bubbles: true }));
-    assert.equal(installation.open, true, 'inside clicks keep the help drawer open');
-    examples.open = true;
-    examples.dispatchEvent(new window.Event('toggle'));
-    assert.equal(installation.open, false, 'only one help drawer opens at a time');
-    assert.equal(examples.open, true);
-    document.body.dispatchEvent(new window.Event('click', { bubbles: true }));
-    assert.equal(examples.open, false, 'outside clicks dismiss compact help');
-    installation.open = true;
+
+    const choose = (name: string) =>
+      document.querySelector<HTMLButtonElement>(`.views [data-view="${name}"]`)!.click();
+    const now = Math.floor(Date.now() / 30000) * 30000 + 15000;
+    const url = `https://example.com/mail/inbox/${'a'.repeat(120)}?id=123%3D`;
+    const events = [
+      createActionLogEntry('current', 'dom.query', 100, { at: now, overBudget: true }),
+      createActionLogEntry('earlier', 'page.get_storage', 200, {
+        url,
+        at: now - 60000,
+        ok: false,
+        sensitiveAccess: { category: 'storage_value', source: 'session_storage', keyLength: 10 },
+      }),
+    ];
+    const sync = createSidepanelStateSync(true, null, '2.7.1', events);
+    pair.left.dispatchMessage(sync);
+    choose('help');
+    assert.equal(document.getElementById('activity-section')?.hidden, true);
+    assert.equal(document.querySelector('.versions #daemon-build')?.textContent, 'v2.7.1');
+    assert.ok(document.querySelector('.versions .native-signal'));
+    choose('examples');
+    let copied = '';
+    Reflect.set(navigator, 'clipboard', {
+      writeText: async (text: string) => {
+        copied = text;
+      },
+    });
+    const prompts = document.querySelectorAll<HTMLButtonElement>('#examples-section .example-cmd');
+    assert.equal(prompts.length, 4);
+    for (const prompt of prompts) {
+      prompt.click();
+      assert.equal(copied, prompt.querySelector('code')?.textContent);
+      assert.match(copied, /BBX|Browser Bridge/);
+      assert.doesNotMatch(copied, /CLI|MCP/);
+    }
+    pair.left.dispatchMessage(sync);
+    assert.equal(document.getElementById('examples-section')?.hidden, false);
     const escape = new window.Event('keydown', { bubbles: true });
     Reflect.set(escape, 'key', 'Escape');
     document.dispatchEvent(escape);
-    assert.equal(installation.open, false, 'Escape dismisses help');
-    examples.open = true;
-    compact = false;
-    document.body.dispatchEvent(new window.Event('click', { bubbles: true }));
-    assert.equal(examples.open, true, 'outside clicks do not collapse tall-panel help');
-    compact = true;
-    window.dispatchEvent(new window.Event('resize'));
-    assert.equal(examples.open, true, 'resizing does not discard an open help section');
-    const options = document.getElementById('access-options') as HTMLDetailsElement;
-    options.open = true;
-    window.dispatchEvent(new window.Event('resize'));
-    assert.equal(examples.open, false, 'compact help must not cover access settings');
-    assert.equal(document.querySelector('.activity-card button'), null);
+    assert.equal(document.getElementById('activity-section')?.hidden, false);
+    const filter = (n: number) =>
+      document.querySelectorAll<HTMLButtonElement>('.filters button')[n].click();
+    assert.equal(document.querySelector<HTMLElement>('.filters')?.hidden, false);
+    assert.equal(document.getElementById('activity-count')?.hidden, true);
+    filter(3);
+    assert.equal(document.querySelectorAll('.activity-card').length, 1);
+    const call = document.querySelector<HTMLButtonElement>('.call')!;
+    call.click();
+    assert.equal(call.getAttribute('aria-expanded'), 'true');
+    assert.match(
+      document.querySelector('.inspect')?.textContent ?? '',
+      /Session storage · value omitted/
+    );
+    document.querySelector<HTMLButtonElement>('.page-address')!.click();
+    assert.equal(copied, url);
+    pair.left.dispatchMessage(sync);
+    assert.equal(document.querySelector('.call')?.getAttribute('aria-expanded'), 'true');
+    filter(2);
+    assert.equal(document.querySelector('.activity-method')?.textContent, 'dom.query');
+    assert.equal(document.getElementById('activity-summary-tokens')?.textContent, '≈300 tok');
+    filter(0);
+    const slider = document.querySelector<HTMLInputElement>('#interval')!;
+    slider.value = '17';
+    const enter = new window.Event('keydown', { bubbles: true });
+    Reflect.set(enter, 'key', 'Enter');
+    slider.dispatchEvent(enter);
+    assert.equal(document.querySelector('.activity-method')?.textContent, 'page.get_storage');
+    slider.dispatchEvent(escape);
+    assert.equal(document.querySelectorAll('.activity-card').length, 2);
+    document.getElementById('activity-clear')?.click();
+    document.querySelector<HTMLButtonElement>('.undo button')?.click();
+    assert.equal(document.querySelectorAll('.activity-card').length, 2);
+    const restricted = createSidepanelStateSync(true);
+    restricted.state.currentTab!.restricted = true;
+    pair.left.dispatchMessage(restricted);
+    assert.ok(document.querySelector('#control-section.restricted .restricted-label'));
+    assert.match(document.querySelector('.quiet')?.textContent ?? '', /regular website/);
+    pair.left.dispatchMessage(
+      createSidepanelStateSync(true, null, null, [createActionLogEntry('ping', 'health.ping', 487)])
+    );
     assert.equal(document.querySelector('.activity-method')?.textContent, 'health.ping');
     assert.equal(
       document.querySelector('.activity-summary > span:last-child')?.getAttribute('title'),
@@ -1051,7 +1075,7 @@ test('other enabled windows counter shows safe details and closes when access di
       ok: false,
       error: '1 window could not be disabled',
     });
-    assert.equal(disableAll.textContent, 'Disable others');
+    assert.equal(disableAll.textContent, 'Disable other windows');
     assert.equal(disableAll.disabled, false);
     assert.equal(error.textContent, '1 window could not be disabled');
     assert.equal(details.querySelector('[title]'), null, 'new controls must not add tooltips');
@@ -1079,6 +1103,18 @@ test('other enabled windows counter shows safe details and closes when access di
     const buttons = list.querySelectorAll<HTMLButtonElement>('.other-window-button');
     assert.equal(buttons[1].disabled, true, 'unknown windows cannot be focused');
     assert.equal(buttons[2].disabled, true, 'legacy peers do not advertise control support');
+    const profileLabel = 'profile_a79419ac-de92-4004-ada6-1be6be7a8ee7';
+    pair.left.dispatchMessage(
+      createSidepanelStateSync(true, null, null, [], {
+        otherEnabledWindows: [{ ...otherEnabledWindows[0], profileLabel }],
+      })
+    );
+    const browser = list.querySelector<HTMLElement>('.other-window-browser');
+    assert.equal(browser?.textContent, 'Edge · Profile a79419ac');
+    assert.equal(browser?.title, `Edge · ${profileLabel}`);
+    document.querySelector<HTMLButtonElement>('.other-windows-dropdown .back')!.click();
+    assert.equal(details.open, false);
+    details.open = true;
     summary.dispatchEvent(new window.Event('click', { bubbles: true }));
     assert.equal(details.open, true, 'inside clicks do not dismiss the dropdown');
     document.body.dispatchEvent(new window.Event('click', { bubbles: true }));
@@ -1108,7 +1144,7 @@ test('other enabled windows counter shows safe details and closes when access di
   });
 });
 
-test('agent tab card appears only for sibling work and examples stay hidden during work', async (t) => {
+test('agent tab card shows sibling work and preserves the chosen view', async (t) => {
   const sidepanelHtml = await readFile(SIDEPANEL_HTML_URL, 'utf8');
   const savedChrome = Object.prototype.hasOwnProperty.call(globalThis, 'chrome')
     ? globalThis.chrome
@@ -1163,12 +1199,11 @@ test('agent tab card appears only for sibling work and examples stay hidden duri
     assert.equal(document.getElementById('agent-tab-move'), null);
     assert.equal(card.tagName, 'DETAILS');
     assert.equal(card.hasAttribute('open'), false);
-    assert.equal(document.getElementById('agent-tabs-heading')?.textContent, 'Active tabs');
+    assert.equal(document.getElementById('agent-tabs-heading')?.textContent, 'Other active tabs');
 
     pair.left.dispatchMessage(createSidepanelStateSync(true));
     assert.equal(card.hidden, true);
-    assert.equal(examples.hidden, false);
-    examples.open = true;
+    document.querySelector<HTMLButtonElement>('.views [data-view=examples]')!.click();
     for (const source of ['', 'cli', 'mcp']) {
       pair.left.dispatchMessage(
         createSidepanelStateSync(true, null, null, [
@@ -1176,7 +1211,6 @@ test('agent tab card appears only for sibling work and examples stay hidden duri
         ])
       );
       assert.equal(examples.hidden, false, 'pings alone must not hide prompt examples');
-      assert.equal(examples.open, true, 'pings must not collapse open examples');
       assert.ok(
         document.querySelector('#action-log .activity-card'),
         'ping history remains visible'
@@ -1188,12 +1222,8 @@ test('agent tab card appears only for sibling work and examples stay hidden duri
       })
     );
     assert.equal(card.hidden, true, 'current-tab work alone should not show the agent-tabs card');
-    assert.equal(
-      examples.hidden,
-      true,
-      'agent work hides examples even without current-tab events'
-    );
-    assert.equal(examples.open, false);
+    assert.equal(examples.hidden, false, 'agent work does not interrupt the selected view');
+    document.querySelector<HTMLButtonElement>('.views [data-view=activity]')!.click();
     assert.equal(
       document.getElementById('agent-status-detail')?.textContent,
       'Agents can access every tab in this window.'
@@ -1245,7 +1275,7 @@ test('agent tab card appears only for sibling work and examples stay hidden duri
       assert.equal(list.querySelector('.agent-tab-name')?.textContent, longTitle);
       assert.equal(list.lastElementChild?.getAttribute('title'), longTitle);
       const chip: HTMLElement | null = list.querySelector('.agent-tab-count');
-      assert.equal(chip?.textContent, `Actions: ${index + 1}`);
+      assert.equal(chip?.textContent, `${index + 1} ${index === 0 ? 'action' : 'actions'}`);
       assert.equal(
         chip?.classList.contains('activity-tokens'),
         true,
@@ -1268,7 +1298,7 @@ test('agent tab card appears only for sibling work and examples stay hidden duri
       }
       assert.equal(rowButton.type, 'button');
       assert.equal(rowButton.getAttribute('aria-label'), `Switch to tab: ${longTitle}`);
-      assert.equal(rowButton.lastElementChild, chip, 'the count follows the tab name');
+      assert.ok(chip?.nextElementSibling?.classList.contains('glyph'));
       assert.equal(list.querySelector('.agent-tab-name img'), null, 'titles remain plain text');
       const icon: HTMLImageElement | null = list.querySelector('.agent-tab-icon');
       assert.ok(icon);
@@ -1326,7 +1356,7 @@ test('agent tab card appears only for sibling work and examples stay hidden duri
       '../assets/tab-fallback.svg',
       'tabs without favicons use the generic icon'
     );
-    assert.equal(list.querySelector('.agent-tab-count')?.textContent, 'Actions: 0');
+    assert.equal(list.querySelector('.agent-tab-count')?.textContent, '0 actions');
     const switchButton: HTMLButtonElement | null = list.querySelector('.agent-tab-button');
     assert.ok(switchButton instanceof HTMLButtonElement);
     switchButton.click();
@@ -1416,20 +1446,7 @@ test('agent tab card appears only for sibling work and examples stay hidden duri
     );
     assert.equal(card.hidden, true);
     assert.equal(card.open, false, 'the switcher closes when there are no sibling targets');
-    assert.equal(examples.hidden, true, 'activity history also hides examples');
-    pair.left.dispatchMessage(
-      createSidepanelStateSync(true, null, null, [
-        createActionLogEntry('ping-only-again', 'health.ping', 10),
-      ])
-    );
-    assert.equal(examples.hidden, false, 'ping-only history does not keep examples hidden');
-    pair.left.dispatchMessage(createSidepanelStateSync(true));
-    assert.equal(
-      examples.hidden,
-      false,
-      'examples return once the panel has no agent work or history'
-    );
-    assert.equal(examples.open, false);
+    assert.equal(examples.hidden, true);
     pair.left.dispatchMessage(createSidepanelStateSync(false));
     assert.equal(card.hidden, true);
   });
@@ -1464,7 +1481,7 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
           return portPair.left.port as unknown as chrome.runtime.Port;
         },
         getManifest() {
-          return { version: '1.2.9' };
+          return { version: '1.2.9', version_name: '1.2.9-dev.105eaf9c' };
         },
       },
     })
@@ -1475,12 +1492,13 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
     await importFreshSidepanelScript();
     await flushMicrotasks();
 
-    portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '1.2.0'));
-
+    portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '1.2.0-dev.b22768cd'));
+    assert.equal(document.getElementById('extension-build')?.textContent, 'v1.2.9-dev');
+    assert.equal(document.getElementById('daemon-build')?.textContent, 'v1.2.0-dev');
     assert.equal(document.getElementById('setup-host-version'), null);
     assert.equal(
       document.getElementById('extension-version')?.textContent,
-      'Extension: v1.2.9\nHarness: v1.2.0'
+      'Extension: v1.2.9-dev.105eaf9c\nHarness: v1.2.0-dev.b22768cd'
     );
     assert.doesNotMatch(
       document.getElementById('installation-section')?.textContent ?? '',
@@ -1503,21 +1521,32 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
     assert.match(mismatchMessage.textContent ?? '', /works with extension/);
     assert.match(mismatchMessage.textContent ?? '', /native installer/);
     assert.doesNotMatch(mismatchMessage.textContent ?? '', /bbx update/);
-    assert.equal(document.getElementById('installation-section')?.hidden, false);
+    assert.equal(document.getElementById('activity-section')?.hidden, false);
     portPair.left.dispatchMessage(
       createSidepanelStateSync(true, null, '1.1.9', [], { nativeUpdateSupported: true })
     );
+    assert.equal(mismatchBanner.hidden, true, 'an automatic update has not failed yet');
+    portPair.left.dispatchMessage(
+      createSidepanelStateSync(true, null, '1.1.9', [], {
+        nativeUpdateSupported: true,
+        nativeUpdateFailed: true,
+      })
+    );
+    assert.match(mismatchMessage.textContent ?? '', /Automatic update failed/);
     const mismatchCommands = document.getElementById('version-mismatch-commands');
     assert.ok(mismatchCommands instanceof HTMLElement);
     assert.equal(mismatchCommands.hidden, false);
     assert.deepEqual(
-      [...mismatchCommands.querySelectorAll('code.setup-cmd')].map((node) => node.textContent),
+      [...mismatchCommands.querySelectorAll('button code')].map((node) => node.textContent),
       ['bbx update', 'bbx restart']
     );
     assert.doesNotMatch(mismatchMessage.textContent ?? '', /bbx update/);
     dismissMismatch.click();
     portPair.left.dispatchMessage(
-      createSidepanelStateSync(true, null, '1.1.9', [], { nativeUpdateSupported: true })
+      createSidepanelStateSync(true, null, '1.1.9', [], {
+        nativeUpdateSupported: true,
+        nativeUpdateFailed: true,
+      })
     );
     assert.equal(mismatchBanner.hidden, true, 'advisories remain dismissible');
     portPair.left.dispatchMessage(createSidepanelStateSync(true, null, '2.0.0'));
@@ -1707,12 +1736,17 @@ test('sidepanel clears activity only from this view and keeps new events visible
     assert.equal(clear.hidden, false);
     assert.equal(log.querySelectorAll('.activity-card').length, 2);
     assert.equal(summary.textContent, '≈350 tok');
+    const count = document.getElementById('activity-count')!;
+    assert.equal(count.hidden, false);
+    assert.equal(count.textContent, '(3)', 'count calls before grouping repeated pings');
+    assert.equal(document.querySelector<HTMLElement>('.filters')?.hidden, true);
     const messagesBeforeClear = [...pair.left.postedMessages];
 
     log.scrollTop = 100;
     clear.click();
     assert.equal(log.querySelectorAll('.activity-card').length, 0);
-    assert.match(log.textContent ?? '', /^No recent agent actions\./);
+    assert.match(log.textContent ?? '', /Activity hidden/);
+    assert.equal(count.hidden, true);
     assert.equal(log.scrollTop, 0);
     assert.equal(clear.disabled, true);
     assert.equal(clear.hidden, true);
@@ -2048,7 +2082,11 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
       modernTag?.parentElement?.querySelector('.activity-source-tag')?.getAttribute('title'),
       null
     );
-    assert.doesNotMatch(actionLog.textContent ?? '', /OpenCode|Claude Code/);
+    assert.ok(
+      [...actionLog.querySelectorAll('.inspect')].some((detail) =>
+        detail.textContent?.includes('OpenCode')
+      )
+    );
     assert.match(
       actionLog.textContent ?? '',
       /Window access requested; waiting for confirmation\./
@@ -2243,7 +2281,7 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     all.dispatchEvent(new window.Event('change'));
     assert.deepEqual(targets(), ['codex', 'cursor']);
     assert.equal(installationSection.hidden, true);
-    assert.equal(examplesSection.open, false);
+    assert.equal(examplesSection.hidden, true);
     assert.equal(
       intervalCalls.some((call) => call.delay === 15_000),
       true
@@ -2281,7 +2319,7 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     );
     portPairs[0].left.dispatchMessage(createSidepanelStateSync(false, createRichSetupStatus()));
     assert.equal(chooser?.hidden, true);
-    assert.equal(installationSection.hidden, false);
+    assert.equal(installationSection.hidden, true);
     assert.equal(button.dataset.enabled, 'false');
     assert.ok(
       !portPairs[0].left.postedMessages.some((message) => message.type === 'scope.set_enabled')
@@ -2293,21 +2331,24 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     runNextTimeout(1500);
     assert.equal(setupInstallCmd.classList.contains('copied'), false);
 
-    installationSection.open = true;
-    examplesSection.open = true;
-    installationSection.dispatchEvent(new Event('toggle'));
-    assert.equal(examplesSection.open, false);
+    document.querySelector<HTMLButtonElement>('.views [data-view=agents]')!.click();
+    assert.equal(installationSection.hidden, false);
+    assert.equal(examplesSection.hidden, true);
 
     portPairs[0].left.dispatchMessage(createSidepanelStateSync(false, createRichSetupStatus()));
     const connectPrompt = document.getElementById('setup-connect-prompt');
     const connectPromptStatus = document.getElementById('setup-connect-prompt-status');
     assert.ok(connectPrompt instanceof HTMLButtonElement);
     assert.ok(connectPromptStatus instanceof HTMLElement);
-    // The prompt gets its own guidance paragraph right after the Details one.
     const promptParagraph = connectPrompt.closest('.setup-status-guidance');
     assert.ok(promptParagraph?.closest('#installation-section'));
     assert.match(promptParagraph?.textContent ?? '', /^\s*Agent not listed\?\s+Copy setup prompt/);
-    assert.match(promptParagraph?.previousElementSibling?.textContent ?? '', /Details ↗\s*$/);
+    assert.match(
+      installationSection.querySelector('.setup-status-guidance')?.textContent ?? '',
+      /Details ↗\s*$/
+    );
+    assert.equal(promptParagraph?.tagName, 'FOOTER');
+    assert.equal(promptParagraph?.previousElementSibling, setupStatusMatrix);
     // Both labels stay mounted, so the copied state keeps the link width.
     const idleLabel = connectPrompt.querySelector('.setup-copy-link-idle');
     const doneLabel = connectPrompt.querySelector('.setup-copy-link-done');
@@ -2326,6 +2367,11 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
     assert.match(setupStatusMatrix.textContent ?? '', /Devin Desktop/);
     assert.doesNotMatch(setupStatusMatrix.textContent ?? '', /\(beta\)/);
     assert.match(setupStatusMatrix.textContent ?? '', /Custom/);
+    assert.equal(
+      setupStatusMatrix.querySelector('button[data-kind="skill"][data-target="cursor"]')
+        ?.textContent,
+      'Retry'
+    );
 
     const cursorMcpInstall = setupStatusMatrix.querySelector(
       'button[data-kind="mcp"][data-target="cursor"]'

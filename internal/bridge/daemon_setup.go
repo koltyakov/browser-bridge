@@ -53,6 +53,14 @@ func (d *daemon) setupRequest(p *peer, request object, work func() (object, erro
 	}
 }
 
+func (d *daemon) setupStatus() (object, error) {
+	scope, err := installCurrentScope()
+	if err != nil {
+		return nil, err
+	}
+	return installStatusWithFailures(scope, d.skillUpdateFailures), nil
+}
+
 func (d *daemon) setupStatusMessage(p *peer, message object) {
 	reply := func(status object, err error) {
 		if err != nil {
@@ -61,9 +69,7 @@ func (d *daemon) setupStatusMessage(p *peer, message object) {
 			p.send(object{"type": value("extension.setup_status.response"), "requestId": message["requestId"], "status": value(status)})
 		}
 	}
-	if !validID(message.text("requestId")) || !d.startSetupTask(p, "status:"+message.text("requestId"), func() (object, error) {
-		return setupStatus(d.config)
-	}, reply) {
+	if !validID(message.text("requestId")) || !d.startSetupTask(p, "status:"+message.text("requestId"), d.setupStatus, reply) {
 		reply(nil, errors.New("Setup request limit reached or invalid request id."))
 	}
 }

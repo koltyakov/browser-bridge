@@ -4,7 +4,7 @@ import {
   getSkillSetupCellState,
   needsAgentSetup,
 } from '../src/sidepanel-helpers.js';
-import type { UiSnapshot } from './sidepanel.js';
+import type { UiSnapshot } from '../src/sidepanel-runtime.js';
 
 /** First-run chooser. The regular panel remains available for manual connections. */
 export function createAgentSetup(

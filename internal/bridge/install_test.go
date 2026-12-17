@@ -470,6 +470,67 @@ func TestInstallCodexAddsMissingFieldsInCorrectSection(t *testing.T) {
 	}
 }
 
+func TestRefreshManagedSkills(t *testing.T) {
+	c, scope := installTestScope(t)
+	original := version
+	t.Cleanup(func() { version = original })
+	version = "2.7.0"
+	for _, target := range []string{"agents", "claude"} {
+		if _, err := installAgentSkill(target, scope, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := filepath.Join(installSkillBase("agents", scope), "browser-bridge")
+	edited := filepath.Join(installSkillBase("claude", scope), "browser-bridge")
+	custom := filepath.Join(installSkillBase("copilot", scope), "browser-bridge")
+	installTestWrite(t, filepath.Join(edited, "SKILL.md"), "local edits")
+	installTestWrite(t, filepath.Join(custom, "SKILL.md"), "custom skill")
+	version = "2.8.0"
+	t.Setenv("BBX_AUTO_UPDATE", "off")
+	refreshManagedSkills(c)
+	if metadata, _, _ := installReadSkillMetadata(shared); metadata.Version != "2.7.0" {
+		t.Fatal("updated with automatic updates disabled")
+	}
+	t.Setenv("BBX_AUTO_UPDATE", "compatible")
+	d := daemon{config: c, skillUpdateFailures: refreshManagedSkills(c)}
+	if len(d.skillUpdateFailures) != 1 || !d.skillUpdateFailures[edited] {
+		t.Fatal(d.skillUpdateFailures)
+	}
+	if metadata, _, _ := installReadSkillMetadata(shared); metadata.Version != version || !reflect.DeepEqual(metadata.Targets, []string{"agents"}) {
+		t.Fatal("shared skill not updated with original owner", metadata.Targets, metadata.Version)
+	}
+	for path, want := range map[string]string{edited: "local edits", custom: "custom skill"} {
+		raw, err := os.ReadFile(filepath.Join(path, "SKILL.md"))
+		if err != nil || string(raw) != want {
+			t.Fatal("changed user files", path, err)
+		}
+	}
+	checkFailure := func(want bool) {
+		t.Helper()
+		status, err := d.setupStatus()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var targets []object
+		if err := json.Unmarshal(status["skillTargets"], &targets); err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range targets {
+			if target.boolean("autoUpdateFailed") != (want && target.text("key") == "claude") {
+				t.Fatal(target)
+			}
+		}
+	}
+	checkFailure(true)
+	if err := os.Remove(filepath.Join(edited, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installAgentSkill("claude", scope, false); err != nil {
+		t.Fatal(err)
+	}
+	checkFailure(false)
+}
+
 func TestInstallSkillsPreserveCustomFilesAndSymlinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires Windows developer mode")

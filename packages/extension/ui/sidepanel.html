@@ -6,11 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Browser Bridge</title>
   <link rel="stylesheet" href="./ui.css">
+  <link rel="stylesheet" href="./sidepanel.css">
 </head>
 
 <body>
   <main class="panel panel-wide">
-    <p id="proxy-status" class="proxy-status" hidden></p>
     <div id="version-mismatch-banner" class="version-mismatch-banner" role="alert" hidden>
       <p id="version-mismatch-message"></p>
       <div id="version-mismatch-commands" class="version-mismatch-commands" hidden></div>
@@ -18,6 +18,91 @@
         aria-label="Dismiss version compatibility warning">&times;</button>
     </div>
     <section id="control-section" class="card control-card" hidden>
+      <div class="sky">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 154" width="600" height="154" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x2="0" y2="1">
+              <stop stop-color="var(--sky)"/>
+              <stop offset=".64" stop-color="var(--horizon)"/>
+            </linearGradient>
+            <linearGradient id="sea" x2="0" y2="1">
+              <stop stop-color="var(--water)"/>
+              <stop offset="1" stop-color="var(--deep)"/>
+            </linearGradient>
+            <radialGradient id="halo">
+              <stop stop-color="var(--sun)" stop-opacity=".64"/>
+              <stop offset="1" stop-color="var(--sun)" stop-opacity="0"/>
+            </radialGradient>
+            <g id="tower">
+              <path fill="var(--iron)" d="M0 0h6l-1 102H-2zm18 0h6l2 102h-7zM3 4h18v5H3zm1 14h16v4H4zm0 17h16v4H4zm0 17h16v5H4zm0 19h16v4H4z"/>
+              <path fill="var(--rust)" d="M0 0h2L1 102h-3zm18 0h2l1 102h-2zM5 8h13v2H5zm0 13h13v2H5zm0 17h13v2H5zm0 18h13v2H5z"/>
+              <path d="M4 9h14M5 23h13M5 40h13M5 57h14" stroke="var(--beam)" stroke-width=".9"/>
+              <path fill="var(--pier)" d="M-5 99h13v7H-5zm21 0h13v7H16z"/>
+              <path stroke="var(--lamp)" stroke-width="2.5" d="M1 0h4m14 0h4"/>
+            </g>
+            <path id="cable" d="M-6 77Q65 66 150 16Q279 105 408 16Q493 68 607 76"/>
+            <pattern id="hangers" width="9" height="100" patternUnits="userSpaceOnUse">
+              <path d="M3 0v100" stroke="var(--iron)" stroke-width="1.1"/>
+            </pattern>
+            <pattern id="windows" width="6" height="5" patternUnits="userSpaceOnUse">
+              <path d="M2 2h2" stroke="var(--lamp)" stroke-width="1.1"/>
+            </pattern>
+            <path id="blocks" d="M441 110V88h13V72h9v15h4V68h4v-8h3v8h4v20h5V77h11V58h7l3-13 3 13h5v19h7V66h11v18h6V69h14V53h15v31h6V73h18v37z"/>
+            <g id="pine" fill="var(--land)"><path d="m0 0-5 11h2l-6 10h4l-7 12h24L5 21h4L3 11h2z"/></g>
+          </defs>
+          <path fill="url(#sky)" d="M0 0h600v154H0z"/>
+          <circle fill="url(#halo)" cx="350" cy="66" r="93"/>
+          <circle fill="var(--sun)" cx="350" cy="66" r="33"/>
+          <g fill="var(--stars)">
+            <circle cx="20" cy="33" r="1.3"/><circle cx="81" cy="6" r="1.1"/><circle cx="203" cy="17" r="1.5"/><circle cx="263" cy="29" r="1"/><circle cx="458" cy="6" r="1.2"/><circle cx="393" cy="35" r="1.3"/><circle cx="485" cy="29" r="1.3"/><circle cx="293" cy="12" r="1"/><circle cx="532" cy="14" r="1"/>
+            <path d="m117 17 1 4 4 1-4 1-1 4-1-4-4-1 4-1zm437 1 1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/>
+          </g>
+          <g fill="var(--cloud)" opacity=".68" class="cloud">
+            <path d="M12 32h82c-5-6-9-7-18-7-7-12-24-12-30 1-16-4-20 4-34 6zm355 16h27c-7-4-14-5-27 0zm109-17h93c-29-2-29-8-43-6-7-10-22-8-28 2z"/>
+            <path d="M256 50h61c-9-2-18-8-26-4-5-3-13-1-16 1zm57 27h89l-30-6-12 2-16-2z"/>
+          </g>
+          <path fill="var(--ridge)" d="m0 49 42 12 29-7 28 8 26 11 34-5 26-10 46 19 45 7 40 1 32 7 26-2 70-25 33 10 62-21 61 12v59H0z"/>
+          <use href="#blocks" fill="var(--buildings)"/>
+          <use href="#blocks" fill="url(#windows)" opacity=".65"/>
+          <path fill="var(--middle)" d="M0 59q54-13 112 9l65 22 33-8 45 11 35 4 19-1 53 6 70-12 31 4 16-4 19-9 34 1 68-20v49H0z"/>
+          <path fill="url(#sea)" d="M0 104h600v50H0z"/>
+          <g fill="none" stroke-linecap="round">
+            <path stroke="var(--sun)" stroke-width="2" opacity=".8" d="M312 106h69m-43 3h22m-8 4h27m-59 4h31m-10 3h22m-15 4h22m-42 4h28m-13 6h21m-25 5h14m-1 5h10"/>
+            <path stroke="var(--cloud)" stroke-width="1.5" opacity=".66" d="M120 124h34m5 6h19m29-20h60m-19 8h39m-103 19h41m6 0h20m-16 9h11m160-31h50m-32 12h56m-7 9h25m-86 10h24m-32-9h29m-122-5h9m-40 14h13"/>
+            <path stroke="var(--pier)" opacity=".24" stroke-width="2.5" d="M155 124h29m-21 4h16m-27 4h31m-32 5h21m240-12h33m-31 6h21m-22 5h26"/>
+          </g>
+          <path d="M-6 77Q65 66 150 16Q279 105 408 16Q493 68 607 76V89H-6Z" fill="url(#hangers)"/>
+          <g fill="none" stroke="var(--iron)">
+            <use href="#cable" stroke-width="2.4"/>
+            <use href="#cable" x="18" stroke-width="1.8"/>
+          </g>
+          <use href="#cable" stroke="var(--lamp)" stroke-linecap="round" stroke-dasharray=".5 8" stroke-width="1.6" fill="none"/>
+          <use href="#tower" x="147" y="15"/>
+          <use href="#tower" x="405" y="15"/>
+          <path d="M0 86h600v6H0z" fill="var(--rust)"/>
+          <path d="M0 86h600" stroke="var(--iron)" stroke-width="3"/>
+          <path d="M0 89h600" stroke="var(--beam)" stroke-width="2" stroke-dasharray="1 4"/>
+          <path d="M0 84h600" stroke="var(--lamp)" stroke-dasharray="1 13" stroke-linecap="round" stroke-width="1.8"/>
+          <g class="packet">
+            <path d="M-44 82h38" stroke="#fff0a9" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cy="82" r="11" fill="#ffb540" opacity=".5"/>
+            <circle cy="82" r="5" fill="#fff7ce" stroke="#ff8f24" stroke-width="1.5"/>
+          </g>
+          <g class="boat">
+            <path fill="var(--beam)" d="M282 125h-12l12-20zm2 0h8l-8-14z"/>
+            <path fill="var(--pier)" d="M265 127h30l-5 4h-20z"/>
+            <path d="M263 132h31m-28 3h11" stroke="var(--cloud)" opacity=".75" stroke-width="1.4"/>
+          </g>
+          <path fill="var(--front)" d="m0 70 48 8 35 18 24 7 18 13-125 11zm600 4-55 20-32 3-40 15h127z"/>
+          <path fill="var(--land)" d="M0 90q38 4 66 25l47 14 36 25H0zm600-2-24 12-23 14-34 10-16 11-58 19h155z"/>
+          <use href="#pine" transform="translate(12 62) scale(1.6)"/><use href="#pine" transform="translate(34 78) scale(1.2)"/><use href="#pine" x="55" y="90"/><use href="#pine" x="81" y="100"/>
+          <use href="#pine" transform="translate(594 48) scale(1.9)"/><use href="#pine" transform="translate(570 67) scale(1.6)"/><use href="#pine" x="548" y="91"/><use href="#pine" x="531" y="103"/>
+          <g stroke="var(--pier)" fill="none" stroke-width="1.8" stroke-linecap="round">
+            <path d="M209 34q5-2 9 3 1-6 7-7m5-8q5-1 8 2 1-4 5-6m1 20q5-1 7 2 1-4 6-6"/>
+          </g>
+        </svg>
+        <strong class="restricted-label">Restricted page</strong>
+      </div>
       <div class="control-copy">
         <div class="control-heading">
           <div id="agent-status" class="eyebrow">Window access</div>
@@ -30,23 +115,10 @@
           </span>
           <details id="other-windows" class="other-windows" hidden>
             <summary id="other-windows-count" aria-label="Other enabled windows"></summary>
-            <div class="other-windows-dropdown">
-              <div class="other-windows-heading">
-                <div class="eyebrow">Other enabled windows</div>
-                <button id="other-windows-disable" class="other-windows-disable" type="button"
-                  aria-label="Disable access in all other enabled windows">Disable others</button>
-              </div>
-              <ul id="other-windows-list" class="other-windows-list"></ul>
-              <p id="other-windows-error" class="other-windows-error" role="alert" hidden></p>
-            </div>
           </details>
         </div>
         <p id="agent-status-detail" class="control-detail">
           Enable access to let agents inspect and interact with every supported tab in this window.
-        </p>
-        <p id="agent-disclosure" class="control-detail control-disclosure" hidden>
-          The agent can inspect and interact with supported pages in <strong>every tab in this window</strong>.
-          Access stays on until you disable it, close the window or restart <span data-browser-name>your browser</span>.
         </p>
       </div>
       <div class="access-actions">
@@ -59,35 +131,51 @@
               <circle cx="14" cy="9" r="1.4" />
             </svg>
           </summary>
-          <div class="access-options-dropdown">
-            <button id="enable-tab-access" class="access-tab-button" type="button">Enable tab access</button>
-            <p class="access-tab-hint">Includes this tab, tabs opened from it and tabs the agent creates. Access ends when you disable it, close the original tab or restart <span data-browser-name>your browser</span>.</p>
-            <div id="access-settings-heading" class="access-settings-heading">Settings</div>
-            <div role="group" aria-labelledby="access-settings-heading">
-              <label class="access-setting" title="Let agents open new tabs in the window where you enabled access."><input id="allow-creating-tabs" type="checkbox" checked> Allow creating new tabs</label>
-              <label class="access-setting tab-limit" id="tab-limit" title="Maximum number of tabs agents can keep open at once in this window. Tabs you opened don’t count.">Max open BBX tabs <input id="max-ai-tabs" type="number" min="1" step="1" required></label>
-              <label class="access-setting" title="Agents close the temporary tabs they opened as soon as they finish with them."><input id="close-ai-tabs-when-done" type="checkbox" checked> Close BBX tabs when done</label>
-              <label class="access-setting" title="Allow direct navigation commands to a different hostname. Page links and redirects are not blocked."><input id="allow-off-domain-navigation" type="checkbox"> Allow changing this tab's domain</label>
-              <label class="access-setting" title="Let agents close tabs you opened. When this is off, agents can still close tabs they created."><input id="allow-closing-user-tabs" type="checkbox"> Allow closing user tabs</label>
-              <label class="access-setting" title="Let agents bring tabs you opened to the foreground. When this is off, agents can still switch to tabs they created."><input id="allow-switching-active-tabs" type="checkbox" checked> Allow switching active tabs</label>
-              <label class="access-setting" title="Let agents capture and read individual network response bodies."><input id="allow-response-body-reads" type="checkbox"> Allow reading response bodies</label>
-              <label class="access-setting" title="Let agents read individual IndexedDB records. Listing database metadata does not require this setting."><input id="allow-indexeddb-reads" type="checkbox"> Allow reading IndexedDB records</label>
-            </div>
-          </div>
         </details>
       </div>
-      <div class="control-links">
-        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge" target="_blank"
-          rel="noopener noreferrer">GitHub ↗</a>
-        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/PRIVACY.md" target="_blank"
-          rel="noopener noreferrer">Privacy policy ↗</a>
-        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/RESPONSIBLE_USE.md"
-          target="_blank" rel="noopener noreferrer">Responsible use ↗</a>
-      </div>
+      <details id="proxy-connection" hidden>
+        <summary>Remote proxy on <code id="proxy-endpoint"></code></summary>
+        <p>Agents on other machines can reach this browser. To turn off the proxy, run this command in your terminal.</p>
+      </details>
     </section>
+    <nav class="views" aria-label="Panel sections" hidden>
+      <button type="button" data-view="activity" aria-pressed="true">Activity</button>
+      <button type="button" data-view="agents" aria-pressed="false">Agents</button>
+      <button type="button" data-view="examples" aria-pressed="false">Examples</button>
+      <button type="button" data-view="help" aria-pressed="false">Help</button>
+    </nav>
+    <div class="access-page access-options-dropdown">
+      <div class="page-title">
+        Access options
+        <button type="button" class="back" aria-label="Close access options">Close</button>
+      </div>
+      <button id="enable-tab-access" class="access-tab-button" type="button">Enable tab access</button>
+      <p class="access-tab-hint">Includes this tab, tabs opened from it and tabs the agent creates. Access ends when you disable it, close the original tab or restart <span data-browser-name>your browser</span>.</p>
+      <div id="access-settings-heading" class="access-settings-heading">Settings</div>
+      <div role="group" aria-labelledby="access-settings-heading">
+        <label class="access-setting" title="Let agents open new tabs in the window where you enabled access."><input id="allow-creating-tabs" type="checkbox" checked> Allow creating new tabs</label>
+        <label class="access-setting tab-limit" id="tab-limit" title="Maximum number of tabs agents can keep open at once in this window. Tabs you opened don’t count.">Max open BBX tabs <input id="max-ai-tabs" type="number" min="1" step="1" required></label>
+        <label class="access-setting" title="Agents close the temporary tabs they opened as soon as they finish with them."><input id="close-ai-tabs-when-done" type="checkbox" checked> Close BBX tabs when done</label>
+        <label class="access-setting" title="Allow direct navigation commands to a different hostname. Page links and redirects are not blocked."><input id="allow-off-domain-navigation" type="checkbox"> Allow changing this tab's domain</label>
+        <label class="access-setting" title="Let agents close tabs you opened. When this is off, agents can still close tabs they created."><input id="allow-closing-user-tabs" type="checkbox"> Allow closing user tabs</label>
+        <label class="access-setting" title="Let agents bring tabs you opened to the foreground. When this is off, agents can still switch to tabs they created."><input id="allow-switching-active-tabs" type="checkbox" checked> Allow switching active tabs</label>
+        <label class="access-setting" title="Let agents capture and read individual network response bodies."><input id="allow-response-body-reads" type="checkbox"> Allow reading response bodies</label>
+        <label class="access-setting" title="Let agents read individual IndexedDB records. Listing database metadata does not require this setting."><input id="allow-indexeddb-reads" type="checkbox"> Allow reading IndexedDB records</label>
+      </div>
+    </div>
+    <div class="access-page other-windows-dropdown">
+      <div class="page-title">
+        Other windows
+        <button type="button" class="back" aria-label="Close other windows panel">Close</button>
+      </div>
+      <ul id="other-windows-list" class="other-windows-list"></ul>
+      <p id="other-windows-error" class="other-windows-error" role="alert" hidden></p>
+      <button id="other-windows-disable" class="other-windows-disable" type="button"
+        aria-description="Turns off Browser Bridge access in all other enabled windows."><span>Disable other windows</span></button>
+    </div>
     <details id="agent-tab-row" class="card agent-tabs-card" hidden>
       <summary id="agent-tabs-summary" class="agent-tabs-summary">
-        <span id="agent-tabs-heading" class="eyebrow">Active tabs</span>
+        <span id="agent-tabs-heading" class="eyebrow">Other active tabs</span>
         <span class="agent-tabs-totals">
           <span id="agent-tabs-total" class="activity-tokens"></span>
           <span id="agent-tabs-actions" class="activity-tokens"></span>
@@ -97,38 +185,47 @@
         <ul id="agent-tabs-list" class="agent-tabs-list" aria-labelledby="agent-tabs-heading"></ul>
       </div>
     </details>
-    <div class="panel-help">
-      <details id="installation-section" class="card setup-details" hidden>
-        <summary>
-          <span class="setup-details-summary-heading">
-            <span class="eyebrow">Connect agent</span>
-            <span class="setup-details-summary-icon" aria-hidden="true"></span>
-          </span>
-          <span id="setup-status-summary-note" class="setup-summary-note" hidden></span>
-        </summary>
-        <div class="setup-details-body">
-          <p id="setup-status-note" class="muted setup-status-note">Checking agent connections…</p>
-          <div id="setup-status-matrix" class="setup-status-matrix-wrap"></div>
-          <p class="setup-status-guidance">
-            <strong>Start with MCP.</strong> Use the CLI skill if MCP doesn't work for you.<br>
-            Restart your agent if Browser Bridge doesn't appear.
-            <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/docs/mcp-vs-cli.md"
-              target="_blank" rel="noopener noreferrer">Details ↗</a>
-          </p>
-          <p class="setup-status-guidance setup-connect-prompt">
-            Agent not listed?
-            <button id="setup-connect-prompt" class="setup-link setup-copy-link" type="button"
-              title="Paste this prompt into your agent so it can connect itself"><span
-                class="setup-copy-link-idle">Copy setup prompt</span><span class="setup-copy-link-done"
-                aria-hidden="true">Copied ✓</span></button>
-            <span id="setup-connect-prompt-status" class="visually-hidden" role="status"></span>
-          </p>
+    <section id="installation-section" class="setup-details-body view-body" aria-label="Agents" hidden>
+      <p class="setup-status-guidance">
+        <strong>Start with MCP.</strong> Use the CLI skill if MCP doesn't work for you.<br>
+        Restart your agent if Browser Bridge doesn't appear.
+        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/docs/mcp-vs-cli.md"
+          target="_blank" rel="noopener noreferrer">Details ↗</a>
+      </p>
+      <p id="setup-status-note" class="muted setup-status-note">Checking agent connections…</p>
+      <div class="setup-status-matrix-wrap">
+        <div id="setup-status-matrix"></div>
+        <footer class="setup-status-guidance setup-connect-prompt">
+          Agent not listed?
+          <button id="setup-connect-prompt" class="setup-link setup-copy-link" type="button"
+            title="Paste this prompt into your agent so it can connect itself"><span
+              class="setup-copy-link-idle">Copy setup prompt</span><span class="setup-copy-link-done"
+              aria-hidden="true">Copied ✓</span></button>
+          <span id="setup-connect-prompt-status" class="visually-hidden" role="status"></span>
+        </footer>
+      </div>
+    </section>
+    <div id="examples-section" class="examples-content view-body" hidden></div>
+    <div id="help-section" class="resources view-body" hidden>
+      <h2>Browser Bridge (BBX)</h2>
+      <p>BBX connects your coding agent to your current browser session.</p>
+      <div class="versions">
+        <div class="version-labels">
+          <span>Extension <b id="extension-build"></b></span>
+          <span>Daemon <b id="daemon-build"></b></span>
         </div>
-      </details>
-      <details id="examples-section" class="card examples-details" hidden>
-        <summary><span class="eyebrow examples-eyebrow">Prompt examples</span></summary>
-        <div id="examples-content" class="examples-content"></div>
-      </details>
+      </div>
+      <p>Ask your agent to use BBX to find out why a button won’t click, trace a failed network request or try a temporary layout fix.</p>
+      <h3>Access and activity</h3>
+      <p>You choose which window or tab to share and can turn access off above. Activity shows requests for the selected tab only.</p>
+      <div class="control-links">
+        <a class="setup-link github-link" href="https://github.com/koltyakov/browser-bridge" target="_blank"
+          rel="noopener noreferrer"><img src="../assets/github.svg" width="16" height="16" alt="">GitHub ↗</a>
+        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/PRIVACY.md" target="_blank"
+          rel="noopener noreferrer">Privacy policy ↗</a>
+        <a class="setup-link" href="https://github.com/koltyakov/browser-bridge/blob/main/RESPONSIBLE_USE.md"
+          target="_blank" rel="noopener noreferrer">Responsible use ↗</a>
+      </div>
     </div>
     <section id="native-loading" class="card native-loading" role="status" aria-live="polite">
       <svg viewBox="0 0 268 102" fill="none" aria-hidden="true">
@@ -250,19 +347,27 @@
     <section id="activity-section" hidden>
       <div id="activity-histogram" class="activity-histogram" hidden>
         <div class="activity-histogram-meta">
-          <span class="eyebrow activity-histogram-label">Tokens stats</span>
+          <span class="eyebrow activity-histogram-label">Token usage</span>
           <span id="activity-histogram-range" class="muted activity-histogram-range"></span>
         </div>
-        <div id="activity-histogram-bars" class="activity-histogram-bars"></div>
+        <div class="plot">
+          <div id="activity-histogram-bars" class="activity-histogram-bars"></div>
+          <input id="interval" type="range" min="0" step="1" aria-label="Inspect a 30-second interval. Arrow keys to move, Enter to filter, Escape to reset.">
+        </div>
+        <button class="readout" type="button" hidden></button>
       </div>
       <div class="activity-section-header">
-        <h2 class="eyebrow">Recent activity</h2>
+        <h2 class="eyebrow" aria-label="Activity on this tab">Activity</h2>
+        <span id="activity-count" hidden></span>
         <button id="activity-clear" class="activity-clear" type="button"
-          title="Clear recent activity from this view. History is preserved." disabled hidden>Clear all</button>
-        <span id="activity-summary-tokens" class="activity-summary-tokens" hidden></span>
+          aria-description="Hides all activity on this tab, including filtered rows, until you reopen the panel." disabled hidden>Clear all</button>
+        <span id="activity-summary-tokens" class="activity-summary-tokens" title="This tab · last 10 minutes · all filters" hidden></span>
       </div>
+      <div class="filters" hidden></div>
+      <button type="button" class="no-match" hidden>No matches. Show all activity</button>
       <div id="action-log" class="stack"></div>
     </section>
+    <div class="undo" hidden>Hidden in this view <button type="button">Undo</button></div>
   </main>
   <script type="module" src="./sidepanel.js"></script>
 </body>

@@ -55,6 +55,7 @@ export type UiSnapshot = {
   nativeUnstable?: boolean;
   nativeHostVersion: string | null;
   nativeUpdateSupported?: boolean;
+  nativeUpdateFailed?: boolean;
   daemonProxy: DaemonProxyStatus | null;
   currentTab: SidePanelCurrentTab | null;
   accessSettings?: import('./access-settings.js').AccessSettings;
@@ -113,34 +114,6 @@ export type SidePanelRuntimePort = {
     addListener: (listener: () => void) => void;
   };
   postMessage: (message: SidePanelStateRequestMessage) => void;
-};
-
-export type SidePanelStateRenderOptions = {
-  hideSetupContextMenu: () => void;
-  renderNativeStatus: (connected: boolean, error?: string, unstable?: boolean) => void;
-  renderCurrentTab: (currentTab: SidePanelCurrentTab | null) => void;
-  renderAgentStatus: (state: UiSnapshot) => void;
-  renderPromptExamples: (setupStatus: SetupStatus | null) => void;
-  renderSetupStatus: (
-    setupStatus: SetupStatus | null,
-    pending: boolean,
-    error: string | null,
-    installPendingKey: string | null,
-    installError: string | null
-  ) => void;
-  renderActionLogEntry: (
-    entry: ActionLogEntry,
-    entries: ActionLogEntry[],
-    index: number,
-    repeatCount: number
-  ) => HTMLElement;
-  replaceActionLogChildren: (children: HTMLElement[]) => void;
-  setCurrentActionLog: (entries: ActionLogEntry[]) => void;
-  updateActivityVisualizations: () => void;
-  showEmptyActionLog: () => void;
-  collapseExamples: () => void;
-  syncConnectedSectionsVisibility: () => void;
-  syncSetupStatusPolling: () => void;
 };
 
 export function createSidepanelMessageHandler(
@@ -215,55 +188,25 @@ export function hasSidepanelAgentWork(state: Pick<UiSnapshot, 'agentTabs' | 'act
   );
 }
 
-export function renderSidepanelState(
-  state: UiSnapshot,
-  options: SidePanelStateRenderOptions
-): void {
-  options.hideSetupContextMenu();
-  options.renderNativeStatus(state.nativeConnected, undefined, state.nativeUnstable === true);
-  options.renderCurrentTab(state.currentTab);
-  options.renderAgentStatus(state);
-  options.renderPromptExamples(state.setupStatus);
-  options.renderSetupStatus(
-    state.setupStatus,
-    state.setupStatusPending,
-    state.setupStatusError,
-    state.setupInstallPendingKey,
-    state.setupInstallError
-  );
-
-  const children: HTMLElement[] = [];
-  for (let index = 0; index < state.actionLog.length;) {
-    const entry = state.actionLog[index];
-    let repeatCount = 1;
-    if (entry.method === 'health.ping') {
-      while (index + repeatCount < state.actionLog.length) {
-        const next = state.actionLog[index + repeatCount];
-        // Keep diagnostic costs and changed outcomes separate.
-        if (
-          next.method !== entry.method ||
-          next.pingKind !== entry.pingKind ||
-          next.ok !== entry.ok ||
-          next.summary !== entry.summary
-        )
-          break;
-        repeatCount += 1;
-      }
+/** Group only adjacent equivalent connection checks in the visible list. */
+export function pingCount(entries: ActionLogEntry[], index: number): number {
+  const entry = entries[index];
+  let repeatCount = 1;
+  if (entry.method === 'health.ping') {
+    while (index + repeatCount < entries.length) {
+      const next = entries[index + repeatCount];
+      // Keep diagnostic costs and changed outcomes separate.
+      if (
+        next.method !== entry.method ||
+        next.pingKind !== entry.pingKind ||
+        next.ok !== entry.ok ||
+        next.overBudget !== entry.overBudget ||
+        next.summary !== entry.summary
+      )
+        break;
+      repeatCount += 1;
     }
-    children.push(options.renderActionLogEntry(entry, state.actionLog, index, repeatCount));
-    index += repeatCount;
-  }
-  options.replaceActionLogChildren(children);
-  options.setCurrentActionLog(state.actionLog);
-  options.updateActivityVisualizations();
-
-  if (!state.actionLog.length) {
-    options.showEmptyActionLog();
-  }
-  if (hasSidepanelAgentWork(state)) {
-    options.collapseExamples();
   }
 
-  options.syncConnectedSectionsVisibility();
-  options.syncSetupStatusPolling();
+  return repeatCount;
 }

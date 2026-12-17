@@ -133,6 +133,7 @@ export async function emitUiStateForPort(
       nativeUnstable: state.nativeUnstable === true,
       nativeHostVersion: state.nativeHostVersion,
       ...(state.nativeUpdateSupported === true ? { nativeUpdateSupported: true } : {}),
+      ...(state.nativeUpdateFailed === true ? { nativeUpdateFailed: true } : {}),
       daemonProxy: state.daemonProxy,
       currentTab,
       accessSettings: state.accessSettings,

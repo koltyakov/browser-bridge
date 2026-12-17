@@ -5,14 +5,13 @@ import {
   connectSidepanelPort,
   createSidepanelMessageHandler,
   readRequestedTabId,
-  renderSidepanelState,
+  hasSidepanelAgentWork,
+  type ActionLogEntry,
 } from '../src/sidepanel-runtime.js';
 import { createMessagePortPair } from '../../../tests/_helpers/messagePort.ts';
 
 type SidepanelPort = ReturnType<Parameters<typeof connectSidepanelPort>[0]['connect']>;
 type SidepanelRenderCall = [string, ...unknown[]];
-type SidepanelState = Parameters<typeof renderSidepanelState>[0];
-type ActionLogEntry = SidepanelState['actionLog'][number];
 
 test('sidepanel runtime reads a valid requested tab id from search params', () => {
   assert.equal(readRequestedTabId('?tabId=17'), 17);
@@ -105,8 +104,7 @@ test('sidepanel runtime message handler routes native status, sync, and toggle e
   ]);
 });
 
-test('sidepanel runtime orchestrates full state rendering and collapses examples when activity exists', () => {
-  const calls: SidepanelRenderCall[] = [];
+test('connection checks and setup events do not skip agent setup', () => {
   const entry: ActionLogEntry = {
     id: 'entry-1',
     at: 1,
@@ -130,129 +128,14 @@ test('sidepanel runtime orchestrates full state rendering and collapses examples
     nodeCount: null,
     continuationHint: null,
   };
-  const state: SidepanelState = {
-    nativeConnected: true,
-    nativeHostVersion: null,
-    daemonProxy: null,
-    currentTab: {
-      tabId: 4,
-      windowId: 2,
-      title: 'Example',
-      url: 'https://example.com/',
-      enabled: true,
-      accessRequested: false,
-      restricted: false,
-    },
-    setupStatus: null,
-    setupStatusPending: false,
-    setupStatusError: null,
-    setupInstallPendingKey: null,
-    setupInstallError: null,
-    actionLog: [entry],
-  };
 
-  const renderOptions: Parameters<typeof renderSidepanelState>[1] = {
-    hideSetupContextMenu: () => calls.push(['hide-context']),
-    renderNativeStatus: (connected) => calls.push(['native', connected]),
-    renderCurrentTab: (currentTab) => calls.push(['current-tab', currentTab?.tabId ?? null]),
-    renderAgentStatus: (snapshot) => calls.push(['agent', snapshot.currentTab?.enabled ?? null]),
-    renderPromptExamples: (setupStatus) => calls.push(['prompts', setupStatus]),
-    renderSetupStatus: (setupStatus, pending, error, installPendingKey, installError) =>
-      calls.push(['setup', setupStatus, pending, error, installPendingKey, installError]),
-    renderActionLogEntry: (nextEntry, entries, index, repeatCount) => {
-      calls.push(['entry', nextEntry.id, entries.length, index, repeatCount]);
-      return { id: nextEntry.id } as unknown as HTMLElement;
-    },
-    replaceActionLogChildren: (children) => calls.push(['replace-log', children.length]),
-    setCurrentActionLog: (entries) => calls.push(['set-log', entries.length]),
-    updateActivityVisualizations: () => calls.push(['update-activity']),
-    showEmptyActionLog: () => calls.push(['show-empty']),
-    collapseExamples: () => calls.push(['collapse-examples']),
-    syncConnectedSectionsVisibility: () => calls.push(['sync-sections']),
-    syncSetupStatusPolling: () => calls.push(['sync-polling']),
-  };
-  renderSidepanelState(state, renderOptions);
-
-  assert.deepEqual(calls, [
-    ['hide-context'],
-    ['native', true],
-    ['current-tab', 4],
-    ['agent', true],
-    ['prompts', null],
-    ['setup', null, false, null, null, null],
-    ['entry', 'entry-1', 1, 0, 1],
-    ['replace-log', 1],
-    ['set-log', 1],
-    ['update-activity'],
-    ['collapse-examples'],
-    ['sync-sections'],
-    ['sync-polling'],
-  ]);
-  calls.length = 0;
-  const ping = { ...entry, id: 'ping', method: 'health.ping' };
-  renderSidepanelState({ ...state, actionLog: [ping] }, renderOptions);
+  const ping = { ...entry, method: 'health.ping' };
+  assert.equal(hasSidepanelAgentWork({ actionLog: [] }), false);
   assert.equal(
-    calls.some(([name]) => name === 'collapse-examples'),
+    hasSidepanelAgentWork({ actionLog: [ping, { ...entry, method: 'Host setup: install' }] }),
     false
   );
-  assert.equal(
-    calls.some(([name]) => name === 'show-empty'),
-    false
-  );
-  assert.ok(calls.some(([name, id]) => name === 'entry' && id === 'ping'));
-  calls.length = 0;
-  renderSidepanelState({ ...state, actionLog: [ping, entry] }, renderOptions);
-  assert.equal(calls.filter(([name]) => name === 'collapse-examples').length, 1);
-  calls.length = 0;
-  renderSidepanelState(
-    { ...state, actionLog: [ping], agentTabs: [{ tabId: 5, title: 'Sibling', isCurrent: false }] },
-    renderOptions
-  );
-  assert.equal(calls.filter(([name]) => name === 'collapse-examples').length, 1);
-});
-
-test('sidepanel runtime shows the empty state when there is no activity', () => {
-  const calls: SidepanelRenderCall[] = [];
-  const state: SidepanelState = {
-    nativeConnected: false,
-    nativeHostVersion: null,
-    daemonProxy: null,
-    currentTab: null,
-    setupStatus: null,
-    setupStatusPending: false,
-    setupStatusError: null,
-    setupInstallPendingKey: null,
-    setupInstallError: null,
-    actionLog: [],
-  };
-
-  renderSidepanelState(state, {
-    hideSetupContextMenu: () => {},
-    renderNativeStatus: () => {},
-    renderCurrentTab: () => {},
-    renderAgentStatus: () => {},
-    renderPromptExamples: () => {},
-    renderSetupStatus: () => {},
-    renderActionLogEntry: () => {
-      throw new Error('renderActionLogEntry should not run for an empty action log');
-    },
-    replaceActionLogChildren: (children) => calls.push(['replace-log', children.length]),
-    setCurrentActionLog: (entries) => calls.push(['set-log', entries.length]),
-    updateActivityVisualizations: () => calls.push(['update-activity']),
-    showEmptyActionLog: () => calls.push(['show-empty']),
-    collapseExamples: () => calls.push(['collapse-examples']),
-    syncConnectedSectionsVisibility: () => calls.push(['sync-sections']),
-    syncSetupStatusPolling: () => calls.push(['sync-polling']),
-  });
-
-  assert.deepEqual(calls, [
-    ['replace-log', 0],
-    ['set-log', 0],
-    ['update-activity'],
-    ['show-empty'],
-    ['sync-sections'],
-    ['sync-polling'],
-  ]);
+  assert.equal(hasSidepanelAgentWork({ actionLog: [ping, entry] }), true);
 });
 
 test('sidepanel runtime message handler forwards the unstable connection flag', () => {

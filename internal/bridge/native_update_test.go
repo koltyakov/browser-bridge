@@ -23,7 +23,7 @@ func TestExtensionIdentityTriggersUpdateAndReplacement(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			updates, restarts := 0, 0
 			identity := object{"extensionVersion": value("2.2.1"), "supported_versions": value(test.protocols)}
-			checkExtensionNativeUpdate(context.Background(), config{}, identity,
+			err := checkExtensionNativeUpdate(context.Background(), config{}, identity,
 				func(_ context.Context, _ config, extension string, supported []string) (object, error) {
 					updates++
 					if extension != "2.2.1" || len(supported) != 1 || supported[0] != "2.2" {
@@ -38,6 +38,9 @@ func TestExtensionIdentityTriggersUpdateAndReplacement(t *testing.T) {
 					}
 					return nil
 				})
+			if !errors.Is(err, test.updateErr) {
+				t.Fatal("unexpected update result", err)
+			}
 			if updates != test.wantUpdates || restarts != test.wantRestarts {
 				t.Fatal(updates, restarts)
 			}

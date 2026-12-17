@@ -88,6 +88,7 @@ var healthResponseBudget = 5 * time.Second
 type daemon struct {
 	mu                                sync.Mutex
 	setupMu                           sync.Mutex
+	skillUpdateFailures               map[string]bool // guarded by setupMu
 	setupWorkers                      sync.WaitGroup
 	setupPending                      map[*peer]map[string]bool
 	setupJobs                         int
@@ -292,6 +293,15 @@ func runDaemon(ctx context.Context, c config) error {
 	}()
 	finished := make(chan struct{})
 	defer close(finished)
+	// Refresh the bundled skill once per daemon version startup, before the
+	// first setup snapshot. Browser routing does not wait for filesystem I/O.
+	d.setupMu.Lock()
+	d.setupWorkers.Add(1)
+	go func() {
+		defer d.setupWorkers.Done()
+		defer d.setupMu.Unlock()
+		d.skillUpdateFailures = refreshManagedSkills(c)
+	}()
 	updateCtx, cancelUpdates := context.WithCancel(ctx)
 	defer cancelUpdates()
 	go func() {
@@ -1367,7 +1377,7 @@ func (d *daemon) localService(p *peer, request, params object) bool {
 	}
 	switch method {
 	case "setup.get_status":
-		d.setupRequest(p, request, func() (object, error) { return setupStatus(d.config) }, "INTERNAL_ERROR")
+		d.setupRequest(p, request, d.setupStatus, "INTERNAL_ERROR")
 		return true
 	case "setup.install":
 		if !localControlPeer(p) {

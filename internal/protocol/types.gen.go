@@ -722,6 +722,8 @@ type SkillTargetStatus struct {
 
 	UpdateAvailable bool `json:"updateAvailable"`
 
+	AutoUpdateFailed Optional[bool] `json:"autoUpdateFailed,omitzero"`
+
 	Skills []SkillInstallationStatus `json:"skills"`
 
 	Extra map[string]json.RawMessage `json:"-"`
@@ -729,13 +731,13 @@ type SkillTargetStatus struct {
 
 func (v SkillTargetStatus) MarshalJSON() ([]byte, error) {
 	type alias SkillTargetStatus
-	return marshalOpen(alias(v), v.Extra, []string{"key", "label", "detected", "basePath", "installed", "managed", "installedVersion", "currentVersion", "updateAvailable", "skills"})
+	return marshalOpen(alias(v), v.Extra, []string{"key", "label", "detected", "basePath", "installed", "managed", "installedVersion", "currentVersion", "updateAvailable", "autoUpdateFailed", "skills"})
 }
 
 func (v *SkillTargetStatus) UnmarshalJSON(data []byte) error {
 	type alias SkillTargetStatus
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"key", "label", "detected", "basePath", "installed", "managed", "installedVersion", "currentVersion", "updateAvailable", "skills"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"key", "label", "detected", "basePath", "installed", "managed", "installedVersion", "currentVersion", "updateAvailable", "autoUpdateFailed", "skills"})
 	if err != nil {
 		return err
 	}

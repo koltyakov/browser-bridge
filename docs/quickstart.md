@@ -129,7 +129,11 @@ bbx install-skill windsurf
 
 Once the extension connects to BBX, choose **MCP** or **CLI skill** under **Connect your agent**. Select **Show all supported agents** if yours was not detected. If you configured your agent manually, select **My agent is already connected**.
 
-To manage connections later, expand **Connect agent** in the side panel. If your agent is not listed, click **Copy setup prompt** and paste it into the agent. It connects itself over MCP, or installs the CLI skill if it cannot use MCP. Terminal users can use `bbx install-mcp` / `bbx install-skill` below. With no target argument, the CLI prompts in interactive shells; in non-interactive shells it prefers already configured or detected clients before falling back to all supported clients.
+To manage connections later, open **Agents** in the side panel. If your agent is missing, click **Copy setup prompt** below the table and paste it into the agent. It connects over MCP or installs the CLI skill if it cannot use MCP.
+
+With compatible updates enabled, the daemon refreshes outdated BBX-managed user skills at startup. If an update fails, check for local edits and select **Retry** in the CLI column.
+
+You can also run `bbx install-mcp` or `bbx install-skill` in a terminal. With no target argument, the CLI prompts in interactive shells. In non-interactive shells it prefers already configured or detected clients before falling back to all supported clients.
 
 > **Recommendation:** MCP and the CLI skill are not meant to be installed together by default. If your agent supports both, start with MCP. The bridge protocol and browser data are the same either way; the difference is integration style. MCP fits agent tool systems better because it is structured, validated, and does not depend on shell access. Choose the CLI skill when you specifically want direct `bbx` control for shell-driven workflows such as setup, debugging, scripting, or raw protocol calls. If CLI mode is unreliable because the agent runs in a sandboxed shell, such as GitHub Copilot, use MCP instead.
 

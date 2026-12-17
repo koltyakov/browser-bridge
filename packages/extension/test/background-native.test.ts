@@ -134,6 +134,7 @@ test('native identity waits for Brave and uses brand hints before falling back t
     assert.deepEqual(findMessage(messages, 'host.identity'), {
       type: 'host.identity',
       extensionVersion: '2.2.1',
+      nativeUpdateNotifications: true,
       supported_versions: getSupportedProtocolVersions(),
       browserName: 'brave',
       profileLabel: 'profile_existing',
@@ -296,6 +297,11 @@ test('native updater capability changes refresh the UI even at the same host ver
   await flushAsyncWork();
   assert.equal(state.nativeUpdateSupported, true);
   assert.equal(emissions, 1);
+  assert.equal(handleHostStatusMessage({ type: 'host.native_update_failed' }, state, deps), true);
+  assert.equal(state.nativeUpdateFailed, true);
+  assert.equal(emissions, 2);
+  clearSetupStatus(state);
+  assert.equal(state.nativeUpdateFailed, false);
 });
 
 async function waitForCondition(predicate: () => boolean): Promise<void> {

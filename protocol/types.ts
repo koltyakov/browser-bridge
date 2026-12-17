@@ -1323,6 +1323,7 @@ export interface SkillTargetStatus {
   installedVersion: string | null;
   currentVersion: string | null;
   updateAvailable: boolean;
+  autoUpdateFailed?: boolean;
   skills: SkillInstallationStatus[];
 }
 

@@ -1,12 +1,15 @@
+import { copyCommand, icon as panelIcon, versionLabel } from './panel-controls.js';
+import { createPanelActivity } from './panel-activity.js';
+import type {
+  SidePanelCurrentTab,
+  UiSnapshot,
+  DaemonProxyStatus,
+} from '../src/sidepanel-runtime.js';
 import {
   AGENT_CONNECT_PROMPT,
   PUBLISHED_EXTENSION_ID,
   createSetupInstallMessage,
   formatTabActivityAge,
-  getAgentTabsInlineHeight,
-  getActivitySourcePills,
-  getActivityCallerTooltip,
-  getPromptExamplesRenderGroups,
   getSidepanelAgentStatusView,
   getSidepanelCurrentTabView,
   getSidepanelNativeStatusView,
@@ -27,7 +30,6 @@ import {
   createSidepanelMessageHandler,
   hasSidepanelAgentWork,
   readRequestedTabId,
-  renderSidepanelState,
 } from '../src/sidepanel-runtime.js';
 import {
   DEFAULT_ACCESS_SETTINGS,
@@ -43,96 +45,6 @@ export type SetupStatus = import('../../../protocol/src/types.js').SetupStatus;
 export type SetupContextAction = import('../src/sidepanel-helpers.js').SetupContextAction;
 export type SetupMatrixCellState = import('../src/sidepanel-helpers.js').SetupMatrixCellState;
 export type SetupMatrixRow = import('../src/sidepanel-helpers.js').SetupMatrixRow;
-
-export type SidePanelCurrentTab = {
-  tabId: number;
-  windowId: number;
-  title: string;
-  url: string;
-  enabled: boolean;
-  accessScope?: 'tab';
-  accessRequested: boolean;
-  restricted: boolean;
-  accessRequestContext?: import('../src/background-state.js').AccessRequestContext;
-};
-
-export type ActionLogEntry = {
-  id: string;
-  at: number;
-  method: string;
-  pingKind?: 'diagnostic' | 'lightweight';
-  source: string;
-  mcpEra?: import('../../../protocol/src/types.js').McpProtocolEra | null;
-  caller?: import('../../../protocol/src/types.js').BridgeCaller;
-  tabId: number | null;
-  url: string;
-  ok: boolean;
-  summary: string;
-  responseBytes: number;
-  approxTokens: number;
-  imageApproxTokens: number;
-  costClass: 'cheap' | 'moderate' | 'heavy' | 'extreme';
-  imageBytes: number;
-  summaryBytes: number;
-  summaryTokens: number;
-  summaryCostClass: 'cheap' | 'moderate' | 'heavy' | 'extreme';
-  debuggerBacked: boolean;
-  overBudget: boolean;
-  hasScreenshot: boolean;
-  nodeCount: number | null;
-  continuationHint: string | null;
-  severity?: 'info' | 'warning';
-  sensitiveAccess?: {
-    source: 'local_storage' | 'session_storage' | 'response_body' | 'indexeddb';
-    category: 'storage_value' | 'response_body' | 'indexeddb_record';
-    keyLength: number;
-  } | null;
-};
-
-export type DaemonProxyStatus = {
-  enabled: boolean;
-  endpoint: string | null;
-};
-
-export type UiSnapshot = {
-  nativeConnected: boolean;
-  nativeUnstable?: boolean;
-  nativeHostVersion: string | null;
-  nativeUpdateSupported?: boolean;
-  daemonProxy: DaemonProxyStatus | null;
-  currentTab: SidePanelCurrentTab | null;
-  accessSettings?: import('../src/access-settings.js').AccessSettings;
-  agentTabs?: import('../src/background-ui.js').AgentTabUiState[];
-  otherEnabledWindows?: import('../../../protocol/src/window-access.js').BrowserWindowAccess[];
-  setupStatus: SetupStatus | null;
-  setupStatusPending: boolean;
-  setupStatusError: string | null;
-  setupInstallPendingKey: string | null;
-  setupInstallError: string | null;
-  actionLog: ActionLogEntry[];
-};
-
-export type SidePanelMessage =
-  | {
-      type: 'native.status';
-      connected: boolean;
-      unstable?: boolean;
-      error?: string;
-    }
-  | {
-      type: 'state.sync';
-      state: UiSnapshot;
-    }
-  | {
-      type: 'toggle.error';
-      error: string;
-    }
-  | {
-      type: 'windows.action.result';
-      action: import('../../../protocol/src/window-access.js').WindowAction;
-      ok: boolean;
-      error?: string;
-    };
 
 const SETUP_STATUS_POLL_MS = 15_000;
 const DEFAULT_TAB_ICON = '../assets/tab-fallback.svg';
@@ -169,7 +81,6 @@ const accessSettingInputs = {
   allowResponseBodyReads: document.getElementById('allow-response-body-reads') as HTMLInputElement,
   allowIndexedDBReads: document.getElementById('allow-indexeddb-reads') as HTMLInputElement,
 };
-const actionLog = document.getElementById('action-log') as HTMLDivElement;
 const setupSection = document.getElementById('native-setup') as HTMLElement;
 const setupInstall = document.getElementById('setup-install') as HTMLElement;
 const setupRecovery = document.getElementById('setup-recovery') as HTMLElement;
@@ -245,9 +156,9 @@ for (const [index, tab] of setupInstallTabs.entries()) {
 let standaloneInstallCommand: string | null = null;
 void renderStandaloneInstall();
 const controlSection = document.getElementById('control-section') as HTMLElement;
-const installationSection = document.getElementById('installation-section') as HTMLDetailsElement;
+const installationSection = document.getElementById('installation-section') as HTMLElement;
 const setupStatusNote = document.getElementById('setup-status-note') as HTMLParagraphElement;
-const proxyStatusEl = document.getElementById('proxy-status') as HTMLParagraphElement;
+const proxyStatusEl = document.getElementById('proxy-connection') as HTMLDetailsElement;
 const versionMismatchBanner = document.getElementById('version-mismatch-banner') as HTMLDivElement;
 const versionMismatchMessage = document.getElementById(
   'version-mismatch-message'
@@ -258,9 +169,6 @@ const versionMismatchCommands = document.getElementById(
 const versionMismatchDismiss = document.getElementById(
   'version-mismatch-dismiss'
 ) as HTMLButtonElement;
-const setupStatusSummaryNote = document.getElementById(
-  'setup-status-summary-note'
-) as HTMLSpanElement;
 const setupStatusMatrix = document.getElementById('setup-status-matrix') as HTMLDivElement;
 const setupConnectPrompt = document.getElementById('setup-connect-prompt') as HTMLButtonElement;
 const setupConnectPromptDone = setupConnectPrompt.querySelector(
@@ -271,16 +179,8 @@ const setupConnectPromptStatus = document.getElementById(
 ) as HTMLSpanElement;
 let setupConnectPromptResetTimer: ReturnType<typeof setTimeout> | null = null;
 const activitySection = document.getElementById('activity-section') as HTMLElement;
-const activityHistogram = document.getElementById('activity-histogram') as HTMLDivElement;
-const activityHistogramBars = document.getElementById('activity-histogram-bars') as HTMLDivElement;
-const activityHistogramRange = document.getElementById(
-  'activity-histogram-range'
-) as HTMLSpanElement;
-const activitySummaryTokens = document.getElementById('activity-summary-tokens') as HTMLSpanElement;
-const activityClear = document.getElementById('activity-clear') as HTMLButtonElement;
 const agentStatus = document.getElementById('agent-status') as HTMLDivElement;
 const agentStatusDetail = document.getElementById('agent-status-detail') as HTMLParagraphElement;
-const agentDisclosure = document.getElementById('agent-disclosure') as HTMLParagraphElement;
 const agentTabRow = document.getElementById('agent-tab-row') as HTMLDetailsElement;
 const agentTabsSummary = document.getElementById('agent-tabs-summary') as HTMLElement;
 const agentTabsTotal = document.getElementById('agent-tabs-total') as HTMLSpanElement;
@@ -290,10 +190,77 @@ const otherWindows = document.getElementById('other-windows') as HTMLDetailsElem
 const otherWindowsCount = document.getElementById('other-windows-count') as HTMLElement;
 const otherWindowsList = document.getElementById('other-windows-list') as HTMLUListElement;
 const otherWindowsDisable = document.getElementById('other-windows-disable') as HTMLButtonElement;
+const disableLabel = otherWindowsDisable.querySelector('span')!;
+const disableText = disableLabel.textContent;
 const otherWindowsError = document.getElementById('other-windows-error') as HTMLParagraphElement;
-const examplesSection = document.getElementById('examples-section') as HTMLDetailsElement;
-const examplesContent = document.getElementById('examples-content') as HTMLDivElement;
-const panelHelp = document.querySelector('.panel-help') as HTMLDivElement;
+const examplesSection = document.getElementById('examples-section') as HTMLElement;
+const helpSection = document.getElementById('help-section') as HTMLElement;
+const panel = document.querySelector('main')!;
+const views = document.querySelector<HTMLElement>('.views')!;
+const sections = {
+  activity: activitySection,
+  agents: installationSection,
+  examples: examplesSection,
+  help: helpSection,
+};
+type View = keyof typeof sections;
+const glyphs = { activity: 'pulse', agents: 'agents', examples: 'prompts', help: 'help' } as const;
+let selectedView: View = 'activity';
+function syncViews(): void {
+  panel.dataset.view = selectedView;
+  for (const button of views.querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(selectedView === button.dataset.view));
+  }
+  for (const [name, section] of Object.entries(sections)) {
+    section.hidden = views.hidden || selectedView !== name;
+  }
+}
+
+function selectView(view: View): void {
+  selectedView = view;
+  syncViews();
+  syncSetupStatusPolling();
+  views.querySelector<HTMLButtonElement>(`[data-view="${view}"]`)?.focus();
+}
+for (const button of views.querySelectorAll('button')) {
+  const view = button.dataset.view as View;
+  button.prepend(panelIcon(glyphs[view]));
+  button.addEventListener('click', () => selectView(view));
+}
+for (const prompt of [
+  'Use Browser Bridge to find out why I can’t click this button.',
+  'Use BBX to inspect the spacing on this page. Try a temporary fix and verify the result.',
+  'Use BBX to test this form with sample data. Check each field for errors and stop before submitting.',
+  'Use Browser Bridge to record network requests while I reproduce the problem. Explain which request failed and why.',
+]) {
+  const button = copyCommand(prompt);
+  button.classList.add('example-cmd');
+  examplesSection.append(button);
+}
+document.querySelector('.versions')!.prepend(nativeLoading.querySelector('svg')!.cloneNode(true));
+document.getElementById('extension-build')!.textContent = versionLabel(
+  manifest.version_name ?? manifest.version
+);
+document.querySelector('.restricted-label')!.prepend(panelIcon('sensitive'));
+const proxySummary = proxyStatusEl.querySelector('summary')!;
+proxySummary.prepend(panelIcon('network'));
+proxySummary.append(panelIcon('down'));
+proxyStatusEl.append(copyCommand('bbx proxy disable'));
+const activity = createPanelActivity(() => selectView('examples'));
+
+for (const trigger of [accessOptions, otherWindows]) {
+  const body = document.querySelector<HTMLElement>(`.${trigger.id}-dropdown`)!;
+  const back = body.querySelector<HTMLButtonElement>('.back')!;
+  const summary = trigger.querySelector('summary')!;
+  back.addEventListener('click', () => {
+    trigger.open = false;
+    summary.focus();
+  });
+  trigger.addEventListener('toggle', () => {
+    if (trigger.open && summary.matches(':focus-visible')) back.focus({ preventScroll: true });
+    if (!trigger.open) body.scrollTop = 0;
+  });
+}
 
 function selectSetupInstallTab(selectedIndex: number): void {
   setupIntro.textContent = installInstructions[selectedIndex];
@@ -336,102 +303,12 @@ async function renderStandaloneInstall(): Promise<void> {
   }
 }
 
-function isCompactPanel(): boolean {
-  return window.matchMedia?.('(max-height: 700px)').matches ?? false;
-}
-
-function syncPanelHelpHeight(): void {
-  // A resize can turn inline help into a drawer while a window menu is open.
-  if (isCompactPanel() && (accessOptions.open || otherWindows.open)) {
-    installationSection.open = false;
-    examplesSection.open = false;
-  }
-  syncAgentTabsExpansion();
-  const availableHeight = Math.max(
-    0,
-    window.innerHeight - panelHelp.getBoundingClientRect().bottom - 18
-  );
-  panelHelp.style.setProperty('--panel-help-height', `${availableHeight}px`);
-  const tabListHeight = Math.max(
-    0,
-    window.innerHeight - agentTabsSummary.getBoundingClientRect().bottom - 18
-  );
-  agentTabRow.style.setProperty('--agent-tabs-height', `${tabListHeight}px`);
-}
-
-function syncAgentTabsExpansion(): void {
-  if (
-    agentTabRow.hidden ||
-    !agentTabRow.open ||
-    activitySection.hidden ||
-    typeof getComputedStyle !== 'function'
-  ) {
-    agentTabRow.dataset.inline = 'false';
-    return;
-  }
-  const cards = [...actionLog.querySelectorAll<HTMLElement>('.activity-card')];
-  const visibleCards = cards.slice(0, 5);
-  const eventGap = Number.parseFloat(getComputedStyle(actionLog).rowGap) || 0;
-  const eventHeight = visibleCards.length
-    ? visibleCards.reduce((height, card) => height + card.getBoundingClientRect().height, 0) +
-      Math.max(0, visibleCards.length - 1) * eventGap
-    : 20;
-  const fadeHeight = cards.length > 5 ? 24 : 0;
-  const activityRect = activitySection.getBoundingClientRect();
-  const gapBelowTabs = Math.max(0, activityRect.top - agentTabRow.getBoundingClientRect().bottom);
-  const activityHeaderHeight = Math.max(
-    0,
-    actionLog.getBoundingClientRect().top - activityRect.top
-  );
-  const panelBottomPadding =
-    Number.parseFloat(getComputedStyle(agentTabRow.parentElement as HTMLElement).paddingBottom) ||
-    0;
-  const availableHeight =
-    window.innerHeight -
-    agentTabsSummary.getBoundingClientRect().bottom -
-    gapBelowTabs -
-    activityHeaderHeight -
-    eventHeight -
-    fadeHeight -
-    panelBottomPadding -
-    2;
-  const inlineHeight = getAgentTabsInlineHeight(availableHeight, agentTabsList.scrollHeight + 13);
-  agentTabRow.dataset.inline = String(inlineHeight !== null);
-  if (inlineHeight !== null)
-    agentTabRow.style.setProperty('--agent-tabs-inline-height', `${inlineHeight}px`);
-}
-
-function syncActivityScrollFade(): void {
-  activitySection.dataset.moreBelow = String(
-    actionLog.scrollHeight - actionLog.scrollTop - actionLog.clientHeight > 1
-  );
-}
-
-actionLog.addEventListener('scroll', syncActivityScrollFade, { passive: true });
-const activityResizeObserver =
-  typeof ResizeObserver === 'undefined'
-    ? null
-    : new ResizeObserver(() => {
-        syncActivityScrollFade();
-        syncPanelHelpHeight();
-      });
-for (const element of [actionLog, panelHelp, controlSection, agentTabRow]) {
-  activityResizeObserver?.observe(element);
-}
-window.addEventListener('resize', syncPanelHelpHeight);
-document
-  .querySelector('.panel')
-  ?.addEventListener('scroll', syncPanelHelpHeight, { passive: true });
-
 let currentTabState: SidePanelCurrentTab | null = null;
 
-let currentActionLog: ActionLogEntry[] = [];
 let latestState: UiSnapshot | null = null;
-const clearedActionIds = new Set<string>();
 
 let currentOtherWindowsKey: string | null = null;
 let windowActionPending = false;
-let hasAgentWork = false;
 let agentTabAgeTimer: ReturnType<typeof setInterval> | null = null;
 
 let setupStatusPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -440,7 +317,6 @@ const agentSetup = createAgentSetup(
   () => {
     syncConnectedSectionsVisibility();
     syncSetupStatusPolling();
-    syncPanelHelpHeight();
   }
 );
 
@@ -473,35 +349,6 @@ setupContextMenu.className = 'setup-context-menu';
 setupContextMenu.hidden = true;
 document.body.append(setupContextMenu);
 
-const CLI_PROMPT_EXAMPLES = Object.freeze([
-  'Use Browser Bridge to explain why this button is not actionable.',
-  'Inspect the live layout, test a reversible spacing patch, then verify it.',
-  'Run the form flow and verify the page state after each input action.',
-  'Prime network capture, reproduce this failure, and inspect the resulting errors.',
-]);
-
-const MCP_PROMPT_EXAMPLES = Object.freeze([
-  'Use BBX MCP to explain why this button is not actionable.',
-  'Use BBX MCP to test a reversible layout patch and verify the result.',
-  'Use BBX MCP to run the form flow and verify state after each input action.',
-  'Use BBX MCP to prime network capture, reproduce the failure, and inspect errors.',
-]);
-const ACTIVITY_HISTOGRAM_WINDOW_MS = 10 * 60 * 1000;
-const ACTIVITY_HISTOGRAM_BUCKET_MS = 30 * 1000;
-const ACTIVITY_HISTOGRAM_BARS = Math.floor(
-  ACTIVITY_HISTOGRAM_WINDOW_MS / ACTIVITY_HISTOGRAM_BUCKET_MS
-);
-const ACTIVITY_HISTOGRAM_TICK_MS = 5 * 1000;
-const HISTOGRAM_METHOD_FAMILIES = [
-  'dom',
-  'page',
-  'layout',
-  'style',
-  'input',
-  'patch',
-  'capture',
-  'other',
-] as const;
 for (const button of setupCopyButtons) {
   button.addEventListener('click', () => {
     const cmd = document.getElementById(button.dataset.copy ?? '');
@@ -629,9 +476,6 @@ async function connectSidepanelPort(): Promise<void> {
 
 startNativeConnectionCheck();
 void connectSidepanelPort();
-const activityHistogramTimer = setInterval(() => {
-  updateActivityVisualizations();
-}, ACTIVITY_HISTOGRAM_TICK_MS);
 
 function setAccess(scope?: 'tab'): void {
   if (!currentTabState || toggleButton.dataset.pending === 'true') {
@@ -688,6 +532,7 @@ maxAiTabsInput.addEventListener('change', () => {
   maxAiTabsInput.value = String(maxAiTabs);
 });
 
+otherWindowsDisable.prepend(panelIcon('power'));
 otherWindowsDisable.addEventListener('click', () => {
   startWindowAction('disable', { type: 'windows.disable_others' });
 });
@@ -699,7 +544,7 @@ function startWindowAction(
   if (windowActionPending || otherWindows.hidden) return;
   windowActionPending = true;
   otherWindowsError.hidden = true;
-  otherWindowsDisable.textContent = action === 'disable' ? 'Disabling…' : 'Disable others';
+  if (action === 'disable') disableLabel.textContent = 'Disabling…';
   syncOtherWindowButtons();
   try {
     port.postMessage(message);
@@ -725,7 +570,7 @@ function renderWindowActionResult(
   message: import('../../../protocol/src/window-access.js').WindowActionUiResult
 ): void {
   windowActionPending = false;
-  otherWindowsDisable.textContent = 'Disable others';
+  disableLabel.textContent = disableText;
   otherWindowsError.textContent = message.ok
     ? ''
     : message.error || 'Window action failed. Try again.';
@@ -734,28 +579,7 @@ function renderWindowActionResult(
   if (message.ok && message.action === 'focus') otherWindows.open = false;
 }
 
-installationSection.addEventListener('toggle', () => {
-  if (installationSection.open) agentTabRow.open = false;
-  syncPanelHelpHeight();
-  syncExclusiveDetailsSections(installationSection, examplesSection);
-  syncConnectedSectionsVisibility();
-  syncSetupStatusPolling();
-});
-
-examplesSection.addEventListener('toggle', () => {
-  if (examplesSection.open) agentTabRow.open = false;
-  syncPanelHelpHeight();
-  syncExclusiveDetailsSections(examplesSection, installationSection);
-  syncConnectedSectionsVisibility();
-  syncSetupStatusPolling();
-});
-
 agentTabRow.addEventListener('toggle', () => {
-  if (agentTabRow.open) {
-    installationSection.open = false;
-    examplesSection.open = false;
-  }
-  syncPanelHelpHeight();
   updateAgentTabAges();
   syncAgentTabAgeTimer();
 });
@@ -793,38 +617,34 @@ setupStatusMatrix.addEventListener('contextmenu', (event) => {
   });
 });
 
-document.addEventListener('click', () => {
-  hideSetupContextMenu();
-});
-
 document.addEventListener('click', (event) => {
+  hideSetupContextMenu();
+  if (event.target instanceof Element && event.target.closest('.access-page')) return;
   if (event.target instanceof Node && !accessOptions.contains(event.target))
     accessOptions.open = false;
   if (event.target instanceof Node && !otherWindows.contains(event.target))
     otherWindows.open = false;
   if (event.target instanceof Node && !agentTabRow.contains(event.target)) agentTabRow.open = false;
-  if (isCompactPanel() && event.target instanceof Node && !panelHelp.contains(event.target)) {
-    installationSection.open = false;
-    examplesSection.open = false;
-  }
 });
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
-    if (accessOptions.open) {
+    if (!setupContextMenu.hidden) {
+      hideSetupContextMenu();
+    } else if (accessOptions.open) {
       accessOptions.open = false;
       accessOptionsToggle.focus();
-    }
-    hideSetupContextMenu();
-    for (const details of [installationSection, examplesSection, agentTabRow]) {
-      if (details.open) {
-        details.open = false;
-        details.querySelector('summary')?.focus();
-      }
-    }
-    if (otherWindows.open) {
+    } else if (otherWindows.open) {
       otherWindows.open = false;
       otherWindowsCount.focus();
+    } else if (proxyStatusEl.open) {
+      proxyStatusEl.open = false;
+      proxySummary.focus();
+    } else if (agentTabRow.open) {
+      agentTabRow.open = false;
+      agentTabsSummary.focus();
+    } else if (!views.hidden && selectedView !== 'activity') {
+      selectView('activity');
     }
   }
 });
@@ -834,19 +654,12 @@ versionMismatchDismiss.addEventListener('click', () => {
   versionMismatchBanner.hidden = true;
 });
 
-activityClear.addEventListener('click', () => {
-  if (!latestState || !currentActionLog.length) return;
-  for (const entry of currentActionLog) clearedActionIds.add(entry.id);
-  actionLog.scrollTop = 0;
-  renderState(latestState);
-});
-
 window.addEventListener('beforeunload', () => {
   if (nativeStartupTimer !== null) clearTimeout(nativeStartupTimer);
   if (nativeDiagnosticTimer !== null) clearTimeout(nativeDiagnosticTimer);
-  clearInterval(activityHistogramTimer);
+  stopSetupStatusPolling();
+  activity.dispose();
   if (agentTabAgeTimer !== null) clearInterval(agentTabAgeTimer);
-  activityResizeObserver?.disconnect();
 });
 
 function renderState(state: UiSnapshot): void {
@@ -860,51 +673,23 @@ function renderState(state: UiSnapshot): void {
     accessSettingInputs[key].checked = settings[key];
   }
   latestState = state;
-  hasAgentWork = hasSidepanelAgentWork(state);
-  agentSetup.update(state, hasAgentWork);
+  agentSetup.update(state, hasSidepanelAgentWork(state));
   renderHostVersion(state.nativeHostVersion);
   renderProxyStatus(state.daemonProxy);
-  renderSidepanelState(
-    {
-      ...state,
-      actionLog: state.actionLog.filter((entry) => !clearedActionIds.has(entry.id)),
-    },
-    {
-      hideSetupContextMenu,
-      renderNativeStatus,
-      renderCurrentTab,
-      renderAgentStatus,
-      renderPromptExamples,
-      renderSetupStatus,
-      renderActionLogEntry,
-      replaceActionLogChildren(children) {
-        actionLog.replaceChildren(...children);
-      },
-      setCurrentActionLog(entries) {
-        currentActionLog = entries;
-        activityClear.disabled = entries.length === 0;
-        activityClear.hidden = entries.length === 0;
-      },
-      updateActivityVisualizations,
-      showEmptyActionLog() {
-        actionLog.textContent =
-          'No recent agent actions. Requests will appear here as your agent uses Browser Bridge.';
-      },
-      collapseExamples() {
-        examplesSection.removeAttribute('open');
-      },
-      syncConnectedSectionsVisibility,
-      syncSetupStatusPolling,
-    }
+  hideSetupContextMenu();
+  renderNativeStatus(state.nativeConnected, undefined, state.nativeUnstable === true);
+  renderCurrentTab(state.currentTab);
+  renderAgentStatus(state);
+  renderSetupStatus(
+    state.setupStatus,
+    state.setupStatusPending,
+    state.setupStatusError,
+    state.setupInstallPendingKey,
+    state.setupInstallError
   );
-  syncActivityScrollFade();
-  syncPanelHelpHeight();
-}
-
-function updateActivityVisualizations(): void {
-  const histogram = buildActivityHistogram(currentActionLog);
-  renderActivityHistogram(histogram);
-  renderActivitySummary(histogram.totalTokens);
+  syncConnectedSectionsVisibility();
+  syncSetupStatusPolling();
+  activity.render(state);
 }
 
 function renderCurrentTab(currentTab: SidePanelCurrentTab | null): void {
@@ -961,9 +746,9 @@ function renderToggleError(errorMessage: string): void {
 
 function renderAccessCopy(tab: SidePanelCurrentTab | null): void {
   const view = getSidepanelAgentStatusView(tab, browserName);
+  controlSection.classList.toggle('restricted', !!tab?.restricted);
   agentStatus.textContent = view.title;
   agentStatusDetail.textContent = view.detail;
-  agentDisclosure.hidden = view.disclosureHidden;
 }
 
 function renderAgentStatus(state: UiSnapshot): void {
@@ -977,7 +762,7 @@ function renderOtherWindows(state: UiSnapshot): void {
   otherWindows.hidden = !state.nativeConnected || windows.length === 0;
   if (otherWindows.hidden) otherWindows.open = false;
   syncOtherWindowButtons();
-  // Keep dropdown rows stable across unrelated activity updates.
+  // Preserve focus on a window across unrelated activity updates.
   const key = JSON.stringify(windows);
   if (key === currentOtherWindowsKey) return;
   currentOtherWindowsKey = key;
@@ -998,19 +783,24 @@ function renderOtherWindows(state: UiSnapshot): void {
       button.disabled = windowActionPending || !canControl;
       const browser = document.createElement('span');
       browser.className = 'other-window-browser';
-      browser.textContent =
+      const fullBrowser =
         entry.extensionId === 'local'
           ? 'This browser'
           : [
               formatBrowserName(entry.browserName) ?? 'Unknown browser',
               entry.profileLabel || 'Unknown profile',
             ].join(' · ');
+      browser.textContent = fullBrowser.replace(
+        /profile_([a-f0-9]{8})-[a-f0-9-]{27}$/iu,
+        'Profile $1'
+      );
+      if (browser.textContent !== fullBrowser) browser.title = fullBrowser;
       const detail = document.createElement('span');
       detail.className = 'other-window-detail';
       detail.textContent = entry.window
         ? `${entry.window.title || 'Untitled window'} · Window ${entry.window.windowId}`
         : "Window details unavailable. Update this browser's extension and native host.";
-      button.setAttribute('aria-label', `Focus ${browser.textContent}: ${detail.textContent}`);
+      button.setAttribute('aria-label', `Focus ${fullBrowser}: ${detail.textContent}`);
       button.addEventListener('click', () => {
         if (!button.disabled && entry.window)
           startWindowAction('focus', {
@@ -1021,13 +811,13 @@ function renderOtherWindows(state: UiSnapshot): void {
           });
       });
       button.append(browser, detail);
+      if (canControl) button.append(panelIcon('switch'));
       item.append(button);
       return item;
     })
   );
 }
 
-/** Keep sibling targets behind a fixed-height disclosure, preserving rows during activity updates. */
 function renderAgentTabs(state: UiSnapshot): void {
   const tabs = (state.agentTabs ?? []).filter((tab) => tab.tabId !== state.currentTab?.tabId);
   agentTabRow.hidden = !state.nativeConnected || !state.currentTab?.enabled || tabs.length === 0;
@@ -1078,6 +868,7 @@ function renderAgentTabs(state: UiSnapshot): void {
       const recency = document.createElement('span');
       recency.className = 'agent-tab-recency';
       button.append(icon, name, recency, chip);
+      button.append(panelIcon('switch'));
       item.append(button);
     }
     const button = item.querySelector('button') as HTMLButtonElement;
@@ -1097,7 +888,7 @@ function renderAgentTabs(state: UiSnapshot): void {
     button.title = name.textContent;
     button.setAttribute('aria-label', `Switch to tab: ${name.textContent}`);
     const count = tab.actionCount ?? 0;
-    chip.textContent = `Actions: ${count}`;
+    chip.textContent = `${count} ${count === 1 ? 'action' : 'actions'}`;
     chip.title = `${count} recent ${count === 1 ? 'action' : 'actions'}`;
     chip.setAttribute('aria-label', chip.title);
     if (agentTabsList.children[index] !== item) {
@@ -1180,7 +971,7 @@ function renderNativeStatus(
     otherWindowsList.replaceChildren();
     currentOtherWindowsKey = null;
     windowActionPending = false;
-    otherWindowsDisable.textContent = 'Disable others';
+    disableLabel.textContent = disableText;
     otherWindowsDisable.disabled = true;
     renderHostVersion(null);
     renderProxyStatus(null);
@@ -1225,6 +1016,7 @@ function renderNativeStatus(
 
 function renderHostVersion(hostVersion: string | null): void {
   extensionVersion.textContent = `Extension: v${manifest.version_name ?? manifest.version}\nHarness: ${hostVersion ? `v${hostVersion}` : 'disconnected'}`;
+  document.getElementById('daemon-build')!.textContent = versionLabel(hostVersion);
   renderVersionMismatch(hostVersion);
 }
 
@@ -1235,8 +1027,13 @@ function renderVersionMismatch(cliVersion: string | null): void {
     nativeUpdateSupported: latestState?.nativeUpdateSupported === true,
     installCommand: standaloneInstallCommand,
   });
-  currentVersionMismatchKey = view?.key ?? null;
-  if (!view || view.key === dismissedVersionMismatchKey) {
+  const failed = view?.advisory && latestState?.nativeUpdateFailed;
+  currentVersionMismatchKey = view ? `${view.key}:${failed ? 'failed' : 'advisory'}` : null;
+  if (
+    !view ||
+    currentVersionMismatchKey === dismissedVersionMismatchKey ||
+    (view.advisory && latestState?.nativeUpdateSupported && !failed)
+  ) {
     versionMismatchBanner.hidden = true;
     versionMismatchMessage.textContent = '';
     versionMismatchCommands.replaceChildren();
@@ -1245,35 +1042,24 @@ function renderVersionMismatch(cliVersion: string | null): void {
   }
 
   versionMismatchMessage.textContent = view.message;
+  if (failed) {
+    const heading = document.createElement('strong');
+    heading.append(panelIcon('update'), 'Automatic update failed');
+    versionMismatchMessage.prepend(heading);
+  }
   const commands = view.commands ?? [];
   versionMismatchCommands.replaceChildren(
-    ...commands.map((text) => {
-      const command = document.createElement('code');
-      command.className = 'setup-cmd version-mismatch-cmd';
-      command.title = 'Click to copy';
-      command.textContent = text;
-      command.addEventListener('click', () => copySetupText(command, text));
-      return command;
-    })
+    ...commands.map((text, index) => copyCommand(text, commands.length > 1 ? index + 1 : undefined))
   );
   versionMismatchCommands.hidden = commands.length === 0;
   versionMismatchBanner.setAttribute('role', view.advisory ? 'status' : 'alert');
   versionMismatchBanner.hidden = false;
 }
 
-/** Show a warning banner while the daemon accepts remote agent connections
-(bbx proxy mode), so remote exposure is never silent on this machine. */
 function renderProxyStatus(proxy: DaemonProxyStatus | null): void {
-  if (!proxy || !proxy.enabled) {
-    proxyStatusEl.hidden = true;
-    proxyStatusEl.textContent = '';
-    return;
-  }
-
-  proxyStatusEl.hidden = false;
-  proxyStatusEl.textContent = `Remote proxy is on${
-    proxy.endpoint ? ` (${proxy.endpoint})` : ''
-  } - agents on other machines can reach this browser. Run \`bbx proxy disable\` to turn it off.`;
+  proxyStatusEl.hidden = !proxy?.enabled;
+  if (proxyStatusEl.hidden) proxyStatusEl.open = false;
+  document.getElementById('proxy-endpoint')!.textContent = proxy?.endpoint ?? '';
 }
 
 function showSidepanelDiagnostic(message: string): void {
@@ -1301,26 +1087,28 @@ function syncConnectedSectionsVisibility(): void {
   // Keep the connecting view until the first setup response selects a screen.
   const loading = connected ? agentSetup.checking : nativeStartupPending;
   nativeLoading.hidden = !loading;
-  const panel = connected && !loading && !agentSetup.active;
+  const configured = connected && !loading && !agentSetup.active;
   agentSetup.show(connected);
   if (connected) showRecovery(false);
   setupSection.hidden = connected ? !agentSetup.reviewingInstall : nativeStartupPending;
   setupRecover.hidden = connected;
   setupCheckHint.hidden = connected;
-  setupFooter.hidden = panel || loading;
+  setupFooter.hidden = configured || loading;
   if (!setupRetry.disabled) setupRetry.textContent = connected ? 'Continue' : 'Check connection';
-  controlSection.hidden = !panel;
-  installationSection.hidden = !panel;
-  examplesSection.hidden = !panel || hasAgentWork;
-  if (examplesSection.hidden) examplesSection.open = false;
-  activitySection.hidden = !panel;
+  controlSection.hidden = !configured;
+  views.hidden = !configured;
+  if (!configured) {
+    accessOptions.open = false;
+    otherWindows.open = false;
+  }
+  syncViews();
 }
 
 function syncSetupStatusPolling(): void {
   setupStatusPollTimer = syncSetupStatusPollingState({
     connected: nativeIndicator.dataset.connected === 'true',
     installationHidden: installationSection.hidden && !agentSetup.active,
-    installationOpen: agentSetup.active || installationSection.open,
+    installationOpen: agentSetup.active || !installationSection.hidden,
     currentTimer: setupStatusPollTimer,
     pollMs: SETUP_STATUS_POLL_MS,
     refresh: requestSetupStatusRefresh,
@@ -1339,80 +1127,6 @@ function requestSetupStatusRefresh(): void {
   port.postMessage({ type: 'setup.status.refresh' });
 }
 
-function renderPromptExamples(setupStatus: SetupStatus | null): void {
-  const groups = getPromptExamplesRenderGroups(
-    setupStatus,
-    CLI_PROMPT_EXAMPLES,
-    MCP_PROMPT_EXAMPLES
-  );
-  examplesContent.replaceChildren(
-    ...groups.map((group) =>
-      group.title
-        ? createExamplesGroup(group.title, group.prompts)
-        : createExamplesList(group.prompts)
-    )
-  );
-}
-
-function createExamplesGroup(
-  title: string,
-  prompts: import('../src/sidepanel-helpers.js').PromptExampleItem[]
-): HTMLElement {
-  const section = document.createElement('section');
-  section.className = 'examples-group';
-
-  const heading = document.createElement('h3');
-  heading.className = 'examples-group-title';
-  heading.textContent = title;
-
-  section.append(heading, createExamplesList(prompts));
-  return section;
-}
-
-function createExamplesList(
-  prompts: import('../src/sidepanel-helpers.js').PromptExampleItem[]
-): HTMLElement {
-  const list = document.createElement('div');
-  list.className = 'examples-list';
-
-  for (const prompt of prompts) {
-    const row = document.createElement('div');
-    row.className = 'setup-cmd example-cmd';
-
-    const text = document.createElement('code');
-    text.className = 'example-cmd-text';
-    text.textContent = prompt.copyPrompt;
-
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'example-copy-button';
-    button.setAttribute('aria-label', prompt.copyLabel);
-    button.title = 'Copy prompt';
-    button.textContent = '⧉';
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      copySetupText(row, prompt.copyPrompt);
-    });
-
-    row.append(text, button);
-    list.append(row);
-  }
-
-  return list;
-}
-
-window.addEventListener('beforeunload', () => {
-  stopSetupStatusPolling();
-  hideSetupContextMenu();
-});
-
-function syncExclusiveDetailsSections(source: HTMLDetailsElement, other: HTMLDetailsElement): void {
-  if (!source.open || !other.open) {
-    return;
-  }
-  other.open = false;
-}
-
 function renderSetupStatus(
   setupStatus: SetupStatus | null,
   pending: boolean,
@@ -1421,8 +1135,6 @@ function renderSetupStatus(
   installError: string | null
 ): void {
   const view = getSetupStatusView(setupStatus, pending, error, installError);
-  setupStatusSummaryNote.textContent = view.summaryNote;
-  setupStatusSummaryNote.hidden = view.summaryHidden;
   setupStatusNote.textContent = view.note;
   setupStatusNote.hidden = view.noteHidden;
 
@@ -1657,415 +1369,4 @@ function createStatusPlaceholder(text: string): HTMLElement {
   row.className = 'setup-status-placeholder';
   row.textContent = text;
   return row;
-}
-
-function renderActionLogEntry(
-  entry: ActionLogEntry,
-  entries: ActionLogEntry[],
-  index: number,
-  repeatCount: number
-): HTMLElement {
-  const container = document.createElement('article');
-  container.className = 'card activity-card';
-
-  const header = document.createElement('div');
-  header.className = 'activity-header';
-
-  const title = document.createElement('h3');
-  title.className = 'card-title activity-title';
-  const methodLabel = document.createElement('span');
-  methodLabel.className = 'activity-method';
-  methodLabel.textContent = entry.method;
-  methodLabel.title = entry.method;
-  title.append(methodLabel);
-  if (repeatCount > 1) {
-    const count = document.createElement('span');
-    count.className = 'activity-repeat-count';
-    count.textContent = `x${repeatCount}`;
-    title.append(count);
-  }
-  if (entry.method === 'health.ping' && entry.pingKind === 'diagnostic') {
-    const pingKind = document.createElement('span');
-    pingKind.className = 'activity-source-tag activity-ping-kind';
-    pingKind.textContent = 'Diagnostic';
-    pingKind.title = 'Full connection diagnostics requested with diagnostics: true.';
-    title.append(pingKind);
-  }
-  const activitySourcePills = getActivitySourcePills(entry.source, entry.mcpEra);
-  if (activitySourcePills.source) {
-    const sourceTags = document.createElement('span');
-    sourceTags.className = 'activity-source-tags';
-    const sourceTag = document.createElement('span');
-    sourceTag.className = 'activity-source-tag';
-    sourceTag.textContent = activitySourcePills.source;
-    const callerTooltip = [
-      ...new Set(
-        entries
-          .slice(index, index + repeatCount)
-          .map((item) => getActivityCallerTooltip(item.caller))
-          .filter(Boolean)
-      ),
-    ].join('\n\n');
-    if (callerTooltip) sourceTag.title = callerTooltip;
-    sourceTags.append(sourceTag);
-    if (activitySourcePills.version) {
-      const versionTag = document.createElement('span');
-      versionTag.className = 'activity-source-tag activity-version-tag';
-      versionTag.dataset.version = activitySourcePills.version;
-      versionTag.textContent = activitySourcePills.version;
-      versionTag.title =
-        activitySourcePills.version === 'v2'
-          ? 'Modern stateless MCP (protocol revision 2026-07-28)'
-          : 'Legacy MCP (protocol revision 2025-11-25 or earlier)';
-      sourceTags.append(versionTag);
-    }
-    title.append(sourceTags);
-  }
-  const timestamp = document.createElement('span');
-  timestamp.className = 'muted activity-time';
-  timestamp.textContent = new Date(entry.at).toLocaleTimeString();
-
-  header.append(title, timestamp);
-
-  const footer = document.createElement('div');
-  footer.className = 'activity-footer';
-
-  const summary = document.createElement('span');
-  summary.className = 'activity-summary';
-  if (!entry.ok) summary.classList.add('activity-summary-error');
-  const dot = document.createElement('span');
-  dot.className = 'activity-status-dot';
-  dot.dataset.ok = String(entry.ok);
-  const summaryText = document.createElement('span');
-  summaryText.textContent =
-    entry.summary === 'Completed successfully.'
-      ? entry.overBudget
-        ? 'Partial result'
-        : 'Completed'
-      : entry.summary.replace(
-          /^(\d+) node\(s\) returned\.$/u,
-          (_, count: string) => `${count} ${count === '1' ? 'node' : 'nodes'} returned`
-        );
-  summaryText.title = entry.summary;
-  summary.append(dot, summaryText);
-  footer.append(summary);
-
-  const badges = document.createElement('span');
-  badges.className = 'activity-badges';
-
-  const showScope = !(requestedTabId != null && requestedTabId > 0) && entry.url;
-  if (showScope) {
-    const scopeLink = document.createElement('a');
-    scopeLink.className = 'activity-scope-link';
-    scopeLink.href = entry.url;
-    scopeLink.target = '_blank';
-    scopeLink.rel = 'noopener';
-    scopeLink.title = entry.url;
-    scopeLink.innerHTML =
-      '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 1.5H2a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V8"/><path d="M7 1h4v4"/><path d="M5 7L11 1"/></svg>';
-    badges.append(scopeLink);
-  }
-
-  const transportTokens = entries
-    .slice(index, index + repeatCount)
-    .reduce((total, item) => total + getEntryTransportTokens(item), 0);
-  if (transportTokens > 0 || entry.imageBytes > 0) {
-    const tokenLine = document.createElement('span');
-    tokenLine.className = 'muted activity-tokens';
-
-    const parts: string[] = [];
-    if (transportTokens > 0) {
-      parts.push(`\u2248${transportTokens.toLocaleString()} tok`);
-    }
-    if (entry.nodeCount != null) {
-      parts.push(`${entry.nodeCount}n`);
-    }
-    if (entry.imageBytes > 0) {
-      parts.push(`${formatByteCount(entry.imageBytes)} img`);
-    }
-    if (entry.debuggerBacked) {
-      parts.push('cdp');
-    }
-    tokenLine.textContent = parts.join(' \u00b7 ');
-    tokenLine.dataset.costClass = getActivityTokenCostClass(transportTokens);
-    badges.append(tokenLine);
-  }
-
-  if (entry.debuggerBacked) {
-    badges.append(createActivityBadge('Debugger', 'activity-badge-warn'));
-  }
-
-  if (entry.overBudget) {
-    badges.append(createActivityBadge('Truncated', 'activity-badge-warn'));
-  }
-
-  if (entry.hasScreenshot) {
-    badges.append(createActivityBadge('Image', 'activity-badge-neutral'));
-  }
-
-  if (countRecentExpensiveRepeats(entries, index) >= 2) {
-    badges.append(createActivityBadge('Repeat', 'activity-badge-warn'));
-  }
-
-  if (badges.childElementCount) footer.append(badges);
-
-  if (entry.continuationHint) {
-    const hint = document.createElement('p');
-    hint.className = 'muted activity-hint';
-    hint.textContent = entry.continuationHint;
-    container.append(header, footer, hint);
-    return container;
-  }
-
-  container.append(header, footer);
-  return container;
-}
-
-function createActivityBadge(label: string, className: string): HTMLElement {
-  const badge = document.createElement('span');
-  badge.className = `activity-badge ${className}`;
-  badge.textContent = label;
-  return badge;
-}
-
-function renderActivitySummary(totalTokens: number): void {
-  if (totalTokens <= 0) {
-    activitySummaryTokens.hidden = true;
-    activitySummaryTokens.textContent = '';
-    activitySummaryTokens.removeAttribute('data-cost-class');
-    return;
-  }
-
-  activitySummaryTokens.hidden = false;
-  activitySummaryTokens.textContent = `≈${formatCompactCount(totalTokens)} tok`;
-  activitySummaryTokens.dataset.costClass =
-    totalTokens >= 100_000 ? 'extreme' : totalTokens >= 50_000 ? 'moderate' : 'cheap';
-}
-
-function formatByteCount(value: number): string {
-  if (value < 1024) {
-    return `${value} B`;
-  }
-  if (value < 10 * 1024) {
-    return `${Math.round((value / 1024) * 10) / 10} KB`;
-  }
-  if (value < 1024 * 1024) {
-    return `${Math.round(value / 1024)} KB`;
-  }
-  return `${Math.round((value / (1024 * 1024)) * 10) / 10} MB`;
-}
-
-function getEntryTransportTokens(entry: ActionLogEntry): number {
-  return Math.max(0, entry.approxTokens + entry.imageApproxTokens);
-}
-
-/** Snap the histogram window to the active bucket boundary so bars only shift
-when the 30s bin rolls over instead of drifting on every refresh tick. */
-function alignHistogramEndAt(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) {
-    return ACTIVITY_HISTOGRAM_BUCKET_MS;
-  }
-  return Math.ceil(value / ACTIVITY_HISTOGRAM_BUCKET_MS) * ACTIVITY_HISTOGRAM_BUCKET_MS;
-}
-
-export type ActivityHistogramModel = {
-  startAt: number;
-  endAt: number;
-  totalTokens: number;
-  buckets: Array<{
-    bucketStart: number;
-    totalTokens: number;
-    segments: Array<{ family: string; tokens: number }>;
-  }>;
-};
-
-function buildActivityHistogram(entries: ActionLogEntry[]): ActivityHistogramModel {
-  const latestAt = entries.reduce(
-    (maxAt, entry) => Math.max(maxAt, Number.isFinite(entry.at) ? entry.at : 0),
-    0
-  );
-  const endAt = alignHistogramEndAt(Math.max(Date.now(), latestAt));
-  const startAt = endAt - ACTIVITY_HISTOGRAM_WINDOW_MS;
-  const buckets = Array.from({ length: ACTIVITY_HISTOGRAM_BARS }, (_, index) => ({
-    bucketStart: startAt + index * ACTIVITY_HISTOGRAM_BUCKET_MS,
-    totalTokens: 0,
-    segments: [],
-  }));
-
-  const bucketFamilies: Map<number, Map<string, number>> = new Map(
-    buckets.map((_, index) => [index, new Map()])
-  );
-  let totalTokens = 0;
-
-  for (const entry of entries) {
-    const transportTokens = getEntryTransportTokens(entry);
-    if (!Number.isFinite(transportTokens) || transportTokens <= 0) {
-      continue;
-    }
-    if (!Number.isFinite(entry.at) || entry.at < startAt || entry.at > endAt) {
-      continue;
-    }
-
-    const offset = Math.min(
-      ACTIVITY_HISTOGRAM_BARS - 1,
-      Math.max(0, Math.floor((entry.at - startAt) / ACTIVITY_HISTOGRAM_BUCKET_MS))
-    );
-    const family = getHistogramMethodFamily(entry.method);
-    const familyTotals = bucketFamilies.get(offset) as Map<string, number>;
-    familyTotals.set(family, (familyTotals.get(family) ?? 0) + transportTokens);
-    buckets[offset].totalTokens += transportTokens;
-    totalTokens += transportTokens;
-  }
-
-  for (let index = 0; index < buckets.length; index += 1) {
-    const familyTotals = bucketFamilies.get(index) as Map<string, number>;
-    buckets[index].segments = HISTOGRAM_METHOD_FAMILIES.map((family) => ({
-      family,
-      tokens: familyTotals.get(family) ?? 0,
-    })).filter((segment) => segment.tokens > 0) as (typeof buckets)[number]['segments'];
-  }
-
-  return {
-    startAt,
-    endAt,
-    totalTokens,
-    buckets,
-  };
-}
-
-function renderActivityHistogram(histogram: ActivityHistogramModel): void {
-  const activeBuckets = histogram.buckets.filter((bucket) => bucket.totalTokens > 0);
-  if (!activeBuckets.length) {
-    activityHistogram.hidden = true;
-    activityHistogramBars.replaceChildren();
-    activityHistogramRange.textContent = '';
-    return;
-  }
-
-  const maxTokens = Math.max(...histogram.buckets.map((bucket) => bucket.totalTokens), 1);
-  activityHistogram.hidden = false;
-  activityHistogramRange.textContent = '10m window · 30s bins';
-  activityHistogramBars.replaceChildren(
-    ...histogram.buckets.map((bucket) => createHistogramBar(bucket, maxTokens))
-  );
-}
-
-function formatCompactCount(value: number): string {
-  if (value >= 1000) {
-    const compact = value >= 10000 ? Math.round(value / 1000) : Math.round(value / 100) / 10;
-    return `${compact}k`;
-  }
-  return String(value);
-}
-
-function getActivityTokenCostClass(approxTokens: number): 'cheap' | 'moderate' | 'extreme' {
-  return approxTokens >= 10_000 ? 'extreme' : approxTokens >= 5_000 ? 'moderate' : 'cheap';
-}
-
-function createHistogramBar(
-  bucket: ActivityHistogramModel['buckets'][number],
-  maxTokens: number
-): HTMLElement {
-  const bar = document.createElement('span');
-  const ratio = Math.log1p(bucket.totalTokens) / Math.log1p(maxTokens);
-  const height = bucket.totalTokens > 0 ? Math.max(14, Math.round(ratio * 100)) : 6;
-  bar.className = 'activity-histogram-bar';
-  bar.style.height = `${height}%`;
-
-  if (!bucket.totalTokens) {
-    bar.dataset.empty = 'true';
-    bar.title = `${new Date(bucket.bucketStart).toLocaleTimeString()} · no activity`;
-    bar.setAttribute(
-      'aria-label',
-      `${new Date(bucket.bucketStart).toLocaleTimeString()}, no token activity`
-    );
-    return bar;
-  }
-
-  const tooltipParts = bucket.segments.map(
-    (segment) => `${segment.family}: ${segment.tokens.toLocaleString()} tok`
-  );
-  bar.title = `${new Date(bucket.bucketStart).toLocaleTimeString()} · ${bucket.totalTokens.toLocaleString()} tok\n${tooltipParts.join('\n')}`;
-  bar.setAttribute(
-    'aria-label',
-    `${new Date(bucket.bucketStart).toLocaleTimeString()}, approximately ${bucket.totalTokens.toLocaleString()} tokens`
-  );
-  bar.append(
-    ...bucket.segments.map((segment) => createHistogramSegment(segment, bucket.totalTokens))
-  );
-  return bar;
-}
-
-function createHistogramSegment(
-  segment: { family: string; tokens: number },
-  totalTokens: number
-): HTMLElement {
-  const el = document.createElement('span');
-  el.className = 'activity-histogram-segment';
-  el.dataset.family = segment.family;
-  el.style.height = `${(segment.tokens / totalTokens) * 100}%`;
-  return el;
-}
-
-function getHistogramMethodFamily(method: string): string {
-  if (method.startsWith('dom.')) {
-    return 'dom';
-  }
-  if (method.startsWith('page.')) {
-    return 'page';
-  }
-  if (method.startsWith('layout.')) {
-    return 'layout';
-  }
-  if (method.startsWith('styles.')) {
-    return 'style';
-  }
-  if (
-    method.startsWith('input.') ||
-    method.startsWith('navigation.') ||
-    method.startsWith('viewport.')
-  ) {
-    return 'input';
-  }
-  if (method.startsWith('patch.')) {
-    return 'patch';
-  }
-  if (
-    method.startsWith('screenshot.') ||
-    method.startsWith('cdp.') ||
-    method.startsWith('performance.')
-  ) {
-    return 'capture';
-  }
-  return 'other';
-}
-
-function countRecentExpensiveRepeats(entries: ActionLogEntry[], index: number): number {
-  const current = entries[index];
-  const currentCostClass =
-    current?.summaryTokens > 0 ? current.summaryCostClass : current?.costClass;
-  if (
-    !current ||
-    (!current.debuggerBacked && currentCostClass !== 'heavy' && currentCostClass !== 'extreme')
-  ) {
-    return 0;
-  }
-
-  let count = 0;
-  for (let cursor = index + 1; cursor < Math.min(entries.length, index + 4); cursor += 1) {
-    const candidate = entries[cursor];
-    if (!candidate || candidate.method !== current.method) {
-      break;
-    }
-    const candidateCostClass =
-      candidate.summaryTokens > 0 ? candidate.summaryCostClass : candidate.costClass;
-    if (
-      candidate.debuggerBacked ||
-      candidateCostClass === 'heavy' ||
-      candidateCostClass === 'extreme'
-    ) {
-      count += 1;
-    }
-  }
-  return count;
 }

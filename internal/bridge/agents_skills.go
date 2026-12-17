@@ -214,7 +214,40 @@ func installReadSkillMetadata(path string) (installSkillMetadata, bool, error) {
 	return metadata, true, nil
 }
 
+// Refresh only existing user installations, using a recorded owner rather
+// than adding ownership for each client that shares a skill directory.
+func refreshManagedSkills(c config) map[string]bool {
+	policy, err := updateReadPolicy(c)
+	if c.remote || err != nil || policy != "compatible" || version == "0.0.0-dev" {
+		return nil
+	}
+	scope, err := installCurrentScope()
+	if err != nil {
+		return nil
+	}
+	failures := make(map[string]bool)
+	for _, target := range installAgentNames {
+		path := filepath.Join(installSkillBase(target, scope), "browser-bridge")
+		if failures[path] {
+			continue
+		}
+		metadata, managed, err := installReadSkillMetadata(path)
+		if err != nil || !managed || !installVersionOutdated(metadata.Version, version) ||
+			!installContains(installSkillOwners(metadata, target, scope), target) {
+			continue
+		}
+		if _, err := writeAgentSkill(target, scope, false, true); err != nil {
+			failures[path] = true
+		}
+	}
+	return failures
+}
+
 func installAgentSkill(target string, scope installScope, remove bool) ([]string, error) {
+	return writeAgentSkill(target, scope, remove, false)
+}
+
+func writeAgentSkill(target string, scope installScope, remove, automatic bool) ([]string, error) {
 	if !installContains(installAgentNames, target) {
 		return nil, fmt.Errorf("unsupported skill target %q", target)
 	}
@@ -231,6 +264,15 @@ func installAgentSkill(target string, scope installScope, remove bool) ([]string
 	metadata, managed, err := installReadSkillMetadata(resolved)
 	if err != nil {
 		return nil, err
+	}
+	if automatic {
+		if !exists || !managed || !installVersionOutdated(metadata.Version, version) ||
+			!installContains(installSkillOwners(metadata, target, scope), target) {
+			return nil, nil
+		}
+		if metadata.ManagedBy != "@browserbridge/bbx" || metadata.Skill != "browser-bridge" || len(metadata.Files) == 0 {
+			return nil, errors.New("cannot verify legacy skill files for automatic update")
+		}
 	}
 	if remove {
 		if !exists || !managed {
@@ -286,8 +328,12 @@ func installAgentSkill(target string, scope installScope, remove bool) ([]string
 				return nil, fmt.Errorf("refusing to overwrite skill symlink: %s", filepath.Join(path, filepath.FromSlash(name)))
 			}
 		}
-		if previous, ok := metadata.Files[name]; ok {
-			if old, err := os.ReadFile(dest); err == nil && installSkillHash(old) != previous && !bytes.Equal(old, data) {
+		if previous, ok := metadata.Files[name]; ok || automatic {
+			old, err := os.ReadFile(dest)
+			if automatic && err != nil && (!errors.Is(err, os.ErrNotExist) || ok) {
+				return nil, err
+			}
+			if err == nil && installSkillHash(old) != previous && !bytes.Equal(old, data) {
 				return nil, fmt.Errorf("skill file has local edits: %s", filepath.Join(path, filepath.FromSlash(name)))
 			}
 		}
