@@ -1,5 +1,6 @@
 import { copyCommand, icon as panelIcon, versionLabel } from './panel-controls.js';
 import { createPanelActivity } from './panel-activity.js';
+import { createWildlife } from './panel-wildlife.js';
 import { renderExamples } from './panel-examples.js';
 import type {
   SidePanelCurrentTab,
@@ -159,6 +160,8 @@ let standaloneInstallCommand: string | null = null;
 void renderStandaloneInstall();
 const controlSection = document.getElementById('control-section') as HTMLElement;
 const sky = controlSection.querySelector<HTMLElement>('.sky')!;
+const wildlife = createWildlife(sky);
+const motion = window.matchMedia?.('(prefers-reduced-motion: no-preference)');
 const installationSection = document.getElementById('installation-section') as HTMLElement;
 const setupStatusNote = document.getElementById('setup-status-note') as HTMLParagraphElement;
 const proxyStatusEl = document.getElementById('proxy-connection') as HTMLDetailsElement;
@@ -660,6 +663,15 @@ versionMismatchDismiss.addEventListener('click', () => {
   versionMismatchBanner.hidden = true;
 });
 
+function syncWildlife(): void {
+  wildlife.setAutomatic(
+    !!motion?.matches &&
+      !document.hidden &&
+      !controlSection.hidden &&
+      !controlSection.classList.contains('restricted')
+  );
+}
+
 let skyTimer: ReturnType<typeof setTimeout>;
 function updateSky(): void {
   clearTimeout(skyTimer);
@@ -680,10 +692,15 @@ function updateSky(): void {
 }
 updateSky();
 document.addEventListener('visibilitychange', updateSky);
+document.addEventListener('visibilitychange', syncWildlife);
+motion?.addEventListener('change', syncWildlife);
 
 window.addEventListener('beforeunload', () => {
   clearTimeout(skyTimer);
   document.removeEventListener('visibilitychange', updateSky);
+  document.removeEventListener('visibilitychange', syncWildlife);
+  motion?.removeEventListener('change', syncWildlife);
+  wildlife.setAutomatic(false);
   if (nativeStartupTimer !== null) clearTimeout(nativeStartupTimer);
   if (nativeDiagnosticTimer !== null) clearTimeout(nativeDiagnosticTimer);
   stopSetupStatusPolling();
@@ -1153,6 +1170,7 @@ function syncConnectedSectionsVisibility(): void {
   setupFooter.hidden = configured || loading;
   if (!setupRetry.disabled) setupRetry.textContent = connected ? 'Continue' : 'Check connection';
   controlSection.hidden = !configured;
+  syncWildlife();
   views.hidden = !configured;
   if (!configured) {
     accessOptions.open = false;

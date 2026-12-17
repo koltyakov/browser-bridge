@@ -49,6 +49,7 @@
             </pattern>
             <path id="blocks" d="M441 110V88h13V72h9v15h4V68h4v-8h3v8h4v20h5V77h11V58h7l3-13 3 13h5v19h7V66h11v18h6V69h14V53h15v31h6V73h18v37z"/>
             <g id="pine" fill="var(--land)"><path d="m0 0-5 11h2l-6 10h4l-7 12h24L5 21h4L3 11h2z"/></g>
+            <clipPath id="waterline"><path d="M-50-36H50V0H-50Z"/></clipPath>
           </defs>
           <path fill="url(#sky)" d="M0 0h600v154H0z"/>
           <g fill="var(--stars)">
@@ -97,7 +98,7 @@
           <path d="M0 89h600" stroke="var(--beam)" stroke-width="2" stroke-dasharray="1 4"/>
           <path d="M0 84h600" stroke="var(--lamp)" stroke-dasharray="1 13" stroke-linecap="round" stroke-width="1.8"/>
           <g class="packet">
-            <path d="M-44 82h38" stroke="#fff0a9" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M-70 82l64 -2v4z" fill="#fff0a9"/>
             <circle cy="82" r="11" fill="#ffb540" opacity=".5"/>
             <circle cy="82" r="5" fill="#fff7ce" stroke="#ff8f24" stroke-width="1.5"/>
           </g>
@@ -105,6 +106,43 @@
             <path fill="var(--beam)" d="M282 125h-12l12-20zm2 0h8l-8-14z"/>
             <path fill="var(--pier)" d="M265 127h30l-5 4h-20z"/>
             <path d="M263 132h31m-28 3h11" stroke="var(--cloud)" opacity=".75" stroke-width="1.4"/>
+          </g>
+          <g class="wildlife" fill="var(--land)" stroke-linecap="round">
+            <g class="nessie" opacity="0">
+              <g clip-path="url(#waterline)">
+                <path class="hump" d="M-15 1C-9-7-3-8 1 1Z"/>
+                <path class="hump" d="M-27 1Q-20-8-16 1Z"/>
+                <g class="swimmer">
+                  <path d="M2 1C12-6 3-14 9-19Q12-22 16-20q3 1 3 4 3 4-2 4l-5-1C11-9 18-5 10 1Z"/>
+                  <path fill="none" stroke="var(--water)" opacity=".55" d="M8-12q-1-5 3-7"/>
+                  <circle cx="12.5" cy="-17.5" r="1" fill="var(--sun)"/>
+                  <circle cx="17" cy="-17.3" r=".75" fill="var(--sun)"/>
+                  <path fill="var(--water)" opacity=".6" d="M12-15q3-2 7-1 2 3-2 3-4 0-5-2Z"/>
+                  <path stroke="var(--land)" stroke-width="1.1" d="M15-15h.3m2.7 0h.2"/>
+                </g>
+              </g>
+              <path stroke="var(--land)" stroke-width="1.8" opacity=".35" d="M-12 2h9m7 0h7m-8 3h5"/>
+              <path stroke="var(--beam)" stroke-width="1.3" opacity=".8" d="M-30 0h12m5 0H0m4 0h11m-39 3h6"/>
+            </g>
+            <g class="shark" opacity="0">
+              <g clip-path="url(#waterline)">
+                <path class="swimmer" d="M-9 1Q-2-6-8-17Q4-14 11 1Z"/>
+              </g>
+              <path stroke="var(--beam)" stroke-width="1.6" d="M-25-1h9m3 1h27m-34 3h13"/>
+            </g>
+            <g clip-path="url(#waterline)">
+              <path class="fish" opacity="0" d="M-3 0Q1-5 7 0Q1 5-3 0L-7 3V-3Z"/>
+            </g>
+            <g stroke="var(--beam)" fill="none" stroke-width="1.7">
+              <g class="splash" transform="translate(-10 0)">
+                <ellipse opacity="0" rx="12" ry="2"/>
+                <path opacity="0" d="M-6-4l-2-2m7-2v-3m6 6 2-2"/>
+              </g>
+              <g class="splash" transform="translate(10 0)">
+                <ellipse opacity="0" rx="15" ry="2.5"/>
+                <path opacity="0" d="M-8-4l-3-2m7-2-1-3m7 1 1-4m4 9 3-3"/>
+              </g>
+            </g>
           </g>
           <path fill="var(--front)" d="m0 70 48 8 35 18 24 7 18 13-125 11zm600 4-55 20-32 3-40 15h127z"/>
           <path fill="var(--land)" d="M0 90q38 4 66 25l47 14 36 25H0zm600-2-24 12-23 14-34 10-16 11-58 19h155z"/>

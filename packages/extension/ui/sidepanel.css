@@ -1,5 +1,5 @@
 :root:has(.views:not([hidden])) {
-  --flash: #ffdfbd;
+  --arrival: #5364dc;
   --blue: #315fb2;
   --violet: #7a46a3;
   --teal: #10766d;
@@ -16,7 +16,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:has(.views:not([hidden])) {
-    --flash: #623321;
+    --arrival: #a2afff;
     --blue: #94baff;
     --violet: #cfabff;
     --teal: #69d1bd;
@@ -760,6 +760,7 @@ body {
   --tone: var(--blue);
 }
 #activity-section .activity-card:first-child {
+  position: relative;
   border-top: 1px solid var(--stroke);
   border-top-left-radius: 10px;
   border-top-right-radius: 10px;
@@ -768,6 +769,16 @@ body {
   border-bottom: 1px solid var(--stroke);
   border-bottom-left-radius: 10px;
   border-bottom-right-radius: 10px;
+}
+.activity-card:first-child::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(to right, color-mix(in srgb, var(--arrival) 18%, transparent), transparent);
+  border-left: 3px solid var(--arrival);
+  transform-origin: left;
+  opacity: 0;
 }
 .call,
 .inspect {

@@ -669,6 +669,78 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
   });
 });
 
+test('wildlife sightings use weighted rolls and stop when the scene cannot animate', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const savedChrome = Reflect.get(globalThis, 'chrome') ?? MISSING;
+  const savedMedia = Reflect.get(globalThis, 'matchMedia') ?? MISSING;
+  t.after(() => {
+    restoreGlobal('chrome', savedChrome);
+    restoreGlobal('matchMedia', savedMedia);
+  });
+  const pair = createMessagePortPair();
+  Reflect.set(
+    globalThis,
+    'chrome',
+    createChromeFake({ runtime: { connect: () => pair.left.port } })
+  );
+  await withDocument(await readFile(SIDEPANEL_HTML_URL, 'utf8'), async ({ window }) => {
+    Reflect.set(window, 'location', new URL('https://example.com/sidepanel.html'));
+    const motion = Object.assign(new window.EventTarget(), { matches: true });
+    Reflect.set(window, 'matchMedia', () => motion);
+    const active = new Set<Element>();
+    for (const part of document.querySelectorAll('.wildlife *')) {
+      Reflect.set(part, 'animate', () => {
+        active.add(part);
+        return { cancel: () => active.delete(part) };
+      });
+    }
+    await importFreshSidepanelScript();
+    try {
+      let roll = 0.5;
+      t.mock.method(Math, 'random', () => roll);
+      const sync = createSidepanelStateSync(true);
+      pair.left.dispatchMessage(sync);
+      t.mock.timers.tick(7000);
+      pair.left.dispatchMessage(sync);
+      assert.equal(active.size, 0);
+      t.mock.timers.tick(7000);
+      assert.ok(active.has(document.querySelector('.fish')!));
+      assert.ok(active.has(document.querySelector('.splash ellipse')!));
+      roll = 0.05;
+      t.mock.timers.tick(14000);
+      assert.ok(active.has(document.querySelector('.shark')!));
+      assert.ok(!active.has(document.querySelector('.fish')!));
+      roll = 0.005;
+      t.mock.timers.tick(9500);
+      assert.ok(active.has(document.querySelector('.nessie')!));
+      assert.ok(active.has(document.querySelector('.nessie .swimmer')!));
+      assert.equal([...active].filter((part) => part.matches('.nessie .hump')).length, 2);
+
+      motion.matches = false;
+      motion.dispatchEvent(new window.Event('change'));
+      assert.equal(active.size, 0);
+      t.mock.timers.tick(20000);
+      assert.equal(active.size, 0);
+      motion.matches = true;
+      motion.dispatchEvent(new window.Event('change'));
+      t.mock.timers.tick(10000);
+      assert.ok(active.size > 0);
+      Reflect.set(document, 'hidden', true);
+      document.dispatchEvent(new window.Event('visibilitychange'));
+      t.mock.timers.tick(20000);
+      assert.equal(active.size, 0);
+      Reflect.set(document, 'hidden', false);
+      document.dispatchEvent(new window.Event('visibilitychange'));
+      sync.state.currentTab!.restricted = true;
+      pair.left.dispatchMessage(sync);
+      t.mock.timers.tick(20000);
+      assert.equal(active.size, 0);
+    } finally {
+      window.dispatchEvent(new window.Event('beforeunload'));
+    }
+  });
+});
+
 test('inline views retain navigation and inspect selected activity without changing totals', async (t) => {
   const html = await readFile(SIDEPANEL_HTML_URL, 'utf8');
   const savedChrome = Reflect.get(globalThis, 'chrome') ?? MISSING;

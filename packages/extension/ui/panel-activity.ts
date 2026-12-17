@@ -13,6 +13,7 @@ const ACTIVITY_HISTOGRAM_BARS = Math.floor(
   ACTIVITY_HISTOGRAM_WINDOW_MS / ACTIVITY_HISTOGRAM_BUCKET_MS
 );
 const ACTIVITY_HISTOGRAM_TICK_MS = 5 * 1000;
+const ROW_ENTRY_MS = 240;
 const HISTOGRAM_METHOD_FAMILIES = [
   'dom',
   'page',
@@ -557,6 +558,7 @@ export function createPanelActivity(
   let justCleared = false;
   const expanded = new Set<string>();
   const rows = new Map<HTMLElement, ActionLogEntry[]>();
+  let entering = new Map<string, number>();
   function bucket(row: ActionLogEntry) {
     return bucketIndex(row, histogram.startAt);
   }
@@ -667,7 +669,41 @@ export function createPanelActivity(
     rows.set(item, visible.slice(index, index + count));
     return item;
   }
-  function refresh() {
+  function revealRows(addedVisible: number, animate: boolean, scroll: number) {
+    // State sync rebuilds the cards, even partway through an entrance.
+    const previous = entering;
+    entering = new Map();
+    const now = performance.now();
+    const arrivals: { card: HTMLElement; height: number; delay: number }[] = [];
+    let offset = scroll;
+    for (const [card, items] of rows) {
+      // A ping merged into an existing group doesn't push older rows down.
+      addedVisible -= items.length;
+      const isNew = addedVisible >= 0;
+      if (scroll > 0) {
+        if (!isNew) break;
+        // The top border moves to the new first card, so it adds no height.
+        offset += card.clientHeight;
+      } else if (animate) {
+        const id = items[items.length - 1].id;
+        const start = isNew ? now : previous.get(id);
+        if (start === undefined || now - start >= ROW_ENTRY_MS) continue;
+        entering.set(id, start);
+        arrivals.push({ card, height: card.offsetHeight, delay: start - now });
+      }
+    }
+    log.scrollTop = offset;
+    for (const { card, height, delay } of arrivals) {
+      card.animate?.(
+        [
+          { height: '0px', opacity: 0, transform: 'translateY(-6px)' },
+          { height: `${height}px`, opacity: 1, transform: 'none' },
+        ],
+        { duration: ROW_ENTRY_MS, delay, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)' }
+      );
+    }
+  }
+  function refresh(addedVisible = 0, animate = false) {
     if (!snapshot) return;
     const visible = entries.filter(matches);
     clear.hidden = clear.disabled = !entries.length || !snapshot.currentTab;
@@ -701,7 +737,7 @@ export function createPanelActivity(
     }
     log.replaceChildren(...children);
     if (!entries.length) empty(snapshot);
-    log.scrollTop = scroll;
+    revealRows(addedVisible, animate, scroll);
     if (focusedId) {
       const card = children.find((item) => item.querySelector('button')?.dataset.id === focusedId);
       const target = focusedButton?.classList.contains('page-address')
@@ -804,24 +840,28 @@ export function createPanelActivity(
       : previous
         ? state.actionLog.findIndex((row) => row.id === previous.id)
         : state.actionLog.length;
-    if (added > 0)
-      hiddenCount += state.actionLog.slice(0, added).filter((item) => !matches(item)).length;
-    refresh();
-    if (
-      added > 0 &&
+    const addedVisible = added > 0 ? entries.slice(0, added).filter(matches).length : 0;
+    if (added > 0) hiddenCount += added - addedVisible;
+    const animate =
+      !changed &&
       !state.currentTab?.restricted &&
-      window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches
-    ) {
+      window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches;
+    refresh(addedVisible, animate);
+    if (added > 0 && animate) {
       panel
         .querySelector('.packet')
-        ?.animate?.([{ transform: 'translateX(-40px)' }, { transform: 'translateX(650px)' }], {
-          duration: 1150,
-          easing: 'ease-in-out',
+        ?.animate?.([{ transform: 'translateX(-40px)' }, { transform: 'translateX(680px)' }], {
+          duration: 900,
+          easing: 'linear',
         });
-      if (entries[0] && matches(entries[0]))
+      if (addedVisible > 0)
         log.firstElementChild?.animate?.(
-          [{ background: 'var(--flash)' }, { background: 'var(--panel)' }],
-          { duration: 950 }
+          [
+            { transform: 'scaleX(0)', opacity: 1 },
+            { transform: 'scaleX(1)', opacity: 1, offset: 0.35 },
+            { transform: 'scaleX(1)', opacity: 0 },
+          ],
+          { pseudoElement: '::before', duration: 900, easing: 'ease-out' }
         );
     }
   }
