@@ -797,7 +797,6 @@ export function createPanelActivity(
     }
     entries = state.actionLog;
     for (const id of expanded) if (!entries.some((row) => row.id === id)) expanded.delete(id);
-    panel.classList.toggle('idle', !entries.length);
     renderActivitySummary(total, totalTransportTokens(entries));
     updateChart();
     const added = changed

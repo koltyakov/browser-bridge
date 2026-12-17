@@ -107,7 +107,7 @@ body {
   margin: 0 -12px 10px;
   border-radius: 10px 10px 0 0;
   overflow: hidden;
-  height: clamp(66px, 21vw, 98px);
+  height: clamp(72px, 24vw, 119px);
   background: var(--sky);
 }
 .sky > svg {
@@ -149,15 +149,6 @@ body {
   font-size: 13px;
   font-weight: 600;
 }
-@media (max-height: 540px) {
-  #control-section.restricted .sky {
-    display: block;
-    height: 44px;
-  }
-}
-.idle .sky {
-  height: clamp(72px, 24vw, 119px);
-}
 .packet {
   transform: translateX(-50px);
 }
@@ -167,9 +158,6 @@ body {
   }
   .boat {
     animation: drift 19s ease-in-out infinite alternate;
-  }
-  .sky {
-    transition: height 0.32s ease;
   }
   @keyframes breeze {
     to {
@@ -1404,22 +1392,48 @@ body {
   }
 }
 @media (max-height: 700px) {
+  #control-section:not(.restricted) {
+    position: relative;
+    isolation: isolate;
+    padding-top: 8px;
+  }
+  #control-section:not(.restricted) .sky {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    height: auto;
+    margin: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    mask-image: linear-gradient(to right, #0008, #000a 55%, #000 90%);
+  }
+  #control-section:not(.restricted) :is(#agent-status, .control-detail) {
+    text-shadow: 0 0 3px var(--panel), 0 0 6px var(--panel);
+  }
+  #control-section:not(.restricted) .control-detail {
+    color: color-mix(in srgb, var(--ink) 60%, var(--muted));
+  }
+  #control-section:not(.restricted)
+    :is(#other-windows-count, #access-options-toggle, #bridge-toggle[data-enabled='true']:enabled) {
+    background: color-mix(in srgb, var(--panel) 65%, transparent);
+
+    &:is(:hover, :focus-visible, details[open] > summary) {
+      background: color-mix(in srgb, var(--panel) 92%, currentColor);
+    }
+  }
+  .restricted .sky {
+    height: 44px;
+  }
   .panel #activity-section:has(.activity-card) {
     min-height: 227px;
   }
-  .panel:not(.idle) #control-section:not(.restricted) .sky {
-    display: none;
-  }
-  .panel:not(.idle) #control-section:not(.restricted) {
-    padding-top: 8px;
-  }
   #activity-histogram-bars {
-    height: 44px;
+    height: 40px;
     gap: 4px;
   }
   .activity-histogram {
     padding: 6px 9px;
-    gap: 4px;
+    gap: 8px;
   }
   .readout,
   .readout:hover {
@@ -1433,13 +1447,5 @@ body {
   }
   .views button {
     min-height: 32px;
-  }
-}
-@media (max-height: 540px) {
-  .sky {
-    display: none;
-  }
-  #control-section {
-    padding-top: 8px;
   }
 }
