@@ -18,6 +18,7 @@ function fixture(t: TestContext) {
     'internal/bridge/generated/code-mode/browser-bridge.mjs',
     'internal/bridge/generated/code-mode/browser-bridge.d.mts',
     'internal/bridge/assets/skills.bundle.gz',
+    'internal/tokenizer/o200k_base.gz',
     'internal/protocol/types.gen.go',
   ]) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -50,6 +51,7 @@ test('native hash tracks source contents, paths, module metadata, and embedded a
     'internal/bridge/generated/code-mode/browser-bridge.mjs',
     'internal/bridge/generated/code-mode/browser-bridge.d.mts',
     'internal/bridge/assets/skills.bundle.gz',
+    'internal/tokenizer/o200k_base.gz',
   ]) {
     fs.appendFileSync(path.join(root, file), '\nchanged');
     const hash = nativeBuildHash(root);

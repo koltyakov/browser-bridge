@@ -278,21 +278,51 @@ bbx batch '[{"method":"page.get_state"},{"method":"page.get_console","params":{"
 appears only for warnings, truncation, continuation hints, a non-current
 protocol version, or the tab a call without `tabId` ran in. Shortcuts print
 `{ok, summary, evidence}` and `timing`, omitting zero `preparationMs` and
-`queueMs` and `scheduled: false`. They add `transportTokens` only when the raw
-result is above the cheap tier (250 tokens), where `bbx call` would return
-noticeably more than the summary.
+`queueMs` and `scheduled: false`. They add `transportTokens` when the raw
+result exceeds 250 transport units. The bridge counts one unit per four
+serialized UTF-8 bytes, rounding up once for the entire payload, including
+inline image data. `token_budget` uses the same units.
 
 Use `bbx call` when you need the full protocol surface. Use `bbx batch` when
 you want up to 20 parallel reads with one CLI round trip. Batch preserves call
 order, executes at most five calls concurrently, and rejects clears, navigation,
 input, patches, interception changes, tab mutations, and sensitive reads.
 
-Each batch item has `method`, `tabId`, `ok`, `summary`, `evidence`,
-`durationMs`, and `approxTokens`. Failed items add `error` and `recovery`.
+Each batch item has `method`, `tabId`, `ok`, `summary`, `evidence`, and
+`durationMs`. `approxTokens` estimates the final item's text with the offline
+`o200k_base` tokenizer. It excludes the counter itself and the enclosing array.
+Private results omit the estimate. Failed items add `error` and `recovery`.
 `response` holds the raw result only when `evidence` is a bounded view of it,
 such as long page text or large DOM and accessibility reads. `meta` appears
 only for warnings, truncation, continuation hints, or the tab a call without
 `tabId` ran in.
+
+Activity shows estimated result text tokens for CLI and MCP calls. For CLI
+shortcuts it measures the printed summary and evidence. For MCP it measures
+compact JSON containing the text blocks, structured content and any error
+flag, before adding the estimate itself. MCP reports `deliveredTokens` and
+`tokenEstimate: "o200k_base"` above 1,000 estimated text tokens. A client
+may pass only part of the result to a model. Provider billing also depends
+on the model and the rest of the conversation.
+
+Inline screenshots use a separate `estimatedImageTokens` estimate:
+`ceil(width / 32) × ceil(height / 32)`, capped at 1,536 per image, using
+captured pixels. The estimate is omitted when dimensions are unknown.
+Saved files and artifact references have no inline image cost. Encoded
+image data and binary chunks from artifacts and recording journals are
+excluded from text estimates.
+Those bytes can still use model context if a client sends them as text.
+
+The Activity chart counts only reported text estimates. Image estimates
+appear separately and transport units are in the call details. Older
+clients, internal reads and failed deliveries can leave gaps. Each connection
+tracks up to 128 pending reports for up to ten minutes. A busy bridge can
+drop reports to keep browser requests moving. If MCP replaces an oversized
+single result with an error, Activity counts the error text. Discarded batch
+items receive no estimate.
+
+Activity excludes sensitive reads, page evaluation, WebMCP and dialog
+contents from result estimates. Dialog diagnostics use redacted fields.
 
 Both commands accept `--preset quick|normal|deep` to apply the shared budget
 presets (the same ones the MCP server exposes and `bbx skill` lists). A preset

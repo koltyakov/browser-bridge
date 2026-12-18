@@ -6731,7 +6731,7 @@
         "truncated": false
       },
       "transportBytes": 5,
-      "transportTokens": 8,
+      "transportTokens": 2,
       "transportCostClass": "cheap"
     },
     "sanitized": {

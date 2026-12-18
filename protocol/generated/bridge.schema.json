@@ -85,6 +85,9 @@
         },
         "mutationScheduling": {
           "type": "boolean"
+        },
+        "tokenEstimates": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -162,6 +165,18 @@
         },
         "mutationScheduling": {
           "type": "boolean"
+        },
+        "tokenEstimates": {
+          "type": "boolean"
+        },
+        "estimateId": {
+          "type": "string"
+        },
+        "estimatedTextTokens": {
+          "type": "number"
+        },
+        "estimatedImageTokens": {
+          "type": "number"
         },
         "action": {},
         "windowId": {},

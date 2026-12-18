@@ -684,6 +684,7 @@ body {
 .activity-section-header {
   margin: 0 2px 5px;
   gap: 6px;
+  flex-wrap: wrap;
 }
 .activity-section-header h2 {
   text-transform: none;
@@ -703,6 +704,10 @@ body {
 }
 #activity-summary-tokens {
   font-size: 11px;
+}
+#activity-estimate-coverage {
+  font-size: 11px;
+  margin: 0 2px 6px;
 }
 .filters {
   display: flex;
@@ -884,6 +889,7 @@ body {
 }
 .call .activity-footer {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px 6px;
   margin-top: 2px;
   align-items: center;

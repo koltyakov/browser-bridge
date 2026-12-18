@@ -807,6 +807,9 @@ const webmcp = createWebMcpController(chrome, {
 
 const {
   appendActionLogEntry,
+  trackEstimate,
+  handleEstimate,
+  disconnectEstimates,
   getActionContext,
   logBridgeAction,
   restoreActionLog,
@@ -896,6 +899,7 @@ const {
   emitUiState,
   handleBridgeRequest,
   handleHostStatusMessage: (message) => {
+    if (handleEstimate(message)) return true;
     if (extensionUpdates.handleMessage(message)) return true;
     if (mutationGate.handle(message)) return true;
     if (
@@ -940,6 +944,7 @@ const {
   refreshSetupStatus,
   reply,
   handleDestinationDisconnect: () => {
+    disconnectEstimates();
     extensionUpdates.disconnect();
     requestLifetimes.disconnect();
     artifactTransport.disconnect();
@@ -1403,6 +1408,7 @@ async function handleActiveBridgeRequest(request: BridgeRequest): Promise<void> 
     return;
   }
   try {
+    trackEstimate(request);
     if (
       typeof request.meta?.transport_owner === 'string' &&
       /^(?:files\.|session\.|download\.|input\.(?:set_files|paste_image)$)/u.test(request.method)

@@ -25,6 +25,7 @@ export interface BridgeRegistration {
   windowAccessUpdates?: boolean;
   windowActions?: boolean;
   mutationScheduling?: boolean;
+  tokenEstimates?: boolean;
 }
 
 /** Control envelope accepted by the daemon. Per-operation validation checks required fields. */
@@ -48,6 +49,11 @@ export interface DaemonMessage {
   windowAccessUpdates?: boolean;
   windowActions?: boolean;
   mutationScheduling?: boolean;
+  tokenEstimates?: boolean;
+  /** One-use receipt on an agent response, returned as requestId in agent.estimate. */
+  estimateId?: string;
+  estimatedTextTokens?: number;
+  estimatedImageTokens?: number;
   action?: unknown;
   windowId?: unknown;
   enabledAt?: unknown;
@@ -332,11 +338,15 @@ export interface BridgeMeta {
   protocol_version?: string;
   token_budget?: number | null;
   transport_bytes?: number;
+  /** Transport budget units, ceil(serialized UTF-8 bytes / 4). */
   transport_approx_tokens?: number;
   transport_cost_class?: CostClass;
   text_bytes?: number;
+  /** @deprecated Only older extensions send this byte-derived transport diagnostic. */
   text_approx_tokens?: number;
+  /** @deprecated Only older extensions send this transport classification. */
   text_cost_class?: CostClass;
+  /** @deprecated Only older extensions send this estimate derived from base64 bytes. */
   image_approx_tokens?: number;
   image_bytes?: number;
   source?: BridgeRequestSource;

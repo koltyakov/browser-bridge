@@ -151,8 +151,10 @@ func TestMCPProfileDiscoveryIsBoundedConcurrentAndOrdered(t *testing.T) {
 		err      error
 	}
 	done := make(chan outcome, 1)
+	// Fan-out must detach the caller's receipt before concurrent reads.
+	report := tokenDelivery{id: "unchanged"}
 	go func() {
-		response, err := s.profileTabs(ctx, object{}, object{}, "modern")
+		response, err := s.bridge(report.track(ctx), "tabs.list", object{}, object{}, "modern")
 		done <- outcome{response, err}
 	}()
 	for i := 0; i < 5; i++ {
@@ -169,6 +171,9 @@ func TestMCPProfileDiscoveryIsBoundedConcurrentAndOrdered(t *testing.T) {
 	}
 	close(release)
 	result := <-done
+	if report.id != "unchanged" {
+		t.Fatal("profile discovery attributed a combined result to a single call")
+	}
 	if result.err != nil || !result.response.boolean("ok") {
 		t.Fatalf("discovery failed: %v %s", result.err, value(result.response))
 	}

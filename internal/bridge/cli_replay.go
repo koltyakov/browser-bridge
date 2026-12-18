@@ -257,7 +257,7 @@ func recordCLI(ctx context.Context, call cliInvoker, options object, output stri
 		return nil, errors.New("recording start omitted sessionId")
 	}
 	defer cleanupCLICall(call, "session.release", object{"sessionId": value(session)})
-	if err = printJSON(object{"ok": value(true), "recording": value(initial)}); err != nil {
+	if err = printFileSummary(ctx, object{"ok": value(true), "recording": value(initial)}); err != nil {
 		return nil, err
 	}
 	cursor := initial.number("nextCursor")

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/koltyakov/browser-bridge/internal/tokenizer"
 )
 
 type mcpTestPeer struct {
@@ -153,7 +155,7 @@ func TestCompactDOMBatchPreservesEvidenceAndMetadata(t *testing.T) {
 				"timing": value(object{"scheduled": value(scheduled), "executionMs": value(2)}),
 			})
 			want := mcpStructuredResponse(response, "dom.query", params)
-			want["method"], want["durationMs"], want["approxTokens"] = value("dom.query"), value(7), want["transportTokens"]
+			want["method"], want["durationMs"] = value("dom.query"), value(7)
 			want["meta"] = value(mcpPick(response.object("meta"), "protocol_version protocol_warning budget_truncated continuation_hint"))
 			mcpCompactBatchItem(want)
 			assertJSONEqual(t, value(mcpBatchResult(response, "dom.query", params, nil, 7)), value(want))
@@ -756,6 +758,13 @@ func TestMCPBatchDescribesLocallyAndCompactsItems(t *testing.T) {
 		t.Fatalf("unexpected bridge traffic: %s", value(request))
 	}
 	query := items[1]
+	for _, item := range items {
+		before := mcpClone(item)
+		delete(before, "approxTokens")
+		if n := tokenizer.Count(string(value(before))); item.number("approxTokens") != int64(n) {
+			t.Fatalf("expected final compact item including routing to cost %d: %s", n, value(item))
+		}
+	}
 	for _, key := range []string{"destinationId", "error", "meta", "timing", "extensionId", "transportTokens", "summaryBytes"} {
 		if _, ok := query[key]; ok {
 			t.Fatalf("batch item kept redundant %s: %s", key, value(query))
@@ -802,8 +811,8 @@ func TestMCPBatchEvidenceMatchesSingleCall(t *testing.T) {
 					t.Fatalf("batch %s differs from single call: %s vs %s", key, item[key], single[key])
 				}
 			}
-			if item.number("durationMs") != 3 || item["approxTokens"] == nil {
-				t.Fatalf("batch metrics missing: %s", value(item))
+			if item.number("durationMs") != 3 || item["approxTokens"] != nil {
+				t.Fatalf("batch item should wait for routing and warnings before counting: %s", value(item))
 			}
 			for _, key := range []string{"response", "content", "deliveredBytes", "deliveredTokens", "deliveredCostClass", "transportTokens", "summaryBytes"} {
 				if item[key] != nil {

@@ -21,6 +21,7 @@ import {
   getProtocolVersion,
 } from '../../protocol/src/index.js';
 import { parseJsonLines } from '../_helpers/jsonLines.js';
+import { createInterface } from 'node:readline';
 import { setProtocolPackageVersion } from '../_helpers/protocolVersion.js';
 import type { ArtifactDescriptor, BridgeRequest, BridgeResponse } from '../../protocol/types.js';
 
@@ -294,6 +295,7 @@ async function fixture(t: TestContext) {
   return {
     home,
     userHome,
+    env,
     client,
     native,
     rawAgent: () => rawPeer('agent'),
@@ -376,6 +378,66 @@ async function artifactsOnDisk(home: string) {
 }
 
 const options = { skip: !enabled, timeout: 60000 };
+
+test('CLI and MCP report final text estimates through the native relay', options, async (t) => {
+  const f = await fixture(t);
+  const host = await f.native('estimates');
+  await host.send({ type: 'host.identity', tokenEstimates: true });
+  await host.barrier();
+  const settings = { env: f.env, cwd: f.userHome };
+  const privateRead = exec(
+    executable,
+    ['call', '--tab', '7', 'page.evaluate', '{"expression":"1"}'],
+    settings
+  );
+  const evaluation = await host.request('page.evaluate');
+  await host.reply(evaluation, { value: 1 });
+  await privateRead;
+  // The next estimate on this relay must belong to the public read.
+  const cli = exec(executable, ['call', '--tab', '7', 'page.get_text'], settings);
+  const read = await host.request('page.get_text');
+  await host.reply(read, { value: 'こんにちは' });
+  assert.equal((await cli).stdout.trim(), '{"value":"こんにちは"}');
+  assert.deepEqual(await host.inbox.next((m) => m.type === 'host.estimate'), {
+    type: 'host.estimate',
+    requestId: read.id,
+    estimatedTextTokens: 5,
+    estimatedImageTokens: 0,
+  });
+
+  const mcp = spawn(executable, ['mcp', 'serve'], settings);
+  t.after(() => stopChild(mcp));
+  const output = createInterface({ input: mcp.stdout });
+  const line = once(output, 'line');
+  mcp.stdin.write(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+        name: 'browser_call',
+        arguments: { method: 'page.get_text', tabId: 7, params: { textBudget: 2500 } },
+      },
+    }) + '\n'
+  );
+  const request = await host.request('page.get_text');
+  await host.reply(request, { text: 'a12'.repeat(8000) });
+  const result = record(record(JSON.parse(String((await line)[0]))).result);
+  const structured = record(result.structuredContent);
+  assert.equal(record(structured.evidence).returnedChars, 2500);
+  assert.equal(structured.tokenEstimate, 'o200k_base');
+  assert.ok(Number(structured.deliveredTokens) < Number(structured.transportTokens));
+  assert.deepEqual(await host.inbox.next((m) => m.type === 'host.estimate'), {
+    type: 'host.estimate',
+    requestId: request.id,
+    estimatedTextTokens: structured.deliveredTokens,
+    estimatedImageTokens: 0,
+  });
+});
 
 test(
   'Go daemon services: a held setup lock cannot block native-host health routing',

@@ -12,38 +12,7 @@ export type SidePanelCurrentTab = {
   accessRequestContext?: import('./background-state.js').AccessRequestContext;
 };
 
-export type ActionLogEntry = {
-  id: string;
-  at: number;
-  method: string;
-  pingKind?: 'diagnostic' | 'lightweight';
-  source: string;
-  mcpEra?: import('../../../protocol/src/types.js').McpProtocolEra | null;
-  caller?: import('../../../protocol/src/types.js').BridgeCaller;
-  tabId: number | null;
-  url: string;
-  ok: boolean;
-  summary: string;
-  responseBytes: number;
-  approxTokens: number;
-  imageApproxTokens: number;
-  costClass: 'cheap' | 'moderate' | 'heavy' | 'extreme';
-  imageBytes: number;
-  summaryBytes: number;
-  summaryTokens: number;
-  summaryCostClass: 'cheap' | 'moderate' | 'heavy' | 'extreme';
-  debuggerBacked: boolean;
-  overBudget: boolean;
-  hasScreenshot: boolean;
-  nodeCount: number | null;
-  continuationHint: string | null;
-  severity?: 'info' | 'warning';
-  sensitiveAccess?: {
-    source: 'local_storage' | 'session_storage' | 'response_body' | 'indexeddb';
-    category: 'storage_value' | 'response_body' | 'indexeddb_record';
-    keyLength: number;
-  } | null;
-};
+export type ActionLogEntry = import('./background-state.js').ActionLogEntry;
 
 export type DaemonProxyStatus = {
   enabled: boolean;

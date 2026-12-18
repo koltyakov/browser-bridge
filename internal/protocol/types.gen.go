@@ -104,18 +104,20 @@ type BridgeRegistration struct {
 
 	MutationScheduling Optional[bool] `json:"mutationScheduling,omitzero"`
 
+	TokenEstimates Optional[bool] `json:"tokenEstimates,omitzero"`
+
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
 func (v BridgeRegistration) MarshalJSON() ([]byte, error) {
 	type alias BridgeRegistration
-	return marshalOpen(alias(v), v.Extra, []string{"type", "role", "authToken", "clientId", "browserName", "profileLabel", "browserExtensionId", "windowAccessUpdates", "windowActions", "mutationScheduling"})
+	return marshalOpen(alias(v), v.Extra, []string{"type", "role", "authToken", "clientId", "browserName", "profileLabel", "browserExtensionId", "windowAccessUpdates", "windowActions", "mutationScheduling", "tokenEstimates"})
 }
 
 func (v *BridgeRegistration) UnmarshalJSON(data []byte) error {
 	type alias BridgeRegistration
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"type", "role", "authToken", "clientId", "browserName", "profileLabel", "browserExtensionId", "windowAccessUpdates", "windowActions", "mutationScheduling"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"type", "role", "authToken", "clientId", "browserName", "profileLabel", "browserExtensionId", "windowAccessUpdates", "windowActions", "mutationScheduling", "tokenEstimates"})
 	if err != nil {
 		return err
 	}
@@ -161,6 +163,14 @@ type DaemonMessage struct {
 
 	MutationScheduling Optional[bool] `json:"mutationScheduling,omitzero"`
 
+	TokenEstimates Optional[bool] `json:"tokenEstimates,omitzero"`
+
+	EstimateId Optional[string] `json:"estimateId,omitzero"`
+
+	EstimatedTextTokens Optional[float64] `json:"estimatedTextTokens,omitzero"`
+
+	EstimatedImageTokens Optional[float64] `json:"estimatedImageTokens,omitzero"`
+
 	Action Optional[json.RawMessage] `json:"action,omitzero"`
 
 	WindowId Optional[json.RawMessage] `json:"windowId,omitzero"`
@@ -196,13 +206,13 @@ type DaemonMessage struct {
 
 func (v DaemonMessage) MarshalJSON() ([]byte, error) {
 	type alias DaemonMessage
-	return marshalOpen(alias(v), v.Extra, []string{"type", "role", "clientId", "requestId", "entry", "request", "status", "error", "response", "browserName", "profileLabel", "browserExtensionId", "accessEnabled", "accessSettings", "enabledWindow", "windowAccessUpdates", "windowActions", "mutationScheduling", "action", "windowId", "enabledAt", "extensionId", "ok", "authToken", "at", "artifactId", "tabId", "artifact", "chunkIndex", "data", "journalId", "offset", "messageId"})
+	return marshalOpen(alias(v), v.Extra, []string{"type", "role", "clientId", "requestId", "entry", "request", "status", "error", "response", "browserName", "profileLabel", "browserExtensionId", "accessEnabled", "accessSettings", "enabledWindow", "windowAccessUpdates", "windowActions", "mutationScheduling", "tokenEstimates", "estimateId", "estimatedTextTokens", "estimatedImageTokens", "action", "windowId", "enabledAt", "extensionId", "ok", "authToken", "at", "artifactId", "tabId", "artifact", "chunkIndex", "data", "journalId", "offset", "messageId"})
 }
 
 func (v *DaemonMessage) UnmarshalJSON(data []byte) error {
 	type alias DaemonMessage
 	var decoded alias
-	extra, err := unmarshalOpen(data, &decoded, []string{"type", "role", "clientId", "requestId", "entry", "request", "status", "error", "response", "browserName", "profileLabel", "browserExtensionId", "accessEnabled", "accessSettings", "enabledWindow", "windowAccessUpdates", "windowActions", "mutationScheduling", "action", "windowId", "enabledAt", "extensionId", "ok", "authToken", "at", "artifactId", "tabId", "artifact", "chunkIndex", "data", "journalId", "offset", "messageId"})
+	extra, err := unmarshalOpen(data, &decoded, []string{"type", "role", "clientId", "requestId", "entry", "request", "status", "error", "response", "browserName", "profileLabel", "browserExtensionId", "accessEnabled", "accessSettings", "enabledWindow", "windowAccessUpdates", "windowActions", "mutationScheduling", "tokenEstimates", "estimateId", "estimatedTextTokens", "estimatedImageTokens", "action", "windowId", "enabledAt", "extensionId", "ok", "authToken", "at", "artifactId", "tabId", "artifact", "chunkIndex", "data", "journalId", "offset", "messageId"})
 	if err != nil {
 		return err
 	}

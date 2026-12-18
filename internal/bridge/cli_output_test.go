@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/koltyakov/browser-bridge/internal/tokenizer"
 )
 
 // These fixed expectations were captured from the retired JavaScript runtime.
@@ -60,9 +62,24 @@ func TestCLIFormatterContracts(t *testing.T) {
 			if method == "" {
 				method = "page.get_state"
 			}
-			batch := cliBatchResult(method, 9, response, nil, 12, 1700000000000)
-			assertJSONEqual(t, value(batch), fixture["batch"])
+			batch := cliBatchResult(method, 9, response, nil, 12, 1700000000000, false)
+			assertCLIBatchContract(t, batch, fixture.object("batch"))
 		})
+	}
+}
+
+// The archived JS runtime used transport units and a different key order.
+// Check the fixed payload, then count the Go printer's order.
+func assertCLIBatchContract(t *testing.T, item, want object) {
+	t.Helper()
+	delete(want, "approxTokens")
+	count := item["approxTokens"]
+	delete(item, "approxTokens")
+	assertJSONEqual(t, value(item), value(want))
+	if !privateEstimate(item.text("method")) {
+		assertJSONEqual(t, count, value(tokenizer.Count(string(cliJSON(value(item), true)))))
+	} else if count != nil {
+		t.Fatal("private method exposed a token estimate")
 	}
 }
 
@@ -102,14 +119,20 @@ func TestCLIBatchValidationContracts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertJSONEqual(t, value(invalid), readContractCase(t, "cli-batch-validation", raw))
+			var want []object
+			if err := json.Unmarshal(readContractCase(t, "cli-batch-validation", raw), &want); err != nil || len(want) != len(invalid) {
+				t.Fatalf("invalid batch response: %v %s", err, value(invalid))
+			}
+			for i, item := range invalid {
+				assertCLIBatchContract(t, item, want[i])
+			}
 		})
 	}
 }
 
 func TestCLIBatchThrownErrorContract(t *testing.T) {
-	got := cliBatchResult("page.get_state", 0, nil, errors.New("Connection lost"), 12, 1700000000000)
-	assertJSONEqual(t, value(got), readContractFixture(t, "cli-batch-error"))
+	got := cliBatchResult("page.get_state", 0, nil, errors.New("Connection lost"), 12, 1700000000000, false)
+	assertCLIBatchContract(t, got, cliRecord(readContractFixture(t, "cli-batch-error")))
 }
 
 func TestCLIReportedErrorsAreNotDuplicated(t *testing.T) {

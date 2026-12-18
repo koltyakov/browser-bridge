@@ -1,6 +1,6 @@
 {
   "name": "@browserbridge/bbx",
-  "version": "2.8.2",
+  "version": "2.9.0",
   "private": false,
   "keywords": [
     "agent-tools",
@@ -67,12 +67,12 @@
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "overrides": {
     "c8": {
-      "glob": "^15.0.7",
-      "minimatch": "^11.0.15"
+      "glob": "^15.0.8",
+      "minimatch": "^11.0.17"
     }
   },
   "engines": {

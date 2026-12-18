@@ -20,4 +20,6 @@ Also on 2026-10-24 the CLI envelope was intentionally compacted. In `cli-formatt
 
 Change expectations only when intentionally changing the public contract. Preserve distinctions between omitted fields, `null`, empty arrays, and empty objects.
 
+For partial metadata, `transportTokens` now rounds the reported `transport_bytes` once. The formatter test checks the archived batch payload separately from `approxTokens`, which now uses `o200k_base` on the printed Go key order. The archived batch counts describe the retired runtime.
+
 On 2026-11-21 the MCP error text was widened for text-only clients: `typed_error` in `mcp-results.json` bounds its details text at 600 characters instead of 300. Diagnostic-only detail keys (`aftermath`, `startedAtMs`, `elapsedMs`, `total`, `byteLength`, `execution`) are dropped from that text first; structured content keeps them. The same day, `call_unknown.method` in `cli-argument-errors.json` changed to the shared unknown-method message, which names the closest method or `protocol.describe {query}`.

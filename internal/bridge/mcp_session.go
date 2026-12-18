@@ -77,13 +77,28 @@ func mcpDiscoverResult() object {
 	return object{"supportedVersions": value([]string{modernVersion}), "capabilities": value(capabilities), "instructions": value(catalog.Instructions)}
 }
 
-func mcpToolPayload(id json.RawMessage, era string, result object) ([]byte, error) {
-	payload, err := encodeJSON(mcpRPCResult(id, "tools/call", era, result))
-	if err != nil || len(payload) <= maxMessageBytes {
-		return payload, err
+// Both stdio and HTTP report only results successfully written. Never
+// attribute a discarded oversized batch to its constituent browser reads.
+func mcpWriteToolResult(id json.RawMessage, era string, result object, callErr error, report *tokenDelivery, write func([]byte) error) error {
+	if callErr != nil {
+		result = toolResult(nil, callErr)
+		report = nil // The tool's result (including any completed batch items) was discarded.
 	}
-	result = mcpErrorResult("RESULT_TOO_LARGE", "MCP tool output exceeds 1 MiB. The call has already executed.", "Narrow read-only results or split the batch into smaller calls. Inspect postconditions before repeating actions.")
-	return encodeJSON(mcpRPCResult(id, "tools/call", era, result))
+	payload, err := encodeJSON(mcpRPCResult(id, "tools/call", era, result))
+	if err == nil && len(payload) > maxMessageBytes {
+		result = mcpErrorResult("RESULT_TOO_LARGE", "MCP tool output exceeds 1 MiB. The call has already executed.", "Narrow read-only results or split the batch into smaller calls. Inspect postconditions before repeating actions.")
+		payload, err = encodeJSON(mcpRPCResult(id, "tools/call", era, result))
+		if report != nil {
+			report.items = nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err = write(payload); err == nil && report != nil {
+		report.complete(result)
+	}
+	return err
 }
 
 // foldBrowserCallArguments moves method params written beside method, such as

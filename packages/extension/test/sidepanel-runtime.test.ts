@@ -116,7 +116,6 @@ test('connection checks and setup events do not skip agent setup', () => {
     summary: 'Listed tabs',
     responseBytes: 10,
     approxTokens: 2,
-    imageApproxTokens: 0,
     costClass: 'cheap',
     imageBytes: 0,
     summaryBytes: 10,

@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -404,20 +406,31 @@ func (h *mcpHTTPServer) call(w http.ResponseWriter, r *http.Request, owner *mcpH
 		// alive so proxies and clients do not close an idle connection.
 		stopHeartbeat = mcpHTTPHeartbeat(w, mcpHTTPHeartbeatInterval)
 	}
-	result, err := owner.session.tool(ctx, name, arguments, era)
+	var report tokenDelivery
+	result, err := owner.session.tool(report.track(ctx), name, arguments, era)
 	stopHeartbeat()
 	if modern && r.Context().Err() != nil {
 		return
 	}
-	payload, err := mcpToolPayload(id, era, toolResult(result, err))
-	if err != nil {
-		return
+	if ctx.Err() != nil || r.Context().Err() != nil {
+		report = tokenDelivery{}
 	}
-	if modern {
-		mcpHTTPEvent(w, payload)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, _ = w.Write(payload)
+	_ = mcpWriteToolResult(id, era, result, err, &report, func(payload []byte) error {
+		if modern {
+			if !mcpHTTPEvent(w, payload) {
+				return io.ErrShortWrite
+			}
+			return nil
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		controller := http.NewResponseController(w)
+		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if n, err := w.Write(payload); err != nil {
+			return err
+		} else if n != len(payload) {
+			return io.ErrShortWrite
+		}
+		return controller.Flush()
+	})
 }

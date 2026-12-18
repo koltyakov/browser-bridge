@@ -50,6 +50,7 @@ Setup filesystem work is serialized separately from daemon routing and admitted 
 | `make coverage-go-check` | Check Go runtime and protocol unit-coverage baselines |
 | `make check` | Version/protocol checks, lint, typechecking, Go formatting/vet, tests, and coverage thresholds |
 | `make generate-protocol` | Regenerate shared wire types, schemas, catalog, and skills |
+| `make generate-tokenizer` | Download the pinned OpenAI `o200k_base` vocabulary, verify its SHA-256 and rebuild `internal/tokenizer/o200k_base.gz` |
 | `make sync-version` | Synchronize npm metadata from the manifest or release tag |
 | `make package-extension` | Release extension ZIP without source maps |
 | `make package-native TARGET=linux-amd64` | Size-checked native release for one platform |
@@ -60,6 +61,11 @@ Setup filesystem work is serialized separately from daemon routing and admitted 
 Windows ARM64 runs the Go tests without `-race`, which Go does not support on that target. Other supported platforms retain race detection.
 
 Targets run serially even with `make -j`: tests and packaging share output directories. Release checks build all native assets after tests and before npm packing.
+
+The Go tokenizer loads the checked-in vocabulary on first use and runs offline.
+It treats special-token spellings as ordinary text. To bound the work on long
+unbroken input, it splits pieces at UTF-8 boundaries every 512 bytes or less.
+This can change the estimate for long runs of text.
 
 `make lint-go` runs golangci-lint through `go run` at the version pinned in `Makefile`. No separate installation is required. CI and release validation run it through `make lint`.
 

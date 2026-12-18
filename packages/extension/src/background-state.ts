@@ -13,6 +13,8 @@ import {
   normalizeRuntimeErrorMessage,
 } from './background-helpers.js';
 import { DEFAULT_ACCESS_SETTINGS } from './access-settings.js';
+import { transportTokens } from '../../../protocol/src/payload-cost.js';
+import { canReportEstimates, normalizeTokenEstimate } from './activity-estimates.js';
 
 export type BridgeRequest = import('../../../protocol/src/types.js').BridgeRequest;
 export type BridgeResponse = import('../../../protocol/src/types.js').BridgeResponse;
@@ -50,8 +52,10 @@ export type ActionLogEntry = {
   ok: boolean;
   summary: string;
   responseBytes: number;
+  /** Transport units only, including inline bytes. */
   approxTokens: number;
-  imageApproxTokens: number;
+  estimatedTextTokens?: number;
+  estimatedImageTokens?: number;
   costClass: 'cheap' | 'moderate' | 'heavy' | 'extreme';
   imageBytes: number;
   summaryBytes: number;
@@ -273,6 +277,7 @@ export function normalizeActionLogEntry(entry: unknown): ActionLogEntry | null {
   }
   const source = normalizeActionLogSource(candidate.source);
   const caller = source ? normalizeBridgeCaller(candidate.caller) : undefined;
+  const responseBytes = Number(candidate.responseBytes) || 0;
 
   return {
     id: candidate.id,
@@ -294,9 +299,11 @@ export function normalizeActionLogEntry(entry: unknown): ActionLogEntry | null {
     url: typeof candidate.url === 'string' ? sanitizeIncidentalUrl(candidate.url) : '',
     ok: candidate.ok === true,
     summary: typeof candidate.summary === 'string' ? sanitizeIncidentalText(candidate.summary) : '',
-    responseBytes: Number(candidate.responseBytes) || 0,
-    approxTokens: Number(candidate.approxTokens) || 0,
-    imageApproxTokens: Number(candidate.imageApproxTokens) || 0,
+    responseBytes,
+    approxTokens: transportTokens(responseBytes),
+    ...(canReportEstimates(candidate.method) && !candidate.sensitiveAccess
+      ? normalizeTokenEstimate(candidate)
+      : null),
     costClass:
       candidate.costClass === 'moderate' ||
       candidate.costClass === 'heavy' ||

@@ -54,6 +54,13 @@ func runFileCLI(ctx context.Context, c config, args []string) (runErr error) {
 	command := args[0]
 	var cl *client
 	var actionResponse object
+	var report tokenDelivery
+	ctx = report.track(ctx)
+	defer func() {
+		if cl != nil {
+			cl.close()
+		}
+	}()
 	defer func() {
 		var bridge cliBridgeError
 		if !errors.As(runErr, &bridge) {
@@ -65,7 +72,7 @@ func runFileCLI(ctx context.Context, c config, args []string) (runErr error) {
 			if command == "upload" || command == "paste-image" {
 				hint = method
 			}
-			runErr = printCLIResponse(bridge.response, false, hint)
+			runErr = printCLIResponseWithEstimate(bridge.response, false, hint, &report)
 		} else if command == "record" || command == "replay" || command == "upload" || command == "paste-image" || method == "artifact.read" {
 			runErr = errors.New(bridge.Error())
 		}
@@ -77,6 +84,14 @@ func runFileCLI(ctx context.Context, c config, args []string) (runErr error) {
 			if err != nil {
 				return nil, err
 			}
+		}
+		// Only the action that produces the printed result owns the estimate.
+		// Artifact chunks, cleanup and selector lookups are internal transfers.
+		switch method {
+		case "input.set_files", "input.paste_image", "download.resource", "screenshot.capture_element", "network.export_har",
+			"session.start", "session.stop", "session.export":
+		default:
+			ctx = withoutDelivery(ctx)
 		}
 		response, err := requestCLIResponse(ctx, cl, route, method, params)
 		if err != nil {
@@ -96,11 +111,6 @@ func runFileCLI(ctx context.Context, c config, args []string) (runErr error) {
 		}
 		return response.object("result"), nil
 	}
-	defer func() {
-		if cl != nil {
-			cl.close()
-		}
-	}()
 	switch command {
 	case "upload", "paste-image":
 		if route.number("tab_id") == 0 {
@@ -121,7 +131,7 @@ func runFileCLI(ctx context.Context, c config, args []string) (runErr error) {
 		if err != nil {
 			return err
 		}
-		return printCLIResponse(actionResponse, false, action)
+		return printCLIResponseWithEstimate(actionResponse, false, action, &report)
 	case "download":
 		if route.number("tab_id") == 0 || len(rest) != 2 {
 			return errors.New("usage: bbx download --tab <id> <url> <outPath>")
@@ -137,7 +147,7 @@ func runFileCLI(ctx context.Context, c config, args []string) (runErr error) {
 		if err = writeCLIFile(rest[1], data); err != nil {
 			return err
 		}
-		return printJSON(object{"ok": value(true), "path": value(rest[1]), "byteLength": value(len(data))})
+		return printFileSummary(ctx, object{"ok": value(true), "path": value(rest[1]), "byteLength": value(len(data))})
 	case "screenshot":
 		return screenshotCLI(ctx, call, rest)
 	case "har":
@@ -159,7 +169,7 @@ func runFileCLI(ctx context.Context, c config, args []string) (runErr error) {
 			return err
 		}
 		result["ok"] = value(true)
-		return printJSON(result)
+		return printFileSummary(ctx, result)
 	case "replay":
 		if len(rest) != 2 {
 			return errors.New("usage: bbx replay <journalId|recording-file> <out.html|out.json|out.mp4>")
@@ -173,6 +183,16 @@ func runFileCLI(ctx context.Context, c config, args []string) (runErr error) {
 	}
 	return errors.New("unknown file command")
 }
+
+func printFileSummary(ctx context.Context, summary object) error {
+	report := deliveryFrom(ctx)
+	if report == nil || report.client == nil {
+		return printJSON(summary)
+	}
+	out := estimatedCLIWriter{out: os.Stdout, report: report}
+	return writeCLIJSONOutput(out, value(summary), true, cliTTY(os.Stdout))
+}
+
 func cleanupCLICall(call cliInvoker, method string, params object) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -426,7 +446,7 @@ func screenshotCLI(ctx context.Context, call cliInvoker, args []string) error {
 			evidence[key] = v
 		}
 	}
-	return printJSON(object{"ok": value(true), "summary": value("Screenshot saved to " + output + "."), "evidence": value(evidence)})
+	return printFileSummary(ctx, object{"ok": value(true), "summary": value("Screenshot saved to " + output + "."), "evidence": value(evidence)})
 }
 func harCLI(ctx context.Context, call cliInvoker, args []string) error {
 	p, rest, err := parseCaptureFlags(args, map[string]string{"--limit": "limit", "--url-pattern": "urlPattern", "--delivery": "delivery"})
@@ -475,7 +495,7 @@ func harCLI(ctx context.Context, call cliInvoker, args []string) error {
 	if err = writeCLIFile(output, data); err != nil {
 		return err
 	}
-	return printJSON(object{"ok": value(true), "summary": value("HAR saved to " + output + "."), "evidence": value(object{"savedTo": value(output), "delivery": r["delivery"]})})
+	return printFileSummary(ctx, object{"ok": value(true), "summary": value("HAR saved to " + output + "."), "evidence": value(object{"savedTo": value(output), "delivery": r["delivery"]})})
 }
 func validateCLIHAR(data []byte) error {
 	if !utf8.Valid(data) {

@@ -191,7 +191,8 @@ func run(ctx context.Context, args []string) error {
 	defer cl.close()
 	ctx, cancel := context.WithTimeout(ctx, cliRequestTimeout())
 	defer cancel()
-	response, err := cl.request(ctx, request)
+	var report tokenDelivery
+	response, err := cl.request(report.track(ctx), request)
 	if err != nil {
 		return err
 	}
@@ -199,7 +200,7 @@ func run(ctx context.Context, args []string) error {
 	if !raw {
 		method = cliShortcutPrintMethod(args[0])
 	}
-	return printCLIResponse(response, raw, method)
+	return printCLIResponseWithEstimate(response, raw, method, &report)
 }
 
 // A forwarded process owns its output and exit status.
@@ -409,6 +410,7 @@ func runBatch(ctx context.Context, c config, request object) error {
 		}
 	}
 	results := make([]object, len(calls))
+	reports := make([]tokenDelivery, len(calls))
 	jobs := make(chan int)
 	concurrency := min(protocol.MaxBatchConcurrency, len(calls))
 	done := make(chan struct{}, concurrency)
@@ -418,7 +420,7 @@ func runBatch(ctx context.Context, c config, request object) error {
 			for i := range jobs {
 				call := calls[i]
 				if call.text("method") == "protocol.describe" {
-					results[i] = mcpBatchDescribe(call.object("params"))
+					results[i] = mcpBatchDescribe(call.object("params"), true)
 					continue
 				}
 				meta := object{"source": value("cli")}
@@ -433,13 +435,9 @@ func runBatch(ctx context.Context, c config, request object) error {
 				}
 				started := time.Now()
 				callCtx, cancel := context.WithTimeout(ctx, cliRequestTimeout())
-				response, err := cl.request(callCtx, newRequest(call.text("method"), call.object("params"), meta, tab))
+				response, err := cl.request(reports[i].track(callCtx), newRequest(call.text("method"), call.object("params"), meta, tab))
 				cancel()
-				results[i] = cliBatchResult(call.text("method"), tab, response, err, time.Since(started).Milliseconds(), time.Now().UnixMilli())
-				if request.boolean("evidenceOnly") && results[i]["response"] != nil {
-					delete(results[i], "response")
-					results[i]["responseOmitted"] = value(true)
-				}
+				results[i] = cliBatchResult(call.text("method"), tab, response, err, time.Since(started).Milliseconds(), time.Now().UnixMilli(), request.boolean("evidenceOnly"))
 			}
 		}()
 	}
@@ -453,10 +451,13 @@ func runBatch(ctx context.Context, c config, request object) error {
 	if err := writeCLIJSONOutput(os.Stdout, value(results), true, cliTTY(os.Stdout)); err != nil {
 		return err
 	}
-	for _, r := range results {
-		if !r.boolean("ok") {
-			return cliPrintedError{}
-		}
+	failed := false
+	for i, r := range results {
+		reports[i].send(int(r.number("approxTokens")), 0)
+		failed = failed || !r.boolean("ok")
+	}
+	if failed {
+		return cliPrintedError{}
 	}
 	return nil
 }
@@ -508,8 +509,12 @@ func readCLIInput(s string) ([]byte, error) {
 	}
 	return []byte(strings.TrimSpace(string(b))), e
 }
-func printCLIResponse(response object, raw bool, method string) error {
-	return writeCLIResponse(response, raw, method, time.Now().UnixMilli(), os.Stdout, os.Stderr, cliTTY(os.Stdout), cliTTY(os.Stderr))
+func printCLIResponseWithEstimate(response object, raw bool, method string, report *tokenDelivery) error {
+	var out io.Writer = os.Stdout
+	if report != nil && report.client != nil {
+		out = estimatedCLIWriter{os.Stdout, report, method, raw}
+	}
+	return writeCLIResponse(response, raw, method, time.Now().UnixMilli(), out, os.Stderr, cliTTY(os.Stdout), cliTTY(os.Stderr))
 }
 func writeCLIResponse(response object, raw bool, method string, now int64, out, stderr io.Writer, pretty, color bool) error {
 	if raw {

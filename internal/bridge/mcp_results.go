@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/koltyakov/browser-bridge/internal/protocol"
+	"github.com/koltyakov/browser-bridge/internal/tokenizer"
 )
 
 func mcpCost(tokens int) string {
@@ -35,26 +36,36 @@ func mcpDataResult(response object, method string) object {
 	if kept := cliNotableMeta(meta, meta.text("tab_routing") != "explicit"); len(kept) > 0 {
 		out["meta"] = value(kept)
 	}
-	return mcpResult("Read "+method+"; see structuredContent.data.", out, false)
+	return mcpMethodResult(method, "Read "+method+"; see structuredContent.data.", out, false)
 }
 
 func mcpResult(summary string, structured object, isError bool, images ...object) object {
+	return mcpMethodResult("", summary, structured, isError, images...)
+}
+
+func mcpMethodResult(method, summary string, structured object, isError bool, images ...object) object {
 	content := []object{{"type": value("text"), "text": value(summary)}}
 	content = append(content, images...)
-	contentJSON := value(content)
-	// Count the two canonical values separately. Serializing and decoding the
-	// complete envelope just to count bytes repeats work over large evidence.
-	size := len(`{"content":,"structuredContent":}`) + len(cliJSON(contentJSON, false)) + len(cliJSON(value(structured), false))
-	result := object{"content": contentJSON}
+	result := object{"content": value(content)}
 	if isError {
 		result["isError"] = value(true)
-		size += len(`,"isError":true`)
 	}
-	tokens := (size + 3) / 4
-	structured = mcpClone(structured)
-	// Report delivered size only when it is large enough to plan around.
-	if tokens > mcpMetaTokenFloor {
-		structured["deliveredTokens"], structured["deliveredCostClass"] = value(tokens), value(mcpCost(tokens))
+	if !privateEstimate(method) {
+		// Every token consumes at least one byte. Small responses can skip the
+		// tokenizer unless Activity requests their counts after delivery.
+		data := mcpTextJSON(content, structured, isError)
+		structured = mcpClone(structured)
+		if len(data) > mcpMetaTokenFloor {
+			if tokens := tokenizer.Count(string(data)); tokens > mcpMetaTokenFloor {
+				structured["deliveredTokens"], structured["deliveredCostClass"] = value(tokens), value(mcpCost(tokens))
+				structured["tokenEstimate"] = value("o200k_base")
+			}
+		}
+		if len(images) > 0 {
+			if estimate := screenshotTokens(structured); estimate > 0 {
+				structured["estimatedImageTokens"] = value(estimate)
+			}
+		}
 	}
 	result["structuredContent"] = value(structured)
 	return result
@@ -237,7 +248,7 @@ func mcpResponse(response object, method string, params object) object {
 		case method == "network.export_har":
 			return mcpHAR(response)
 		case method == "session.journal_read":
-			return mcpResult("Read exact journal bytes; page until nextOffset is null.", object{"ok": value(true), "evidence": response["result"]}, false)
+			return mcpResult("Read exact journal bytes; page until nextOffset is null.", object{"ok": value(true), "method": value(method), "evidence": response["result"]}, false)
 		}
 	}
 	structured := mcpPruneMeta(mcpStructuredResponse(response, method, params))
@@ -245,7 +256,7 @@ func mcpResponse(response object, method string, params object) object {
 	if err := structured.object("error"); err != nil {
 		summary += mcpErrorDetailsText(err["details"])
 	}
-	return mcpResult(summary, structured, !structured.boolean("ok"))
+	return mcpMethodResult(method, summary, structured, !structured.boolean("ok"))
 }
 
 // mcpMetaTokenFloor is the result size below which per-call size and timing

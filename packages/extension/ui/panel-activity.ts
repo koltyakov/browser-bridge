@@ -7,6 +7,7 @@ import {
 } from '../src/sidepanel-helpers.js';
 import { icon, pageAddress } from './panel-controls.js';
 import { pingCount } from '../src/sidepanel-runtime.js';
+import { canReportEstimates } from '../src/activity-estimates.js';
 const ACTIVITY_HISTOGRAM_WINDOW_MS = 10 * 60 * 1000;
 const ACTIVITY_HISTOGRAM_BUCKET_MS = 30 * 1000;
 const ACTIVITY_HISTOGRAM_BARS = Math.floor(
@@ -14,6 +15,8 @@ const ACTIVITY_HISTOGRAM_BARS = Math.floor(
 );
 const ACTIVITY_HISTOGRAM_TICK_MS = 5 * 1000;
 const ROW_ENTRY_MS = 240;
+const ESTIMATE_HINT =
+  'Estimated result text tokens using o200k_base. Image estimates use 32 × 32 pixel patches, capped at 1,536 per image. Provider usage varies.';
 const HISTOGRAM_METHOD_FAMILIES = [
   'dom',
   'page',
@@ -119,26 +122,21 @@ function renderActionLogEntry(
 
   if (badges.childElementCount) title.append(badges);
 
-  const transportTokens = totalTransportTokens(group);
-  if (transportTokens > 0 || entry.imageBytes > 0) {
+  const textTokens = totalTextTokens(group);
+  const imageTokens = totalImageTokens(group);
+  const parts: string[] = [];
+  if (textTokens)
+    parts.push(`≈${textTokens.toLocaleString()} ${imageTokens ? 'text' : 'text tok'}`);
+  if (imageTokens) parts.push(`≈${imageTokens.toLocaleString()} image`);
+  if (entry.nodeCount != null) parts.push(`${entry.nodeCount}n`);
+  if (entry.imageBytes > 0) parts.push(`${formatByteCount(entry.imageBytes)} img`);
+  if (entry.debuggerBacked) parts.push('cdp');
+  if (parts.length) {
     const tokenLine = document.createElement('span');
     tokenLine.className = 'muted activity-tokens';
-
-    const parts: string[] = [];
-    if (transportTokens > 0) {
-      parts.push(`\u2248${transportTokens.toLocaleString()} tok`);
-    }
-    if (entry.nodeCount != null) {
-      parts.push(`${entry.nodeCount}n`);
-    }
-    if (entry.imageBytes > 0) {
-      parts.push(`${formatByteCount(entry.imageBytes)} img`);
-    }
-    if (entry.debuggerBacked) {
-      parts.push('cdp');
-    }
+    if (textTokens || imageTokens) tokenLine.title = ESTIMATE_HINT;
     tokenLine.textContent = parts.join(' \u00b7 ');
-    tokenLine.dataset.costClass = getActivityTokenCostClass(transportTokens);
+    tokenLine.dataset.costClass = getActivityTokenCostClass(textTokens);
     footer.append(tokenLine);
   }
 
@@ -156,7 +154,7 @@ function renderActionLogEntry(
   body.className = 'call-body';
   body.append(header, footer);
   button.append(symbol, body, icon('down'));
-  const info = details(entry, group, transportTokens);
+  const info = details(entry, group, textTokens, imageTokens);
   info.id = `activity-detail-${index}`;
   button.setAttribute('aria-controls', info.id);
   container.append(button, info);
@@ -192,7 +190,19 @@ function createActivityBadge(label: string, className: string): HTMLElement {
   return badge;
 }
 
-function renderActivitySummary(activitySummaryTokens: HTMLElement, totalTokens: number): void {
+function renderActivitySummary(
+  activitySummaryTokens: HTMLElement,
+  coverage: HTMLElement,
+  entries: ActionLogEntry[]
+): void {
+  const totalTokens = totalTextTokens(entries);
+  const images = totalImageTokens(entries);
+  const eligible = entries.filter(
+    (item) => item.source && !item.sensitiveAccess && canReportEstimates(item.method)
+  );
+  const reported = eligible.filter((item) => item.estimatedTextTokens !== undefined).length;
+  coverage.hidden = reported === eligible.length;
+  coverage.textContent = `Text estimates available for ${reported} of ${eligible.length} eligible calls`;
   if (totalTokens <= 0) {
     activitySummaryTokens.hidden = true;
     activitySummaryTokens.textContent = '';
@@ -201,7 +211,10 @@ function renderActivitySummary(activitySummaryTokens: HTMLElement, totalTokens: 
   }
 
   activitySummaryTokens.hidden = false;
-  activitySummaryTokens.textContent = `≈${formatCompactCount(totalTokens)} tok`;
+  activitySummaryTokens.title = ESTIMATE_HINT;
+  activitySummaryTokens.textContent = images
+    ? `≈${formatCompactCount(totalTokens)} text · ≈${formatCompactCount(images)} image`
+    : `≈${formatCompactCount(totalTokens)} text tok`;
   activitySummaryTokens.dataset.costClass =
     totalTokens >= 100_000 ? 'extreme' : totalTokens >= 50_000 ? 'moderate' : 'cheap';
 }
@@ -219,13 +232,17 @@ function formatByteCount(value: number): string {
   return `${Math.round((value / (1024 * 1024)) * 10) / 10} MB`;
 }
 
-function getEntryTransportTokens(entry: ActionLogEntry): number {
-  const tokens = entry.approxTokens + entry.imageApproxTokens;
+function getEntryTextTokens(entry: ActionLogEntry): number {
+  const tokens = entry.estimatedTextTokens ?? 0;
   return Number.isFinite(tokens) ? Math.max(0, tokens) : 0;
 }
 
-function totalTransportTokens(entries: ActionLogEntry[]): number {
-  return entries.reduce((total, item) => total + getEntryTransportTokens(item), 0);
+function totalTextTokens(entries: ActionLogEntry[]): number {
+  return entries.reduce((total, item) => total + getEntryTextTokens(item), 0);
+}
+
+function totalImageTokens(entries: ActionLogEntry[]): number {
+  return entries.reduce((sum, item) => sum + (item.estimatedImageTokens ?? 0), 0);
 }
 
 /** Snap the histogram window to the active bucket boundary so bars only shift
@@ -264,8 +281,8 @@ function buildActivityHistogram(entries: ActionLogEntry[]): ActivityHistogramMod
     buckets.map((_, index) => [index, new Map()])
   );
   for (const entry of entries) {
-    const transportTokens = getEntryTransportTokens(entry);
-    if (!transportTokens) {
+    const textTokens = getEntryTextTokens(entry);
+    if (!textTokens) {
       continue;
     }
     if (!Number.isFinite(entry.at) || entry.at < startAt || entry.at > endAt) {
@@ -275,8 +292,8 @@ function buildActivityHistogram(entries: ActionLogEntry[]): ActivityHistogramMod
     const offset = bucketIndex(entry, startAt);
     const family = getHistogramMethodFamily(entry.method);
     const familyTotals = bucketFamilies.get(offset) as Map<string, number>;
-    familyTotals.set(family, (familyTotals.get(family) ?? 0) + transportTokens);
-    buckets[offset].totalTokens += transportTokens;
+    familyTotals.set(family, (familyTotals.get(family) ?? 0) + textTokens);
+    buckets[offset].totalTokens += textTokens;
   }
 
   for (let index = 0; index < buckets.length; index += 1) {
@@ -351,10 +368,10 @@ function createHistogramBar(
   const tooltipParts = bucket.segments.map(
     (segment) => `${segment.family}: ${segment.tokens.toLocaleString()} tok`
   );
-  bar.title = `${new Date(bucket.bucketStart).toLocaleTimeString()} · ${bucket.totalTokens.toLocaleString()} tok\n${tooltipParts.join('\n')}`;
+  bar.title = `${new Date(bucket.bucketStart).toLocaleTimeString()} · ≈${bucket.totalTokens.toLocaleString()} text tokens\n${tooltipParts.join('\n')}`;
   bar.setAttribute(
     'aria-label',
-    `${new Date(bucket.bucketStart).toLocaleTimeString()}, approximately ${bucket.totalTokens.toLocaleString()} tokens`
+    `${new Date(bucket.bucketStart).toLocaleTimeString()}, ${bucket.totalTokens.toLocaleString()} estimated text tokens`
   );
   bar.append(
     ...bucket.segments.map((segment) => createHistogramSegment(segment, bucket.totalTokens))
@@ -408,12 +425,7 @@ function getHistogramMethodFamily(method: string): string {
 
 function countRecentExpensiveRepeats(entries: ActionLogEntry[], index: number): number {
   const current = entries[index];
-  const currentCostClass =
-    current?.summaryTokens > 0 ? current.summaryCostClass : current?.costClass;
-  if (
-    !current ||
-    (!current.debuggerBacked && currentCostClass !== 'heavy' && currentCostClass !== 'extreme')
-  ) {
+  if (!current || (!current.debuggerBacked && getEntryTextTokens(current) <= 1000)) {
     return 0;
   }
 
@@ -423,13 +435,7 @@ function countRecentExpensiveRepeats(entries: ActionLogEntry[], index: number): 
     if (!candidate || candidate.method !== current.method) {
       break;
     }
-    const candidateCostClass =
-      candidate.summaryTokens > 0 ? candidate.summaryCostClass : candidate.costClass;
-    if (
-      candidate.debuggerBacked ||
-      candidateCostClass === 'heavy' ||
-      candidateCostClass === 'extreme'
-    ) {
+    if (candidate.debuggerBacked || getEntryTextTokens(candidate) > 1000) {
       count += 1;
     }
   }
@@ -455,7 +461,12 @@ const sources = {
   response_body: 'Response body',
   indexeddb: 'IndexedDB record',
 };
-function details(row: ActionLogEntry, group: ActionLogEntry[], transportTokens: number) {
+function details(
+  row: ActionLogEntry,
+  group: ActionLogEntry[],
+  textTokens: number,
+  imageTokens: number
+) {
   const callers = new Set<string>();
   for (const item of group) {
     const caller = getActivityCaller(item.caller);
@@ -464,6 +475,7 @@ function details(row: ActionLogEntry, group: ActionLogEntry[], transportTokens: 
     callers.add([name, getActivitySourceTag(item.source, item.mcpEra)].filter(Boolean).join(' · '));
   }
   const bytes = group.reduce((sum, item) => sum + item.responseBytes, 0);
+  const transport = group.reduce((sum, item) => sum + item.approxTokens, 0);
   const block = document.createElement('div');
   block.className = 'inspect';
   block.hidden = true;
@@ -475,9 +487,12 @@ function details(row: ActionLogEntry, group: ActionLogEntry[], transportTokens: 
     [
       'Image',
       'screenshot',
-      row.imageBytes
-        ? `${row.imageBytes.toLocaleString()} bytes · ≈${row.imageApproxTokens} tok`
-        : '',
+      [
+        row.imageBytes ? `${row.imageBytes.toLocaleString()} bytes` : '',
+        imageTokens ? `≈${imageTokens.toLocaleString()} image tokens` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
     ],
     [
       'Read',
@@ -485,7 +500,22 @@ function details(row: ActionLogEntry, group: ActionLogEntry[], transportTokens: 
       row.sensitiveAccess ? `${sources[row.sensitiveAccess.source]} · value omitted` : '',
     ],
     ['Hint', 'help', row.continuationHint],
-    ['Size', 'size', `${bytes.toLocaleString()} bytes`],
+    [
+      'Text',
+      'usage',
+      textTokens
+        ? `≈${textTokens.toLocaleString()} text tokens (o200k_base)`
+        : canReportEstimates(row.method)
+          ? 'Text estimate unavailable'
+          : 'Excluded for privacy',
+    ],
+    [
+      'Size',
+      'size',
+      bytes
+        ? `Transport: ${bytes.toLocaleString()} bytes · ≈${transport.toLocaleString()} budget units`
+        : 'Size unavailable',
+    ],
   ] as const) {
     if (!value) continue;
     const term = document.createElement('dt'),
@@ -497,14 +527,18 @@ function details(row: ActionLogEntry, group: ActionLogEntry[], transportTokens: 
     term.append(icon(glyph), caption);
     if (name === 'Page') text.append(pageAddress(value));
     else text.textContent = value;
-    if (name === 'Size') text.append(copySummaryButton(row, transportTokens));
+    if (name === 'Size') text.append(copySummaryButton(row, textTokens, imageTokens));
     fields.append(term, text);
   }
   block.append(fields);
   return block;
 }
 
-function copySummaryButton(row: ActionLogEntry, transportTokens: number): HTMLButtonElement {
+function copySummaryButton(
+  row: ActionLogEntry,
+  textTokens: number,
+  imageTokens: number
+): HTMLButtonElement {
   const copy = document.createElement('button');
   copy.className = 'copy-summary';
   copy.type = 'button';
@@ -514,9 +548,9 @@ function copySummaryButton(row: ActionLogEntry, transportTokens: number): HTMLBu
   copy.append(icon('copy'), label);
   copy.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(
-        `${row.method}: ${row.summary} (${transportTokens} estimated tokens)`
-      );
+      const text = textTokens ? `${textTokens} estimated text tokens` : 'text estimate unavailable';
+      const image = imageTokens ? `, ${imageTokens} estimated image tokens` : '';
+      await navigator.clipboard.writeText(`${row.method}: ${row.summary} (${text}${image})`);
       label.textContent = 'Copied';
     } catch {
       label.textContent = 'Copy unavailable';
@@ -538,6 +572,7 @@ export function createPanelActivity(
   const bars = document.getElementById('activity-histogram-bars')!;
   const range = document.getElementById('activity-histogram-range')!;
   const total = document.getElementById('activity-summary-tokens')!;
+  const coverage = document.getElementById('activity-estimate-coverage')!;
   const clear = document.querySelector<HTMLButtonElement>('#activity-clear')!;
   const bins = document.querySelector<HTMLInputElement>('#interval')!;
   const filters = document.querySelector<HTMLElement>('.filters')!;
@@ -833,7 +868,7 @@ export function createPanelActivity(
     }
     entries = state.actionLog;
     for (const id of expanded) if (!entries.some((row) => row.id === id)) expanded.delete(id);
-    renderActivitySummary(total, totalTransportTokens(entries));
+    renderActivitySummary(total, coverage, entries);
     updateChart();
     const added = changed
       ? 0

@@ -33,7 +33,7 @@ endif
 .PHONY: help tidy deps deps-update clean build build-extension build-native lint lint-js lint-go typecheck format format-js \
 	format-go check-go-format format-check test test-js test-runtime test-go test-native \
 	vet-go coverage coverage-review coverage-check coverage-go coverage-go-check generate-protocol check-protocol \
-	generate-readability check-readability \
+	generate-readability check-readability generate-tokenizer \
 	check-release-version check check-extension-zip package-extension package-native \
 	package-native-all check-macos-signing sign-macos submit-macos package-npm pack pack-dry-run release-check prepublish-check \
 	publish-native publish-release publish-npm fixture-browser fixture-interaction bench-interaction bench-comparative bench-perform-choices bench-iframe-wait bench-snapshots \
@@ -169,6 +169,9 @@ check-protocol: ## Check that generated protocol files are current
 
 generate-readability: ## Reproduce the audited document-only Readability subset
 	"$(NODE)" scripts/vendor-readability.mjs
+
+generate-tokenizer: ## Rebuild the offline tokenizer vocabulary from the pinned upstream data
+	"$(NODE)" scripts/vendor-tokenizer.mjs
 
 check-readability: ## Verify the pinned Readability sources and transformations
 	"$(NODE)" scripts/vendor-readability.mjs --check

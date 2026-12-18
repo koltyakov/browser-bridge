@@ -142,6 +142,7 @@ test('native identity waits for Brave and uses brand hints before falling back t
       windowAccessUpdates: true,
       windowActions: true,
       mutationScheduling: true,
+      tokenEstimates: true,
     });
     for (const [brand, expected] of [
       ['Microsoft Edge', 'edge'],

@@ -56,6 +56,13 @@ Every page evaluation is therefore labeled as Sensitive access in Recent
 Activity, and its returned value and derived size are excluded from persisted
 activity diagnostics.
 
+The CLI and MCP server estimate result sizes locally with an embedded
+tokenizer. For eligible calls they send the originating extension a temporary
+request ID and numeric text and image estimates. Activity stores the estimates
+with the existing entry and discards the ID. This feedback excludes sensitive
+reads, page evaluation, WebMCP and dialog operations. Dialog size diagnostics
+use only redacted status fields.
+
 ## How Browser Bridge uses data
 
 Browser Bridge uses this data only to provide its user-facing purpose: letting you inspect, test, and patch the currently enabled browser window from a connected developer tool or agent.

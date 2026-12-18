@@ -16,12 +16,14 @@ func cliShortcutPrintMethod(command string) string {
 	return ""
 }
 func cliInvalidBatchItem(method, message string) object {
-	return object{"method": value(method), "tabId": cliNull, "ok": value(false), "summary": value("INVALID_REQUEST: " + message), "evidence": cliNull, "durationMs": value(0), "approxTokens": value(0), "error": value(object{"code": value("INVALID_REQUEST"), "message": value(message)})}
+	item := object{"method": value(method), "tabId": cliNull, "ok": value(false), "summary": value("INVALID_REQUEST: " + message), "evidence": cliNull, "durationMs": value(0), "error": value(object{"code": value("INVALID_REQUEST"), "message": value(message)})}
+	estimateBatchItem(item, true)
+	return item
 }
 
 // cliCompactBatchItem drops item fields that repeat other fields: the raw
-// response when evidence already equals it, size and cost triples that
-// approxTokens summarizes, unscheduled timing that durationMs covers, null
+// response when evidence already equals it, transport size and cost triples,
+// unscheduled timing that durationMs covers, null
 // errors, and meta that restates cost, routing, or the current protocol. The
 // response stays whenever evidence is a bounded view of it.
 func cliCompactBatchItem(item object) {
@@ -138,7 +140,7 @@ func prepareCLIBatch(raw json.RawMessage, preset string) ([]object, []object, er
 	}
 	return calls, nil, nil
 }
-func cliBatchResult(method string, tab int64, response object, err error, duration, now int64) object {
+func cliBatchResult(method string, tab int64, response object, err error, duration, now int64, evidenceOnly bool) object {
 	if err != nil {
 		response = object{"id": value("batch_error"), "ok": value(false), "result": cliNull, "error": value(object{"code": value("INTERNAL_ERROR"), "message": value(err.Error()), "details": cliNull}), "meta": value(object{"protocol_version": value(protocolVersion())})}
 	}
@@ -149,10 +151,6 @@ func cliBatchResult(method string, tab int64, response object, err error, durati
 		out["tabId"] = value(tab)
 	}
 	out["durationMs"] = value(duration)
-	out["approxTokens"] = out["transportTokens"]
-	if err != nil {
-		out["approxTokens"] = value(0)
-	}
 	if meta, ok := response["meta"]; ok {
 		out["meta"] = meta
 	}
@@ -162,5 +160,10 @@ func cliBatchResult(method string, tab int64, response object, err error, durati
 		out["error"] = response["error"]
 	}
 	cliCompactBatchItem(out)
+	if evidenceOnly && out["response"] != nil {
+		delete(out, "response")
+		out["responseOmitted"] = value(true)
+	}
+	estimateBatchItem(out, true)
 	return out
 }

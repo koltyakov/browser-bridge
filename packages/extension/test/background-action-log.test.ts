@@ -60,6 +60,104 @@ function deferred() {
   return { promise, resolve };
 }
 
+test('Activity joins delivered counts before or after persistence and rounds transport once', async () => {
+  const { controller, state, startWorker, storage } = createHistoryHarness();
+  const feedback = {
+    type: 'host.estimate',
+    estimatedTextTokens: 45,
+    estimatedImageTokens: 1,
+    extra: 'never-persist',
+  };
+  for (const early of [true, false]) {
+    const request = createRequest({
+      id: `routed-${early}`,
+      method: 'screenshot.capture_region',
+      tabId: 7,
+      meta: { source: 'mcp' },
+    });
+    controller.trackEstimate(request);
+    const response = enrichBridgeResponse(
+      request,
+      createSuccess(request.id, {
+        rect: { width: 10, height: 10, scale: 2 },
+        image: 'data:image/png;base64,AAAA',
+      })
+    );
+    const report = { ...feedback, requestId: request.id };
+    controller.handleEstimate({ ...report, estimatedTextTokens: -1 });
+    controller.handleEstimate({ ...report, estimatedImageTokens: 0.5 });
+    if (early) controller.handleEstimate(report);
+    await controller.logBridgeAction(request, response, null);
+    const row = state.actionLog.at(-1)!;
+    assert.equal(row.approxTokens, 20);
+    assert.equal(row.approxTokens, response.meta?.transport_approx_tokens);
+    assert.equal(response.meta?.image_approx_tokens, undefined);
+    if (!early) {
+      assert.equal(row.estimatedTextTokens, undefined);
+      controller.handleEstimate(report);
+    }
+    controller.handleEstimate({ ...report, estimatedTextTokens: 999 });
+    // Wait through any queued estimate write.
+    await controller.clearActionLogForTab(8);
+    assert.equal(row.estimatedTextTokens, 45);
+    assert.equal(row.estimatedImageTokens, 1);
+  }
+  assert.doesNotMatch(JSON.stringify(storage.snapshot()), /routed-|never-persist/);
+  const restarted = startWorker();
+  await restarted.controller.restoreActionLog();
+  assert.equal(restarted.state.actionLog[0].estimatedTextTokens, 45);
+  assert.equal(restarted.state.actionLog[0].estimatedImageTokens, 1);
+});
+
+test('Activity drops private, disconnected, expired and cleared estimate updates', async (t) => {
+  const { controller, state, storage } = createHistoryHarness();
+  const report = (requestId: string) =>
+    controller.handleEstimate({
+      type: 'host.estimate',
+      requestId,
+      estimatedTextTokens: 12345,
+      estimatedImageTokens: 54321,
+    });
+  for (const method of [
+    'page.evaluate',
+    'sensitive.read',
+    'webmcp.list_tools',
+    'page.handle_dialog',
+    'dom.query',
+  ] as const) {
+    const params =
+      method === 'sensitive.read'
+        ? { source: 'local_storage', key: 'key' }
+        : method === 'page.handle_dialog'
+          ? { action: 'inspect' }
+          : {};
+    const request = createRequest({ id: method, method, tabId: 7, params });
+    controller.trackEstimate(request);
+    if (method === 'dom.query') controller.disconnectEstimates();
+    report(method);
+    await controller.logBridgeAction(request, createSuccess(method, {}), null);
+    report(method);
+  }
+  const request = createRequest({ id: 'cleared', method: 'page.get_text', tabId: 8 });
+  controller.trackEstimate(request);
+  await controller.logBridgeAction(request, createSuccess('cleared', {}), null);
+  await controller.clearActionLogForTab(8);
+  report('cleared');
+  await controller.clearActionLogForTab(8);
+  const expired = createRequest({ id: 'expired', method: 'page.get_text', tabId: 7 });
+  controller.trackEstimate(expired);
+  await controller.logBridgeAction(expired, createSuccess('expired', {}), null);
+  const future = Date.now() + 601_000;
+  t.mock.method(Date, 'now', () => future);
+  report('expired');
+  await controller.clearActionLogForTab(8);
+  assert.equal(state.actionLog.length, 6);
+  assert.doesNotMatch(
+    JSON.stringify(storage.snapshot()),
+    /estimatedTextTokens|estimatedImageTokens/
+  );
+});
+
 test('caller attribution survives activity persistence and worker restart', async () => {
   const { controller, storage, startWorker } = createHistoryHarness();
   const caller = { name: 'OpenCode', source: 'environment', signal: 'OPENCODE' } as const;

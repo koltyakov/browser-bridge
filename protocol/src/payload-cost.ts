@@ -18,13 +18,16 @@ export function getUtf8ByteLength(value: string): number {
     : textEncoder.encode(value).length;
 }
 
-/** Estimate cost for an already-serialized payload.
+/** Transport budgets use the whole response, rounded once. Delivered text
+is tokenized separately by the native formatter. */
+export function transportTokens(bytes: number): number {
+  return Math.ceil(bytes / 4);
+}
 
-This remains intentionally approximate because Browser Bridge must stay
-model-agnostic across MCP and CLI clients. */
+/** Estimate transport cost for an already-serialized payload. */
 export function estimateSerializedPayloadCost(serialized: string): PayloadCost {
   const bytes = getUtf8ByteLength(serialized);
-  const approxTokens = bytes === 0 ? 0 : Math.ceil(bytes / 4);
+  const approxTokens = transportTokens(bytes);
   return {
     bytes,
     approxTokens,

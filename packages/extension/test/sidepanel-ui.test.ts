@@ -55,7 +55,8 @@ type ActionLogEntry = {
   summary: string;
   responseBytes: number;
   approxTokens: number;
-  imageApproxTokens: number;
+  estimatedTextTokens?: number;
+  estimatedImageTokens?: number;
   costClass: 'cheap' | 'moderate' | 'heavy' | 'extreme';
   imageBytes: number;
   summaryBytes: number;
@@ -293,7 +294,8 @@ function createActionLogEntry(
     summary: `Ran ${method}`,
     responseBytes: approxTokens * 4,
     approxTokens,
-    imageApproxTokens: 0,
+    estimatedTextTokens: approxTokens || undefined,
+    estimatedImageTokens: 0,
     costClass,
     imageBytes: 0,
     summaryBytes: 80,
@@ -828,14 +830,14 @@ test('inline views retain navigation and inspect selected activity without chang
     );
     assert.equal(document.querySelector('.inspect dd')?.textContent, events[1].summary);
     document.querySelector<HTMLButtonElement>('.copy-summary')!.click();
-    assert.equal(copied, `page.get_storage: ${events[1].summary} (200 estimated tokens)`);
+    assert.equal(copied, `page.get_storage: ${events[1].summary} (200 estimated text tokens)`);
     document.querySelector<HTMLButtonElement>('.page-address')!.click();
     assert.equal(copied, url);
     pair.left.dispatchMessage(sync);
     assert.equal(document.querySelector('.call')?.getAttribute('aria-expanded'), 'true');
     filter(2);
     assert.equal(document.querySelector('.activity-method')?.textContent, 'dom.query');
-    assert.equal(document.getElementById('activity-summary-tokens')?.textContent, '≈300 tok');
+    assert.equal(document.getElementById('activity-summary-tokens')?.textContent, '≈300 text tok');
     filter(0);
     const slider = document.querySelector<HTMLInputElement>('#interval')!;
     slider.value = '17';
@@ -1737,11 +1739,16 @@ test('sidepanel UI groups consecutive pings with a repeat count and combined tok
       counter?.nextElementSibling?.querySelector('.activity-source-tag')?.getAttribute('title'),
       'OpenCode\nDetected via env var\n\nClaude Code\nVersion: 2.1.0\nDetected with MCP client'
     );
-    assert.equal(cards[0].querySelector('.activity-tokens')?.textContent, '≈600 tok');
+    assert.equal(cards[0].querySelector('.activity-tokens')?.textContent, '≈600 text tok');
     cards[0].querySelector<HTMLButtonElement>('.call')!.click();
     assert.deepEqual(
       [...cards[0].querySelectorAll('.inspect dd')].map((field) => field.firstChild?.textContent),
-      ['example.com/', 'OpenCode · CLI, Claude Code 2.1.0 · MCP', '2,400 bytes']
+      [
+        'example.com/',
+        'OpenCode · CLI, Claude Code 2.1.0 · MCP',
+        '≈600 text tokens (o200k_base)',
+        'Transport: 2,400 bytes · ≈600 budget units',
+      ]
     );
     assert.equal(
       cards[3].querySelector('.activity-source-tag')?.getAttribute('title'),
@@ -1757,7 +1764,7 @@ test('sidepanel UI groups consecutive pings with a repeat count and combined tok
     );
     assert.equal(document.querySelectorAll('.activity-repeat-count').length, 1);
     assert.ok(cards[4].querySelector('.activity-summary-error'));
-    assert.equal(document.getElementById('activity-summary-tokens')?.textContent, '≈700 tok');
+    assert.equal(document.getElementById('activity-summary-tokens')?.textContent, '≈700 text tok');
 
     pair.left.dispatchMessage(
       createSidepanelStateSync(true, null, null, [
@@ -1767,7 +1774,10 @@ test('sidepanel UI groups consecutive pings with a repeat count and combined tok
     );
     assert.equal(document.querySelectorAll('#action-log .activity-card').length, 6);
     assert.equal(document.querySelector('.activity-repeat-count')?.textContent, '×4');
-    assert.equal(document.querySelector('#action-log .activity-tokens')?.textContent, '≈1,000 tok');
+    assert.equal(
+      document.querySelector('#action-log .activity-tokens')?.textContent,
+      '≈1,000 text tok'
+    );
 
     pair.left.dispatchMessage(createSidepanelStateSync(true, null, null, [entries[0]]));
     assert.equal(document.querySelector('.activity-repeat-count'), null);
@@ -1806,8 +1816,11 @@ test('sidepanel UI groups consecutive pings with a repeat count and combined tok
       separatedCards.map((card) => card.querySelector('.activity-repeat-count')?.textContent),
       ['×2', '×2', undefined, undefined, undefined]
     );
-    assert.equal(separatedCards[0].querySelector('.activity-tokens')?.textContent, '≈1,100 tok');
-    assert.equal(separatedCards[1].querySelector('.activity-tokens')?.textContent, '≈190 tok');
+    assert.equal(
+      separatedCards[0].querySelector('.activity-tokens')?.textContent,
+      '≈1,100 text tok'
+    );
+    assert.equal(separatedCards[1].querySelector('.activity-tokens')?.textContent, '≈190 text tok');
     window.dispatchEvent(new window.Event('beforeunload'));
   });
 });
@@ -1866,7 +1879,7 @@ test('sidepanel clears grouped and filtered activity and shows new events', asyn
     assert.equal(clear.disabled, false);
     assert.equal(clear.hidden, false);
     assert.equal(log.querySelectorAll('.activity-card').length, 2);
-    assert.equal(summary.textContent, '≈350 tok');
+    assert.equal(summary.textContent, '≈350 text tok');
     const count = document.getElementById('activity-count')!;
     assert.equal(count.hidden, false);
     assert.equal(count.textContent, '(3)', 'count calls before grouping repeated pings');
@@ -1897,7 +1910,7 @@ test('sidepanel clears grouped and filtered activity and shows new events', asyn
     );
     assert.equal(log.querySelectorAll('.activity-card').length, 1);
     assert.equal(log.querySelector('.activity-repeat-count'), null);
-    assert.equal(summary.textContent, '≈75 tok');
+    assert.equal(summary.textContent, '≈75 text tok');
     assert.equal(histogram.hidden, false);
     assert.equal(clear.disabled, false);
     assert.equal(clear.hidden, false);
@@ -1973,7 +1986,7 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
     portPair.left.dispatchMessage(
       createSidepanelStateSync(true, null, null, [createActionLogEntry('cheap', 'dom.query', 100)])
     );
-    assert.equal(summaryTokens.textContent, '≈100 tok');
+    assert.equal(summaryTokens.textContent, '≈100 text tok');
     assert.equal(summaryTokens.dataset.costClass, 'cheap');
 
     portPair.left.dispatchMessage(
@@ -1988,7 +2001,7 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
         createActionLogEntry('heavy', 'layout.get_box_model', 1_500),
       ])
     );
-    assert.equal(summaryTokens.textContent, '≈1.5k tok');
+    assert.equal(summaryTokens.textContent, '≈1.5k text tok');
     assert.equal(summaryTokens.dataset.costClass, 'cheap');
     assert.equal(
       actionLog.querySelector<HTMLElement>('.activity-tokens')?.dataset.costClass,
@@ -2018,14 +2031,14 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
       portPair.left.dispatchMessage(
         createSidepanelStateSync(true, null, null, [
           createActionLogEntry('image', 'screenshot.capture_element', 1_000, {
-            imageApproxTokens: tokens - 1_000,
+            estimatedImageTokens: tokens - 1_000,
           }),
         ])
       );
       assert.equal(
         actionLog.querySelector<HTMLElement>('.activity-tokens')?.dataset.costClass,
-        costClass,
-        `text and image tokens: ${tokens}`
+        'cheap',
+        `image tokens do not change the text cost class: ${tokens}`
       );
 
       portPair.left.dispatchMessage(
@@ -2052,9 +2065,9 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
     ] as const) {
       portPair.left.dispatchMessage(
         createSidepanelStateSync(true, null, null, [
-          createActionLogEntry('text', 'page.get_text', totalTokens - 1_000),
+          createActionLogEntry('text', 'page.get_text', totalTokens),
           createActionLogEntry('image', 'screenshot.capture_element', 0, {
-            imageApproxTokens: 1_000,
+            estimatedImageTokens: 1_000,
           }),
         ])
       );
@@ -2126,17 +2139,17 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
       }),
       createActionLogEntry('hint', 'dom.get_html', 0, {
         continuationHint: 'Use maxLength to continue reading the HTML.',
-        imageApproxTokens: 20,
+        estimatedImageTokens: 20,
         imageBytes: 512,
         nodeCount: 3,
         overBudget: true,
       }),
       createActionLogEntry('medium-image', 'screenshot.capture_region', 0, {
-        imageApproxTokens: 40,
+        estimatedImageTokens: 40,
         imageBytes: 20 * 1024,
       }),
       createActionLogEntry('large-image', 'screenshot.capture_full_page', 0, {
-        imageApproxTokens: 40,
+        estimatedImageTokens: 40,
         imageBytes: 2 * 1024 * 1024,
       }),
       createActionLogEntry('no-token', 'dom.query', 0),
@@ -2148,7 +2161,7 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
     ];
     portPair.left.dispatchMessage(createSidepanelStateSync(true, null, null, activityEntries));
 
-    assert.equal(summaryTokens.textContent, '≈12k tok');
+    assert.equal(summaryTokens.textContent, '≈12k text · ≈100 image');
     assert.equal(summaryTokens.dataset.costClass, 'cheap');
     assert.equal(histogram.hidden, false);
     assert.equal(bars.childElementCount, 20);
@@ -2225,17 +2238,42 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
         createActionLogEntry('recent', 'dom.query', 100),
         createActionLogEntry('older', 'screenshot.capture_element', 150, {
           at: baseTime - 700_000,
-          imageApproxTokens: 500,
+          estimatedImageTokens: 500,
+          approxTokens: 100_000,
+          responseBytes: 400_000,
         }),
       ])
     );
-    assert.equal(summaryTokens.textContent, '≈750 tok');
+    assert.equal(summaryTokens.textContent, '≈250 text · ≈500 image');
+    assert.match(actionLog.textContent ?? '', /≈150 text · ≈500 image/);
+    assert.match(actionLog.textContent ?? '', /400,000 bytes · ≈100,000 budget units/);
+    assert.match(summaryTokens.title, /o200k_base/);
     assert.equal(bars.querySelectorAll('.activity-histogram-segment').length, 1);
     Date.now = () => baseTime + 700_000;
     intervalCallbacks[0]();
     assert.equal(histogram.hidden, true);
     assert.equal(summaryTokens.hidden, false);
-    assert.equal(summaryTokens.textContent, '≈750 tok');
+    assert.equal(summaryTokens.textContent, '≈250 text · ≈500 image');
+    portPair.left.dispatchMessage(
+      createSidepanelStateSync(true, null, null, [
+        createActionLogEntry('legacy', 'dom.query', 50_000, {
+          estimatedTextTokens: undefined,
+          debuggerBacked: true,
+          nodeCount: 7,
+        }),
+        createActionLogEntry('private', 'page.evaluate', 0),
+        createActionLogEntry('local', 'access.confirmed', 0, { source: '' }),
+        createActionLogEntry('current', 'dom.query', 37),
+      ])
+    );
+    assert.equal(summaryTokens.textContent, '≈37 text tok');
+    assert.match(
+      document.getElementById('activity-estimate-coverage')?.textContent ?? '',
+      /1 of 2/
+    );
+    assert.match(actionLog.textContent ?? '', /Text estimate unavailable/);
+    assert.match(actionLog.textContent ?? '', /7n · cdp/);
+    assert.match(actionLog.textContent ?? '', /Excluded for privacy/);
 
     Date.now = () => Number.NaN;
     portPair.left.dispatchMessage(

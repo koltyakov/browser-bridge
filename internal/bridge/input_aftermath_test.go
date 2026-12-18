@@ -9,7 +9,7 @@ import (
 func aftermathFormats(response object, method string) []object {
 	return []object{
 		cliSummaryNow(response, method),
-		cliBatchResult(method, 9, response, nil, 2, 1700000000000),
+		cliBatchResult(method, 9, response, nil, 2, 1700000000000, false),
 		mcpResponse(response, method, nil).object("structuredContent"),
 		mcpBatchResult(response, method, nil, nil, 2),
 	}

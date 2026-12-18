@@ -169,7 +169,7 @@ func daemonToNative(message object) object {
 		return object{"type": value("host.bridge_response"), "response": message["response"]}
 	}
 	switch kind {
-	case "extension.request_cancelled", "extension.artifact.ack", "extension.owner_disconnected", "extension.window_access", "extension.window_action.command",
+	case "extension.estimate", "extension.request_cancelled", "extension.artifact.ack", "extension.owner_disconnected", "extension.window_access", "extension.window_action.command",
 		"extension.update_check", "extension.update_apply",
 		"extension.mutation_granted",
 		"extension.journal.ack", "extension.window_action.response", "extension.setup_status.response", "extension.setup_status.error":

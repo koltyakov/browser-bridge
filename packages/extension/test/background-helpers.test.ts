@@ -326,14 +326,13 @@ test('estimateResponseTokens computes metrics for success responses', () => {
   assert.equal(estimate.responseBytes, expectedBytes);
   assert.equal(estimate.approxTokens, Math.ceil(expectedBytes / 4));
   assert.equal(estimate.textBytes, expectedBytes);
-  assert.equal(estimate.textApproxTokens, Math.ceil(expectedBytes / 4));
-  assert.equal(estimate.imageApproxTokens, 0);
+  assert.equal('textApproxTokens' in estimate, false);
   assert.equal(estimate.imageBytes, 0);
   assert.equal(estimate.hasScreenshot, false);
   assert.equal(estimate.nodeCount, 2);
 });
 
-test('estimateResponseTokens separates screenshot image bytes from text tokens', () => {
+test('estimateResponseTokens rounds transport once and never converts image bytes to tokens', () => {
   const screenshotResult: ScreenshotResult = {
     rect: { width: 10, height: 10, scale: 2 },
     image: 'data:image/png;base64,AAAA',
@@ -346,12 +345,11 @@ test('estimateResponseTokens separates screenshot image bytes from text tokens',
   const expectedTextBytes = new TextEncoder().encode(
     JSON.stringify({ rect: screenshotResult.rect })
   ).length;
-  const expectedImageTransportBytes = expectedBytes - expectedTextBytes;
   assert.equal(estimate.responseBytes, expectedBytes);
   assert.equal(estimate.approxTokens, Math.ceil(expectedBytes / 4));
   assert.equal(estimate.textBytes, expectedTextBytes);
-  assert.equal(estimate.textApproxTokens, Math.ceil(expectedTextBytes / 4));
-  assert.equal(estimate.imageApproxTokens, Math.ceil(expectedImageTransportBytes / 4));
+  assert.equal(estimate.approxTokens, 20);
+  assert.equal('imageApproxTokens' in estimate, false);
   assert.equal(estimate.imageBytes, 3);
 });
 
@@ -364,7 +362,7 @@ test('estimateResponseTokens records artifact screenshot bytes without model ima
   const estimate = estimateResponseTokens(response);
   assert.equal(estimate.hasScreenshot, true);
   assert.equal(estimate.imageBytes, 300_000);
-  assert.equal(estimate.imageApproxTokens, 0);
+  assert.equal('imageApproxTokens' in estimate, false);
   assert.equal(estimate.textBytes, estimate.responseBytes);
 });
 
@@ -377,8 +375,6 @@ test('estimateResponseTokens counts failure payloads', () => {
   assert.equal(estimate.responseBytes, expectedBytes);
   assert.equal(estimate.approxTokens, Math.ceil(expectedBytes / 4));
   assert.equal(estimate.textBytes, expectedBytes);
-  assert.equal(estimate.textApproxTokens, Math.ceil(expectedBytes / 4));
-  assert.equal(estimate.imageApproxTokens, 0);
   assert.equal(estimate.imageBytes, 0);
   assert.equal(estimate.hasScreenshot, false);
   assert.equal(estimate.nodeCount, null);

@@ -12,6 +12,10 @@ Always start at **quick** or **normal**; widen only if the result indicates trun
 
 These presets are also available at runtime via `bbx skill`.
 
+`token_budget` and `transportTokens` use the full serialized payload's UTF-8 byte count divided by four, rounded up once. MCP `deliveredTokens` estimates compacted result text with `o200k_base`, including text blocks and structured content. It appears above 1,000 estimated tokens. Batch `approxTokens` covers each item before adding its own count. The shared envelope can make the total differ from the sum of the items.
+
+`estimatedImageTokens` counts 32 × 32 pixel patches, capped at 1,536 per inline image when dimensions are known. Text estimates exclude base64 images and binary chunks from artifacts and recording journals. These bytes can still use context if the client sends them to the model as text.
+
 ## Debugger Policy
 
 Avoid debugger-backed methods until they are clearly necessary. In Browser Bridge, `page.evaluate`, `page.handle_dialog`, `dom.get_accessibility_tree`, CDP network capture, CDP input execution, `viewport.resize`, `performance.get_metrics`, `screenshot.capture_*`, and `cdp.*` attach `chrome.debugger`, which can make Chrome show its native debugging banner across the running browser instance. `network.export_har` does not attach by itself, but it requires the explicit CDP capture to remain armed.

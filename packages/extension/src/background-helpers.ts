@@ -240,7 +240,7 @@ export function summarizeActionResult(response: BridgeResponse): string {
   return 'Completed successfully.';
 }
 
-/** Estimate approximate token cost from a bridge response. */
+/** Measure transport only. Agent text and image estimates arrive after formatting. */
 export function estimateResponseTokens(
   response: BridgeResponse,
   serializedPayload?: string
@@ -248,8 +248,6 @@ export function estimateResponseTokens(
   responseBytes: number;
   approxTokens: number;
   textBytes: number;
-  textApproxTokens: number;
-  imageApproxTokens: number;
   imageBytes: number;
   hasScreenshot: boolean;
   nodeCount: number | null;
@@ -263,7 +261,8 @@ export function estimateResponseTokens(
     response.ok && response.result && typeof response.result === 'object'
       ? (response.result as Record<string, unknown>)
       : null;
-  const hasInlineScreenshot = result != null && typeof result.image === 'string';
+  const hasInlineScreenshot =
+    result != null && typeof result.image === 'string' && result.image.startsWith('data:image/');
   const hasArtifactScreenshot =
     result?.delivery === 'artifact' &&
     result.artifact != null &&
@@ -271,11 +270,8 @@ export function estimateResponseTokens(
   const hasScreenshot = hasInlineScreenshot || hasArtifactScreenshot;
   const nodeCount = result != null && Array.isArray(result.nodes) ? result.nodes.length : null;
   const textPayload = hasInlineScreenshot && result != null ? omitScreenshotImage(result) : payload;
-  const textEstimate = estimateJsonPayloadCost(
-    textPayload,
-    textPayload === payload ? payloadJson : serializeJsonPayload(textPayload)
-  );
-  const imageTransportBytes = Math.max(0, responseBytes - textEstimate.bytes);
+  const textBytes =
+    textPayload === payload ? responseBytes : getUtf8ByteLength(serializeJsonPayload(textPayload));
   const imageBytes =
     hasInlineScreenshot && result != null
       ? estimateInlineImageBytes(result.image)
@@ -286,9 +282,7 @@ export function estimateResponseTokens(
   return {
     responseBytes,
     approxTokens: estimate.approxTokens,
-    textBytes: textEstimate.bytes,
-    textApproxTokens: textEstimate.approxTokens,
-    imageApproxTokens: imageTransportBytes === 0 ? 0 : Math.ceil(imageTransportBytes / 4),
+    textBytes,
     imageBytes,
     hasScreenshot,
     nodeCount,
@@ -303,20 +297,16 @@ export function getResponseDiagnostics(
   responseBytes: number;
   approxTokens: number;
   textBytes: number;
-  textApproxTokens: number;
-  imageApproxTokens: number;
   imageBytes: number;
   hasScreenshot: boolean;
   nodeCount: number | null;
   costClass: 'cheap' | 'moderate' | 'heavy' | 'extreme';
-  textCostClass: 'cheap' | 'moderate' | 'heavy' | 'extreme';
   debuggerBacked: boolean;
 } {
   const estimate = estimateResponseTokens(response, serializedPayload);
   return {
     ...estimate,
     costClass: getCostClass(estimate.approxTokens),
-    textCostClass: getCostClass(estimate.textApproxTokens),
     debuggerBacked:
       typeof response.meta?.debugger_backed === 'boolean'
         ? response.meta.debugger_backed
@@ -324,8 +314,7 @@ export function getResponseDiagnostics(
   };
 }
 
-/** Keep screenshot metadata while excluding the large inline image payload from
-token-oriented UI estimates. */
+/** Keep screenshot metadata in the transport text byte count. */
 function omitScreenshotImage(result: Record<string, unknown>): Record<string, unknown> {
   const textPayload = { ...result };
   delete textPayload.image;

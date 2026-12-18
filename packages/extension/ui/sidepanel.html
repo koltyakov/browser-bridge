@@ -473,7 +473,7 @@
     <section id="activity-section" hidden>
       <div id="activity-histogram" class="activity-histogram" hidden>
         <div class="activity-histogram-meta">
-          <span class="eyebrow activity-histogram-label">Token usage</span>
+          <span class="eyebrow activity-histogram-label" title="Estimated result text tokens using o200k_base. Excludes images and unreported calls.">Estimated text tokens</span>
           <span id="activity-histogram-range" class="muted activity-histogram-range"></span>
         </div>
         <div class="plot">
@@ -487,8 +487,9 @@
         <span id="activity-count" hidden></span>
         <button id="activity-clear" class="activity-clear" type="button"
           aria-description="Clears this tab’s history, including filtered rows." disabled hidden>Clear all</button>
-        <span id="activity-summary-tokens" class="activity-summary-tokens" title="Estimated tokens for all available history on this tab" hidden></span>
+        <span id="activity-summary-tokens" class="activity-summary-tokens" hidden></span>
       </div>
+      <div id="activity-estimate-coverage" class="muted" hidden></div>
       <div class="filters" hidden></div>
       <button type="button" class="no-match" hidden>No matches. Show all activity</button>
       <div id="action-log" class="stack"></div>

@@ -413,18 +413,15 @@ func cliTransportSize(response, meta object) (float64, float64) {
 	if !tok {
 		tokens, tok = cliNumberValue(meta["approx_tokens"])
 	}
-	if !bok || !tok {
+	if !bok {
 		payload := response["result"]
 		if !response.boolean("ok") {
 			payload = value(object{"error": response["error"]})
 		}
-		n := float64(len(cliJSON(payload, false)))
-		if !bok {
-			bytesN = n
-		}
-		if !tok {
-			tokens = math.Ceil(n / 4)
-		}
+		bytesN = float64(len(cliJSON(payload, false)))
+	}
+	if !tok {
+		tokens = math.Ceil(bytesN / 4)
 	}
 	return bytesN, tokens
 }

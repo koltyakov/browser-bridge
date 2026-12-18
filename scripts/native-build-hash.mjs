@@ -27,6 +27,7 @@ export function nativeBuildHash(root = repositoryRoot) {
   collectSources('cmd');
   collectSources('internal');
   files.push(
+    'internal/tokenizer/o200k_base.gz',
     'internal/bridge/generated/catalog.json.gz',
     'internal/bridge/generated/code-mode/browser-bridge.ts',
     'internal/bridge/generated/code-mode/browser-bridge.mjs',

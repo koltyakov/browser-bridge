@@ -69,7 +69,7 @@ func TestMCPEnvelopeOmitsSummarySizeAndIdleTiming(t *testing.T) {
 	structured = mcpResponse(response, "layout.get_box_model", object{}).object("structuredContent")
 	assertJSONEqual(t, structured["timing"], []byte(`{"preparationMs":1,"queueMs":4,"executionMs":1200,"totalMs":1205,"scheduled":true}`))
 
-	large := success("large", object{"text": value(strings.Repeat("x", 6000)), "length": value(6000), "truncated": value(false)})
+	large := success("large", object{"text": value(strings.Repeat("a12", 2000)), "length": value(6000), "truncated": value(false)})
 	structured = mcpResponse(large, "page.get_text", object{"textBudget": value(6000)}).object("structuredContent")
 	if structured["deliveredTokens"] == nil || structured.text("deliveredCostClass") == "" || structured["transportTokens"] == nil {
 		t.Fatalf("large MCP result lost its cost: %s", value(structured))

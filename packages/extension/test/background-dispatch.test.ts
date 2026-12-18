@@ -277,7 +277,7 @@ test('background health diagnostics are explicit and leave compact activity cost
     );
     const entry = state.actionLog.filter((action) => action.method === 'health.ping').at(-1);
     assert(entry);
-    assert.equal(entry.approxTokens, response.meta?.text_approx_tokens);
+    assert.equal(entry.approxTokens, response.meta?.transport_approx_tokens);
     if (!diagnostics) assert(entry.approxTokens < 126);
   }
 });

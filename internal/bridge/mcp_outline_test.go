@@ -83,7 +83,7 @@ func TestScopedDOMOutlinesPreserveMetadataAcrossCLIAndMCPSingleAndBatch(t *testi
 			params := object{"source": value("dom"), "format": value(format), "scope": value("auto"), "find": value("Save"), "maxNodes": value(60)}
 			response := success("scoped-outline", snapshot)
 			cli := cliSummaryNow(response, "dom.get_accessibility_tree")
-			cliBatch := cliBatchResult("dom.get_accessibility_tree", 4, response, nil, 1, 1700000000000)
+			cliBatch := cliBatchResult("dom.get_accessibility_tree", 4, response, nil, 1, 1700000000000, false)
 			if !jsonEqual(cliBatch["evidenceMeta"], cli["evidenceMeta"]) || !jsonEqual(cliBatch["evidence"], cli["evidence"]) {
 				t.Fatal("CLI batch dropped scoped search metadata")
 			}

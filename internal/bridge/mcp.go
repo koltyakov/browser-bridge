@@ -86,21 +86,16 @@ func toolResult(response object, err error) object {
 	return response
 }
 
-func mcpWriteToolResult(writer *wireWriter, id json.RawMessage, era string, result object) error {
-	payload, err := mcpToolPayload(id, era, result)
-	if err != nil {
-		return err
-	}
-	_, err = writer.sendPayloadContext(context.Background(), payload)
-	return err
-}
-
 func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) error {
 	s := &mcpSession{config: c, enabled: make(map[string]bool), agentSession: os.Getenv("BBX_SESSION")}
 	if s.agentSession == "" {
 		s.agentSession = "mcp_" + uniqueID()
 	}
 	writer := &wireWriter{out: output}
+	writeResult := func(payload []byte) error {
+		_, err := writer.sendPayloadContext(context.Background(), payload)
+		return err
+	}
 	reader := lineReader(input)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -292,7 +287,7 @@ func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) 
 			default:
 				// A busy tool result, not a protocol error: the agent sees the
 				// retry hint instead of a generic internal failure.
-				_ = mcpWriteToolResult(writer, id, era, mcpResponse(failure("", "BRIDGE_BUSY", "Too many concurrent MCP tool calls in this session. Nothing was sent; retry after a running call finishes."), "", nil))
+				_ = mcpWriteToolResult(id, era, mcpResponse(failure("", "BRIDGE_BUSY", "Too many concurrent MCP tool calls in this session. Nothing was sent; retry after a running call finishes."), "", nil), nil, nil, writeResult)
 				continue
 			}
 			callCtx, callCancel := context.WithTimeout(requestCtx, 124*time.Second)
@@ -316,7 +311,8 @@ func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) 
 					delete(pending, string(id))
 					pendingMu.Unlock()
 				}()
-				response, err := s.tool(callCtx, name, arguments, era)
+				var report tokenDelivery
+				response, err := s.tool(report.track(callCtx), name, arguments, era)
 				// Claim completion under the same lock as notifications/cancelled.
 				// A nil entry reserves the ID until cleanup, but cannot be claimed again.
 				pendingMu.Lock()
@@ -326,7 +322,7 @@ func mcpServe(ctx context.Context, c config, input io.Reader, output io.Writer) 
 				if cancelled {
 					return
 				}
-				if err := mcpWriteToolResult(writer, id, era, toolResult(response, err)); err != nil {
+				if err := mcpWriteToolResult(id, era, response, err, &report, writeResult); err != nil {
 					cancel()
 				}
 			}(era)

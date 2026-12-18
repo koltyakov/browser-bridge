@@ -196,6 +196,7 @@ export function sendIdentity(
           windowAccessUpdates: true,
           windowActions: true,
           mutationScheduling: true,
+          tokenEstimates: true,
           ...(enableUpdateChecks && typeof chromeObj.runtime?.requestUpdateCheck === 'function'
             ? { extensionUpdateChecks: true }
             : {}),

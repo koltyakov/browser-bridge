@@ -25,6 +25,11 @@ import {
   normalizeActionLogMcpEra,
   normalizeActionLogSource,
 } from './background-state.js';
+import {
+  canReportEstimates,
+  normalizeTokenEstimate,
+  type TokenEstimate,
+} from './activity-estimates.js';
 
 export type ExtensionState = import('./background-state.js').ExtensionState;
 export type ActionLogEntry = import('./background-state.js').ActionLogEntry;
@@ -40,6 +45,7 @@ export type ActionContext = { tabId: number | null; url: string };
 
 export type ActionLogEntryInput = {
   method: string;
+  requestId?: string;
   pingKind?: ActionLogEntry['pingKind'];
   source?: string;
   mcpEra?: import('../../../protocol/src/types.js').McpProtocolEra | null;
@@ -50,7 +56,6 @@ export type ActionLogEntryInput = {
   summary: string;
   responseBytes?: number;
   approxTokens?: number;
-  imageApproxTokens?: number;
   costClass?: 'cheap' | 'moderate' | 'heavy' | 'extreme';
   imageBytes?: number;
   summaryBytes?: number;
@@ -86,6 +91,9 @@ export function createActionLogController(
   deps: ActionLogControllerDeps
 ): {
   appendActionLogEntry: (entry: ActionLogEntryInput) => Promise<void>;
+  trackEstimate: (request: BridgeRequest) => void;
+  handleEstimate: (message: unknown) => boolean;
+  disconnectEstimates: () => void;
   getActionContext: (request: BridgeRequest) => Promise<ActionContext | null>;
   logBridgeAction: (
     request: BridgeRequest,
@@ -97,6 +105,53 @@ export function createActionLogController(
   clearActionLogForTab: (tabId: number, throughId?: string) => Promise<void>;
 } {
   let mutations: Promise<void> = Promise.resolve();
+  // Only a live request can receive feedback. Never persist routing IDs.
+  const estimates = new Map<string, { expires: number; rowId?: string; counts?: TokenEstimate }>();
+
+  function trackEstimate(request: BridgeRequest): void {
+    if (!shouldLogAction(request.method) || !canReportEstimates(request.method)) return;
+    const now = Date.now();
+    for (const [id, item] of estimates) {
+      if (estimates.size < 128 && item.expires > now) break;
+      estimates.delete(id);
+    }
+    estimates.set(request.id, { expires: now + 10 * 60_000 });
+  }
+
+  function handleEstimate(message: unknown): boolean {
+    if (
+      !message ||
+      typeof message !== 'object' ||
+      !('type' in message) ||
+      message.type !== 'host.estimate'
+    )
+      return false;
+    const data = message as Record<string, unknown>;
+    const id = data.requestId;
+    const counts = normalizeTokenEstimate(data);
+    if (typeof id !== 'string' || !counts) return true;
+    const pending = estimates.get(id);
+    if (!pending || pending.counts || pending.expires <= Date.now()) return true;
+    // A fast client can finish before tabs.get or history restoration.
+    if (!pending.rowId) {
+      pending.counts = counts;
+      return true;
+    }
+    estimates.delete(id);
+    let updated = false;
+    void mutate(async () => {
+      const row = state.actionLog.find((entry) => entry.id === pending.rowId);
+      if (!row || !canReportEstimates(row.method) || row.sensitiveAccess) return;
+      Object.assign(row, counts);
+      updated = true;
+      await persistHistory();
+    })
+      .finally(async () => {
+        if (updated) await deps.emitUiState();
+      })
+      .catch(() => {});
+    return true;
+  }
 
   let restoration: Promise<void> | null = null;
   let historyRestored = false;
@@ -286,13 +341,24 @@ where an operation happened even if that operation later revokes the session. */
           await chromeObj.tabs.get(tabId);
         } catch {
           // The tab may have closed before this request completed.
+          if (entry.requestId) estimates.delete(entry.requestId);
           return;
         }
       }
       const source = normalizeActionLogSource(entry.source);
       const caller = source ? normalizeBridgeCaller(entry.caller) : undefined;
+      const rowId = crypto.randomUUID();
+      const pending =
+        entry.requestId && canReportEstimates(entry.method) && !entry.sensitiveAccess
+          ? estimates.get(entry.requestId)
+          : undefined;
+      const counts = pending && pending.expires > Date.now() ? pending.counts : undefined;
+      if (pending && entry.requestId) {
+        if (counts || pending.expires <= Date.now()) estimates.delete(entry.requestId);
+        else pending.rowId = rowId;
+      }
       state.actionLog.push({
-        id: crypto.randomUUID(),
+        id: rowId,
         at,
         method: entry.method,
         ...(entry.pingKind ? { pingKind: entry.pingKind } : {}),
@@ -305,7 +371,7 @@ where an operation happened even if that operation later revokes the session. */
         summary: sanitizeIncidentalText(entry.summary),
         responseBytes: entry.responseBytes ?? 0,
         approxTokens: entry.approxTokens ?? 0,
-        imageApproxTokens: entry.imageApproxTokens ?? 0,
+        ...counts,
         costClass: entry.costClass ?? 'cheap',
         imageBytes: entry.imageBytes ?? 0,
         summaryBytes: entry.summaryBytes ?? 0,
@@ -350,8 +416,7 @@ where an operation happened even if that operation later revokes the session. */
     const diagnostics = sensitiveActivity
       ? {
           responseBytes: 0,
-          textApproxTokens: 0,
-          imageApproxTokens: 0,
+          approxTokens: 0,
           costClass: 'cheap' as 'cheap',
           imageBytes: 0,
           debuggerBacked: false,
@@ -385,6 +450,7 @@ where an operation happened even if that operation later revokes the session. */
     try {
       await appendActionLogEntry({
         method: request.method,
+        requestId: request.id,
         ...(request.method === 'health.ping'
           ? { pingKind: request.params.diagnostics === true ? 'diagnostic' : 'lightweight' }
           : {}),
@@ -414,8 +480,7 @@ where an operation happened even if that operation later revokes the session. */
               ? summarizeConnectionCheckResult(response)
               : summarizeActionResult(response),
         responseBytes: diagnostics.responseBytes,
-        approxTokens: diagnostics.textApproxTokens,
-        imageApproxTokens: diagnostics.imageApproxTokens,
+        approxTokens: diagnostics.approxTokens,
         costClass: diagnostics.costClass,
         imageBytes: diagnostics.imageBytes,
         summaryBytes: summaryCost.bytes,
@@ -448,6 +513,9 @@ where an operation happened even if that operation later revokes the session. */
 
   return {
     appendActionLogEntry,
+    trackEstimate,
+    handleEstimate,
+    disconnectEstimates: () => estimates.clear(),
     getActionContext,
     logBridgeAction,
     restoreActionLog,
@@ -552,9 +620,6 @@ export function enrichBridgeResponse(
       transport_approx_tokens: diagnostics.approxTokens,
       transport_cost_class: diagnostics.costClass,
       text_bytes: diagnostics.textBytes,
-      text_approx_tokens: diagnostics.textApproxTokens,
-      text_cost_class: diagnostics.textCostClass,
-      image_approx_tokens: diagnostics.imageApproxTokens,
       image_bytes: diagnostics.imageBytes,
       response_bytes: diagnostics.responseBytes,
       approx_tokens: diagnostics.approxTokens,

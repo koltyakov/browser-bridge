@@ -127,10 +127,13 @@ func (s *mcpSession) handleTool(ctx context.Context, name string, args object, e
 	}
 	args = mcpClone(args)
 	if name == "browser_status" {
+		if !mcpHasTarget(args) {
+			ctx = withoutDelivery(ctx)
+		}
 		return s.status(ctx, args, era)
 	}
 	if name == "browser_tabs" && args.text("action") == "list" && args.text("destinationId") == "" && !mcpHasTarget(args) {
-		return s.destinationTabs(ctx, args, era)
+		return s.destinationTabs(withoutDelivery(ctx), args, era)
 	}
 	if name == "browser_batch" {
 		return s.batch(ctx, args, era)
@@ -338,32 +341,37 @@ func (s *mcpSession) handleTool(ctx context.Context, name string, args object, e
 		return nil, err
 	}
 	if dataMode && response.boolean("ok") {
-		return mcpWithParamWarnings(mcpDataResult(response, method), warnings), nil
+		return mcpWithParamWarnings(method, mcpDataResult(response, method), warnings), nil
 	}
 	if name == "browser_capture" && strings.HasPrefix(method, "cdp.") && response.boolean("ok") {
 		data, truncated := mcpBoundValue(response["result"], 500, 50000, 4000, true)
 		return mcpResult("Captured bounded structured data from "+method+".", object{"ok": value(true), "method": value(method), "data": data, "truncated": value(truncated)}, false), nil
 	}
-	return mcpWithParamWarnings(mcpResponse(response, method, params), warnings), nil
+	return mcpWithParamWarnings(method, mcpResponse(response, method, params), warnings), nil
 }
 
 // mcpWithParamWarnings appends near-miss param warnings to a result built by
 // mcpResult, so a call that silently fell back to defaults says so.
-func mcpWithParamWarnings(result object, warnings []string) object {
+func mcpWithParamWarnings(method string, result object, warnings []string) object {
+	if len(warnings) == 0 {
+		return result
+	}
 	structured := result.object("structuredContent")
 	var content []object
-	if len(warnings) == 0 || structured == nil || json.Unmarshal(result["content"], &content) != nil || len(content) == 0 {
+	if structured == nil || json.Unmarshal(result["content"], &content) != nil || len(content) == 0 {
 		return result
 	}
 	for _, suffix := range []string{"Tokens", "CostClass"} {
 		delete(structured, "delivered"+suffix)
 	}
+	delete(structured, "tokenEstimate")
+	delete(structured, "estimatedImageTokens")
 	summary := content[0].text("text") + " Warning: " + strings.Join(warnings, " ")
 	if mcpIsString(structured["summary"]) {
 		structured["summary"] = value(summary)
 	}
 	structured["paramWarnings"] = value(warnings)
-	return mcpResult(summary, structured, result.boolean("isError"), content[1:]...)
+	return mcpMethodResult(method, summary, structured, result.boolean("isError"), content[1:]...)
 }
 
 func mcpValidateAction(name, method string, params, args object) string {
@@ -444,7 +452,7 @@ func (s *mcpSession) bridge(ctx context.Context, method string, params, args obj
 		}
 	}
 	if method == "tabs.list" && !mcpHasTarget(args) && !args.boolean("_skipProfileDiscovery") {
-		return s.profileTabs(ctx, params, args, era)
+		return s.profileTabs(withoutDelivery(ctx), params, args, era)
 	}
 	agentSession, identified := ctx.Value(mcpConversationContextKey{}).(string)
 	if !identified {
@@ -495,6 +503,7 @@ func (s *mcpSession) batch(ctx context.Context, args object, era string) (object
 		return mcpErrorResult("INVALID_REQUEST", strings.Join(unsafe, ", ")+" are not safe for parallel batch execution.", "Call them with browser_call; use input.perform for ordered actions."), nil
 	}
 	results := make([]object, len(calls))
+	reports := deliveryFrom(ctx).split(len(calls))
 	jobs := make(chan int, len(calls))
 	var workers sync.WaitGroup
 	for i := range calls {
@@ -508,7 +517,7 @@ func (s *mcpSession) batch(ctx context.Context, args object, era string) (object
 			for i := range jobs {
 				call := calls[i]
 				if call.text("method") == "protocol.describe" {
-					results[i] = mcpBatchDescribe(call.object("params"))
+					results[i] = mcpBatchDescribe(call.object("params"), false)
 					continue
 				}
 				if !catalog.Methods[call.text("method")].boolean("tab") {
@@ -534,7 +543,7 @@ func (s *mcpSession) batch(ctx context.Context, args object, era string) (object
 				if key := misplacedRoutingParam(method, params); key != "" {
 					response = failure("", "INVALID_REQUEST", key+" inside params is ignored by "+method+". Pass "+key+" on the batch call instead.")
 				} else {
-					response, err = s.bridge(ctx, method, params, call, era)
+					response, err = s.bridge(reports[i].track(ctx), method, params, call, era)
 				}
 				item := mcpBatchResult(response, method, params, err, time.Since(start).Milliseconds())
 				if len(warnings) > 0 {
@@ -551,6 +560,7 @@ func (s *mcpSession) batch(ctx context.Context, args object, era string) (object
 				if explicitExtension {
 					item["extensionId"] = call["extensionId"]
 				}
+				reports[i].text = estimateBatchItem(item, false)
 				results[i] = item
 			}
 		}()
@@ -585,7 +595,14 @@ func (s *mcpSession) batch(ctx context.Context, args object, era string) (object
 	// Item failures are evidence, not a failed tool call. Clients that render
 	// only the text of an error result would otherwise drop every successful
 	// result alongside the failures.
-	return mcpResult(summary, object{"ok": value(failures == 0), "successCount": value(len(calls) - failures), "failureCount": value(failures), "compactOutput": value(true), "results": value(results)}, failures == len(calls)), nil
+	method := ""
+	for _, call := range calls {
+		if privateEstimate(call.text("method")) {
+			method = call.text("method")
+			break
+		}
+	}
+	return mcpMethodResult(method, summary, object{"ok": value(failures == 0), "successCount": value(len(calls) - failures), "failureCount": value(failures), "compactOutput": value(true), "results": value(results)}, failures == len(calls)), nil
 }
 
 func mcpBatchResult(response object, method string, params object, err error, duration int64) object {
@@ -600,10 +617,7 @@ func mcpBatchResult(response object, method string, params object, err error, du
 	// Shape evidence once, without constructing an MCP content envelope that
 	// would immediately be discarded by the batch.
 	item := mcpStructuredResponse(response, method, params)
-	item["method"], item["durationMs"], item["approxTokens"] = value(method), value(duration), item["transportTokens"]
-	if err != nil {
-		item["approxTokens"] = value(0)
-	}
+	item["method"], item["durationMs"] = value(method), value(duration)
 	item["meta"] = value(mcpPick(response.object("meta"), "protocol_version protocol_warning budget_truncated continuation_hint"))
 	mcpCompactBatchItem(item)
 	return item
@@ -625,8 +639,7 @@ func mcpDOMQueryBatchItem(response, params object, duration int64) object {
 	if warning := meta.text("protocol_warning"); strings.TrimSpace(warning) != "" {
 		summary += " Protocol warning: " + warning
 	}
-	_, tokens := cliTransportSize(response, meta)
-	item := object{"method": value("dom.query"), "durationMs": value(duration), "approxTokens": value(tokens),
+	item := object{"method": value("dom.query"), "durationMs": value(duration),
 		"ok": value(true), "summary": cliStringValue(summary + cliRoutingNote(meta)), "evidence": evidence}
 	if truncated {
 		item["outputTruncated"], item["outputLimit"] = value(true), value(object{"maxEntries": value(limit)})
@@ -644,7 +657,7 @@ func mcpDOMQueryBatchItem(response, params object, duration int64) object {
 // mcpCompactBatchItem drops per-item fields that repeat batch-level context or
 // other item fields: null routing/error placeholders, the current protocol
 // version, unscheduled timing (durationMs covers it), and the cost breakdown
-// already summarized by approxTokens.
+// before computing approxTokens for the final item.
 func mcpCompactBatchItem(item object) {
 	for _, key := range []string{"destinationId", "error"} {
 		if !cliPresent(item[key]) {
@@ -682,11 +695,12 @@ func mcpBatchMeta(item, meta object) {
 
 // mcpBatchDescribe answers protocol.describe for CLI and MCP batches from the
 // local catalog, without a bridge round-trip or a running daemon.
-func mcpBatchDescribe(params object) object {
+func mcpBatchDescribe(params object, cli bool) object {
 	described := mcpDescribe(params).object("structuredContent")
 	for _, suffix := range []string{"Bytes", "Tokens", "CostClass"} {
 		delete(described, "delivered"+suffix)
 	}
+	delete(described, "tokenEstimate")
 	item := object{"method": value("protocol.describe"), "tabId": value[*int](nil), "durationMs": value(0)}
 	if err := described.object("error"); err != nil {
 		item["ok"], item["evidence"], item["error"] = value(false), cliNull, value(err)
@@ -694,7 +708,7 @@ func mcpBatchDescribe(params object) object {
 	} else {
 		item["ok"], item["summary"], item["evidence"] = value(true), value("Bridge protocol description loaded."), value(described)
 	}
-	item["approxTokens"] = value((len(cliJSON(item["evidence"], false)) + 3) / 4)
+	estimateBatchItem(item, cli)
 	return item
 }
 
@@ -726,12 +740,13 @@ func (s *mcpSession) investigate(ctx context.Context, args object, era string) (
 		params = append(params, object{"level": value("warn"), "limit": value(20)}, object{"limit": value(20)})
 	}
 	steps, failed := []object{}, []object{}
+	reports := deliveryFrom(ctx).split(len(methods))
 	for i, method := range methods {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		start := time.Now()
-		response, err := s.bridge(ctx, method, params[i], args, era)
+		response, err := s.bridge(reports[i].track(ctx), method, params[i], args, era)
 		var result object
 		if err != nil {
 			result = object{"ok": value(false), "summary": value("ERROR: " + err.Error()), "evidence": value[*string](nil)}
@@ -740,6 +755,8 @@ func (s *mcpSession) investigate(ctx context.Context, args object, era string) (
 		}
 		step := mcpPick(result, "ok summary evidence")
 		step["method"], step["durationMs"] = value(method), value(time.Since(start).Milliseconds())
+		reports[i].text = estimateBatchItem(step, false)
+		delete(step, "approxTokens")
 		steps = append(steps, step)
 		if !step.boolean("ok") {
 			failed = append(failed, step)

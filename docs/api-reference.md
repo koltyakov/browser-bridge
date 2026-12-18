@@ -150,6 +150,20 @@ or timeout after dispatch does not establish whether a mutation happened.
 Inspect postconditions before sending it again; the Go client does not
 automatically replay requests.
 
+The optional `estimateId` on `agent.response` lets the CLI and MCP server
+report the final result size to Activity. A client can ignore it. After
+successfully writing an eligible result, the client can send one message on
+the same connection, using `estimateId` as `requestId`:
+
+```json
+{"type":"agent.estimate","requestId":"<estimateId>","estimatedTextTokens":85,"estimatedImageTokens":0}
+```
+
+Send only numeric estimates and the receipt. Use `o200k_base` for the
+compacted text. Set `estimatedImageTokens` to zero when there are no inline
+images or their dimensions are unknown. See the [CLI guide](./cli-guide.md#use-the-raw-rpc-path)
+for the image formula, privacy exclusions and transport budget units.
+
 ### Local configuration
 
 `BROWSER_BRIDGE_HOME` overrides the runtime data directory. Defaults are:

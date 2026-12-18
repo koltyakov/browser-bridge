@@ -16,8 +16,9 @@ import (
 )
 
 type callResult struct {
-	response object
-	err      error
+	response   object
+	estimateID string
+	err        error
 }
 
 type client struct {
@@ -113,7 +114,7 @@ func (c *client) read(reader *bufio.Reader) {
 		delete(c.pending, response.text("id"))
 		c.mu.Unlock()
 		if ch != nil {
-			ch <- callResult{response: response}
+			ch <- callResult{response: response, estimateID: message.text("estimateId")}
 		}
 	}
 }
@@ -172,6 +173,11 @@ func newRequest(method string, params, meta object, tab int64) object {
 // surfaced to the caller, who must inspect postconditions before acting again.
 func (c *client) request(ctx context.Context, request object) (object, error) {
 	method := request.text("method")
+	report := deliveryFrom(ctx)
+	if report != nil {
+		report.client, report.id = nil, ""
+		report.private = report.private || privateEstimate(method)
+	}
 	if method == "page.extract_content" {
 		response, err := extractContentRequest(ctx, request.object("params"), func(ctx context.Context, method string, params object) (object, error) {
 			meta := object{}
@@ -226,6 +232,9 @@ func (c *client) request(ctx context.Context, request object) (object, error) {
 	}
 	select {
 	case result := <-ch:
+		if report != nil && !report.private && validID(result.estimateID) {
+			report.client, report.id = c, result.estimateID
+		}
 		// Older extensions ignore unknown list parameters. Their page (even an
 		// empty page) cannot establish which tabs matched the requested query.
 		if method == "tabs.list" && request.object("params")["query"] != nil && result.response.boolean("ok") && !result.response.object("result").boolean("filtered") {

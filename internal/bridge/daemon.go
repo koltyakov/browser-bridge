@@ -45,6 +45,7 @@ type peer struct {
 	windowControl         bool
 	pending               int
 	dataTargets           map[*peer]bool
+	estimateRoutes        []estimateRoute
 	legacyArtifactBarrier <-chan struct{}
 	lastUpdateCheck       time.Time
 	updateReadyAt         time.Time
@@ -138,6 +139,10 @@ func (p *peer) send(message object) {
 func (p *peer) enqueue(message object, onWrite func(bool)) bool {
 	p.queueMu.Lock()
 	defer p.queueMu.Unlock()
+	// Optional feedback must never crowd out requests or close a busy peer.
+	if message.text("type") == "extension.estimate" && (len(p.out) >= cap(p.out)/2 || p.queuedBytes.Load() >= 3*maxMessageBytes) {
+		return false
+	}
 	select {
 	case <-p.done:
 		return false
@@ -589,6 +594,9 @@ func (d *daemon) identity(p *peer, message object) {
 	if message.boolean("mutationScheduling") {
 		p.identity["mutationScheduling"] = value(true)
 	}
+	if message.boolean("tokenEstimates") {
+		p.identity["tokenEstimates"] = value(true)
+	}
 	if _, err := updateParseVersion(message.text("extensionVersion")); err == nil {
 		p.identity["extensionVersion"] = message["extensionVersion"]
 	}
@@ -664,6 +672,10 @@ func envelopeBody(message object) object {
 func (d *daemon) handleEnvelope(p *peer, message, body object) {
 	d.initServices()
 	kind := message.text("type")
+	if kind == "agent.estimate" && p.role == "agent" {
+		d.forwardEstimate(p, message)
+		return
+	}
 	if kind == "agent.cancel" && p.role == "agent" {
 		for _, entry := range d.parked {
 			if entry.peer == p && entry.request.text("id") == message.text("requestId") {
@@ -1138,6 +1150,11 @@ func (d *daemon) finish(id string, response object) {
 	meta["timing"] = value(requestTiming(pending))
 	response["meta"] = value(meta)
 	protectResponseRecovery(response, pending.method)
+	envelope := agentResponseEnvelope(response)
+	if pending.owner.role == "agent" && pending.target.identity.boolean("tokenEstimates") && !privateEstimate(pending.method) && pending.method != "tabs.list" {
+		pending.owner.rememberEstimate(id, pending.target.id)
+		envelope["estimateId"] = value(id)
+	}
 	if response.boolean("ok") && (pending.method == "dom.baseline.create" || pending.method == "screenshot.baseline.create") {
 		result := response.object("result")
 		release := func() {
@@ -1153,7 +1170,7 @@ func (d *daemon) finish(id string, response object) {
 				d.releaseOrphan(pending.target, result)
 			}
 		}
-		accepted := pending.owner.enqueue(agentResponseEnvelope(response), func(ok bool) {
+		accepted := pending.owner.enqueue(envelope, func(ok bool) {
 			if !ok {
 				d.mu.Lock()
 				defer d.mu.Unlock()
@@ -1164,7 +1181,7 @@ func (d *daemon) finish(id string, response object) {
 			release()
 		}
 	} else {
-		pending.owner.respond(response)
+		pending.owner.send(envelope)
 	}
 	d.pushServiceLog(requestLogEntry(pending.original, pending.method, pending.meta, response.boolean("ok")))
 	d.grantExtensionReload(pending.target)

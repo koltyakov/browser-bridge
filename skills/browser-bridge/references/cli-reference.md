@@ -4,7 +4,7 @@ Load when calling raw `bbx call` methods or reading CLI summaries.
 
 ## Output Format
 
-Every CLI shortcut command produces consistent `{ok, summary, evidence}` JSON, plus `transportTokens` when the raw result is above 250 tokens. Use `bbx call <method>` for raw protocol output when needed; it prints the bare result, or `{ok: false, error, recovery}` on failure.
+CLI shortcuts print `{ok, summary, evidence}` JSON, plus `transportTokens` when the raw result exceeds 250 transport units (UTF-8 bytes divided by four, rounded up once). Batch `approxTokens` estimates each compact item's text with `o200k_base`. Use `bbx call <method>` for raw protocol output when needed; it prints the bare result, or `{ok: false, error, recovery}` on failure.
 
 CLI batches keep fuller `response` values when bounded `evidence` omits information. Use `--evidence-only` to omit those values for smaller agent output; `responseOmitted: true` marks affected items. The default remains lossless. `protocol.describe` can share a CLI or MCP batch with page reads and runs locally; discovery-only batches need no daemon. Text summaries show returned/source character counts when they differ, such as `Page text: 600/3015 chars (truncated).` Evidence previews can be shorter than the bridge result.
 

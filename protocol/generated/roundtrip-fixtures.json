@@ -46,6 +46,7 @@
       "windowAccessUpdates": false,
       "windowActions": false,
       "mutationScheduling": false,
+      "tokenEstimates": false,
       "future_extension": {
         "arbitrary": [
           null,
@@ -265,6 +266,10 @@
       "windowAccessUpdates": false,
       "windowActions": false,
       "mutationScheduling": false,
+      "tokenEstimates": false,
+      "estimateId": "wire-✓",
+      "estimatedTextTokens": 1.25,
+      "estimatedImageTokens": 1.25,
       "action": {
         "arbitrary": [
           null,
