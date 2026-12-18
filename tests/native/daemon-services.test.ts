@@ -191,6 +191,12 @@ async function fixture(t: TestContext) {
   );
   env.BBX_TCP_PORT = String(port);
   const children: ChildProcessWithoutNullStreams[] = [];
+  // Windows locks the working directory until every fixture process exits.
+  const spawnChild = (args: string[]) => {
+    const child = spawn(executable, args, { env, cwd: userHome, stdio: 'pipe' });
+    children.push(child);
+    return child;
+  };
   const clients: NativeWireClient[] = [];
   const sockets: net.Socket[] = [];
   let daemon: ChildProcessWithoutNullStreams;
@@ -201,8 +207,7 @@ async function fixture(t: TestContext) {
     return cl;
   };
   const start = async () => {
-    daemon = spawn(executable, ['--bridge-daemon'], { env, cwd: userHome, stdio: 'pipe' });
-    children.push(daemon);
+    daemon = spawnChild(['--bridge-daemon']);
     daemon.stdout.resume();
     daemon.stderr.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString()).slice(-16000);
@@ -228,8 +233,7 @@ async function fixture(t: TestContext) {
   });
   await start();
   const native = async (profile: string) => {
-    const child = spawn(executable, ['--native-host'], { env, cwd: userHome, stdio: 'pipe' });
-    children.push(child);
+    const child = spawnChild(['--native-host']);
     const inbox = new Inbox();
     let diagnostics = '';
     child.stderr.on('data', (chunk: Buffer) => {
@@ -298,6 +302,7 @@ async function fixture(t: TestContext) {
     env,
     client,
     native,
+    mcp: () => spawnChild(['mcp', 'serve']),
     rawAgent: () => rawPeer('agent'),
     rawExtension: () => rawPeer('extension'),
     restart: async () => {
@@ -405,8 +410,7 @@ test('CLI and MCP report final text estimates through the native relay', options
     estimatedImageTokens: 0,
   });
 
-  const mcp = spawn(executable, ['mcp', 'serve'], settings);
-  t.after(() => stopChild(mcp));
+  const mcp = f.mcp();
   const output = createInterface({ input: mcp.stdout });
   const line = once(output, 'line');
   mcp.stdin.write(

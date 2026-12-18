@@ -106,8 +106,14 @@ func (d *daemon) unpark(entry *parkedRequest) bool {
 // retryParked re-routes every waiting request after a browser registered or
 // changed access. Requests that still find no browser park again with their
 // original deadline. Caller holds d.mu.
-func (d *daemon) retryParked() {
+func (d *daemon) retryParked(extension *peer) {
 	if len(d.parked) == 0 {
+		return
+	}
+	// Estimate support and access can arrive before the profile lookup.
+	// Retrying now would fail requests targeting that browser by name.
+	identity := extension.identity
+	if identity.boolean("tokenEstimates") && identity["browserName"] == nil && identity["profileLabel"] == nil {
 		return
 	}
 	waiting := d.parked

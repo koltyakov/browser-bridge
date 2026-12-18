@@ -1329,6 +1329,7 @@ test('background native scheduleNativeReconnect broadcasts disconnect state and 
     timers.scheduled[0].callback();
     assert.equal(connectCalls, 2);
     assert.equal(timers.scheduled[1]?.delay, 500);
+    assert.deepEqual(secondPortMessages, [{ type: 'host.identity', tokenEstimates: true }]);
 
     timers.scheduled[1].callback();
     await flushAsyncWork();
@@ -1354,12 +1355,9 @@ test('background native scheduleNativeReconnect broadcasts disconnect state and 
       true
     );
     assert.equal(findMessage(secondPortMessages, 'host.activity')?.type, 'host.activity');
-    assert.equal(findMessage(secondPortMessages, 'host.identity')?.type, 'host.identity');
-    assert.equal(
-      (findMessage(secondPortMessages, 'host.identity') as { browserExtensionId?: string })
-        ?.browserExtensionId,
-      'test-extension-id'
-    );
+    const identity = findMessage(secondPortMessages.slice(1), 'host.identity');
+    assert.equal(identity?.browserExtensionId, 'test-extension-id');
+    assert.equal(identity?.tokenEstimates, true);
     assert.equal(
       getBridgeRequestMethod(findMessage(secondPortMessages, 'host.bridge_request')),
       'setup.get_status'
@@ -1413,6 +1411,8 @@ test('background native replies to bridge requests that arrive before the stabil
     assert.equal(connectCalls, 2);
     assert.equal(state.nativePort, null);
     assert.equal(state.pendingNativePort, secondNativePort);
+    assert.equal(findMessage(firstPortMessages, 'host.identity')?.tokenEstimates, true);
+    assert.equal(findMessage(secondPortMessages, 'host.identity')?.tokenEstimates, true);
 
     secondNativePort.onMessage.dispatch(
       createRequest({ id: 'early-request', method: 'skill.get_runtime_context' })

@@ -674,6 +674,13 @@ when it has recovered without requiring another connect/disconnect event. */
           afterStableConnection: state.nativePort === candidatePort,
         });
       });
+      // Requests can finish on the pending port before the 500 ms stability
+      // check or the asynchronous browser and profile lookups complete.
+      try {
+        candidatePort.postMessage({ type: 'host.identity', tokenEstimates: true });
+      } catch {
+        // A disconnected port is handled by onDisconnect above.
+      }
     } catch (error) {
       settleReconnect('failure');
       scheduleNativeReconnect(getErrorMessage(error), {

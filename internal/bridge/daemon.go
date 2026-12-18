@@ -715,7 +715,7 @@ func (d *daemon) handleEnvelope(p *peer, message, body object) {
 		d.windows()
 		d.checkExtensionUpdates(time.Now())
 		d.lastExtensionAt = time.Now()
-		d.retryParked()
+		d.retryParked(p)
 	case "extension.update_ready":
 		d.requestExtensionReload(p, message.text("version"))
 	case "extension.update_cancel":
@@ -740,7 +740,7 @@ func (d *daemon) handleEnvelope(p *peer, message, body object) {
 		}
 		d.windows()
 		if p.access {
-			d.retryParked()
+			d.retryParked(p)
 		}
 	case "extension.window_action.request", "extension.window_action.result":
 		d.windowAction(p, message)

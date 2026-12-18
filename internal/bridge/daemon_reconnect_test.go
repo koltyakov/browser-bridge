@@ -12,7 +12,7 @@ func TestRequestsWaitForAReconnectingBrowser(t *testing.T) {
 	d.identity(old, object{"browserName": value("chrome")})
 	d.disconnect(old)
 	d.mu.Lock()
-	d.route(agent, newRequest("page.get_state", nil, nil, 12))
+	d.route(agent, newRequest("page.get_state", nil, object{"target_browser": value("chrome")}, 12))
 	parked := len(d.parked)
 	d.mu.Unlock()
 	if parked != 1 || len(agent.out) != 0 {
@@ -20,6 +20,12 @@ func TestRequestsWaitForAReconnectingBrowser(t *testing.T) {
 	}
 	fresh := serviceTestPeer(t, d, "extension")
 	d.mu.Lock()
+	d.handleEnvelope(fresh, object{"type": value("extension.identity"), "tokenEstimates": value(true)}, nil)
+	d.handleEnvelope(fresh, object{"type": value("extension.access_update"), "accessEnabled": value(true)}, nil)
+	if !fresh.identity.boolean("tokenEstimates") || len(d.parked) != 1 {
+		d.mu.Unlock()
+		t.Fatal("early estimate negotiation must leave requests waiting for browser identity")
+	}
 	d.handleEnvelope(fresh, object{"type": value("extension.identity"), "browserName": value("chrome")}, nil)
 	d.mu.Unlock()
 	if forwarded := serviceNextMessage(t, fresh); forwarded.object("request").text("method") != "page.get_state" {
