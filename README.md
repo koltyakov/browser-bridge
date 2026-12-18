@@ -42,6 +42,10 @@ Browser Bridge lets your coding agent inspect and interact with a tab you alread
 
 If the extension can't connect, run `bbx install` to register it again, then `bbx doctor` to check the connection. See [Troubleshooting](https://github.com/koltyakov/browser-bridge/blob/main/docs/troubleshooting.md) or the [v1 to v2 migration guide](https://github.com/koltyakov/browser-bridge/blob/main/docs/migration-v1-to-v2.md).
 
+## Features
+
+![Browser Bridge feature map](https://raw.githubusercontent.com/koltyakov/browser-bridge/main/assets/mindmap.svg)
+
 ## Use cases
 
 Open **Examples** in the side panel to copy a prompt, or try one of these in your agent.

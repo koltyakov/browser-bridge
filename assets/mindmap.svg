@@ -1,0 +1,327 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 1600 1140" role="img" aria-labelledby="title description">
+  <title id="title">Browser Bridge (BBX) mind map</title>
+  <desc id="description">Browser Bridge connects an agent to a tab or window you share in
+    Chrome, Edge, Brave or another supported browser. Use MCP or the CLI skill to inspect
+    pages, interact with forms, automate actions, debug requests, try reversible edits
+    and record sessions. BBX runs locally by default and supports an optional remote proxy.</desc>
+  <style>
+    :root { background: #0b101a; }
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+      text-anchor: middle;
+      fill: #f5f7fd;
+    }
+    .label { font-size: 28px; font-weight: 650; letter-spacing: -.65px; fill: currentColor; }
+    .leaves text { font-size: 23px; font-weight: 450; letter-spacing: -.3px; fill: #dbe2ef; }
+    .left text { text-anchor: end; }
+    .right text { text-anchor: start; }
+    .wire, .fork, .icon {
+      fill: none;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .wire { stroke-width: 3; stroke-opacity: .83; }
+    .fork { stroke-width: 1.8; stroke-opacity: .57; }
+    .icon { stroke-width: 3; }
+
+    @media print, (max-width: 719px), (prefers-reduced-motion: reduce) {
+      .branch { opacity: 1 !important; }
+    }
+  </style>
+  <defs>
+    <radialGradient id="sky" r="70%">
+      <stop stop-color="#1d2638"/>
+      <stop offset=".58" stop-color="#101724"/>
+      <stop offset="1" stop-color="#0b101a"/>
+    </radialGradient>
+    <pattern id="grid" x="7" y="11" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="13" cy="13" r="1" fill="#96aacd" opacity=".16"/>
+    </pattern>
+    <radialGradient id="aura">
+      <stop stop-color="#ff642c" stop-opacity=".35"/>
+      <stop offset=".55" stop-color="#ff642c" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#ff642c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="core" x2="0" y2="1">
+      <stop stop-color="#2d2a32"/>
+      <stop offset="1" stop-color="#141a27"/>
+    </linearGradient>
+    <linearGradient id="orange" x2=".3" y2="1">
+      <stop stop-color="#ff8741"/>
+      <stop offset="1" stop-color="#ff501a"/>
+    </linearGradient>
+
+    <!-- Mirror the upper left paths around the center ring. -->
+    <g id="pin">
+      <circle r="7" fill="#161e2c" stroke="currentColor" stroke-width="1.8"/>
+      <circle r="3.2" fill="currentColor"/>
+    </g>
+    <g id="curved-arm">
+      <path class="wire" d="M-66 -135 C-136 -278 -113 -405 -278 -405"/>
+      <use xlink:href="#pin" x="-66" y="-135"/>
+    </g>
+    <g id="middle-arm">
+      <path class="wire" d="M-136 -63 C-210 -97 -201 -135 -306 -135"/>
+      <use xlink:href="#pin" x="-136" y="-63"/>
+    </g>
+    <g id="vertical-arm">
+      <path class="wire" d="M0 -150 V-322"/>
+      <use xlink:href="#pin" y="-150"/>
+    </g>
+    <g id="twigs">
+      <g class="fork">
+        <path d="M-42 0 C-94 0 -80 -92 -147 -92"/>
+        <path d="M-42 0 C-94 0 -80 -46 -147 -46"/>
+        <path d="M-42 0 H-147"/>
+        <path d="M-42 0 C-94 0 -80 46 -147 46"/>
+        <path d="M-42 0 C-94 0 -80 92 -147 92"/>
+      </g>
+      <g fill="currentColor">
+        <circle cx="-147" cy="-92" r="4.5"/>
+        <circle cx="-147" cy="-46" r="4.5"/>
+        <circle cx="-147" r="4.5"/>
+        <circle cx="-147" cy="46" r="4.5"/>
+        <circle cx="-147" cy="92" r="4.5"/>
+      </g>
+    </g>
+    <g id="medallion">
+      <circle r="51" fill="currentColor" opacity=".06"/>
+      <circle r="42" fill="#101725" stroke="currentColor" stroke-width="2"/>
+      <circle r="41" fill="currentColor" opacity=".12"/>
+    </g>
+    <g id="cross" stroke="#7183a1" stroke-width="1.5" opacity=".6">
+      <path d="M-6 0 H6 M0 -6 V6"/>
+    </g>
+  </defs>
+
+  <rect width="1600" height="1140" fill="url(#sky)"/>
+  <rect width="1600" height="1140" fill="url(#grid)"/>
+  <g transform="translate(800 570)">
+    <use xlink:href="#cross" x="-754" y="-536"/>
+    <use xlink:href="#cross" x="754" y="-536"/>
+    <use xlink:href="#cross" x="-754" y="536"/>
+    <use xlink:href="#cross" x="754" y="536"/>
+    <g fill="none" stroke="#879bbf">
+      <circle r="370" opacity=".12"/>
+      <circle r="315" stroke-dasharray="2 10" stroke-width="2" opacity=".26"/>
+      <circle r="245" opacity=".17"/>
+    </g>
+    <circle r="245" fill="url(#aura)"/>
+    <circle r="150" fill="#121926" stroke="#ff8854" stroke-opacity=".55" stroke-width="1.5"/>
+    <circle r="142" fill="none" stroke="#ffa06a" stroke-width="4" stroke-dasharray="1 7.11" opacity=".45"/>
+    <circle r="133" fill="url(#core)" stroke="#ff854b" stroke-width="2"/>
+    <g id="bbx-mark" transform="translate(-40 -91)">
+      <path d="M15 15 L63.19 34.12 23.56 66.23Z" stroke="#ff6426" stroke-width="15" fill="none"/>
+      <g fill="url(#orange)" stroke="#28252e" stroke-width="1.6">
+        <circle cx="15" cy="15" r="15"/>
+        <circle cx="63.19" cy="34.12" r="15"/>
+        <circle cx="23.56" cy="66.23" r="15"/>
+      </g>
+    </g>
+    <text y="45" font-size="63" font-weight="800">BBX</text>
+    <text y="78" font-size="18" style="fill:#d7d9e2">Browser Bridge</text>
+
+    <g id="browsers" class="branch" color="#99caff">
+      <animate attributeName="opacity" from="0" to="1" dur=".3s"/>
+      <use xlink:href="#vertical-arm"/>
+      <g transform="translate(0 -364)">
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <rect x="-22" y="-17" width="44" height="34" rx="5"/>
+          <path d="M-22 -6 H22 M-15 -12 H-14 M-8 -12 H-7 M1 -12 H15"/>
+        </g>
+        <text class="label" y="-101">Browsers</text>
+        <g class="leaves">
+          <text y="-68">Chrome, Edge, Brave &amp; more</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="remote" class="branch" color="#ff9668">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.5;1" dur=".6s"/>
+      <use xlink:href="#vertical-arm" transform="scale(1 -1)"/>
+      <g transform="translate(0 364)">
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <circle r="21"/>
+          <ellipse rx="9" ry="21"/>
+          <path d="M-21 0 H21 M-17 -12 Q0 -8 17 -12 M-17 12 Q0 8 17 12"/>
+        </g>
+        <text class="label" y="85">Remote access</text>
+        <g class="leaves">
+          <text y="119">Optional authenticated proxy</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="connect" class="branch" color="#57dfcc">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.17;1" dur=".36s"/>
+      <use xlink:href="#curved-arm"/>
+      <g transform="translate(-320 -405)">
+        <use xlink:href="#twigs"/>
+        <use xlink:href="#medallion"/>
+        <g class="icon" transform="rotate(45)">
+          <path d="M-9 -22 V-10 M9 -22 V-10 M-18 -10 H18 M-14 -10 V0 A14 14 0 0 0 14 0 V-10 M0 14 V24"/>
+        </g>
+        <text class="label" y="88">Agent setup</text>
+        <g class="leaves left" transform="translate(-165 8)">
+          <text y="-92">MCP server</text>
+          <text y="-46">CLI skill</text>
+          <text>Multiple browser profiles</text>
+          <text y="46">Code Mode adapter</text>
+          <text y="92">Setup checks: bbx doctor</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="inspect" class="branch" color="#6abaff">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.29;1" dur=".42s"/>
+      <use xlink:href="#middle-arm"/>
+      <g transform="translate(-348 -135)">
+        <use xlink:href="#twigs"/>
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <circle cx="-5" cy="-5" r="16"/>
+          <path d="M7 7 21 21 M-13 -8 H3 M-13 -1 H-5"/>
+        </g>
+        <text class="label" y="88">Inspection</text>
+        <g class="leaves left" transform="translate(-165 8)">
+          <text y="-92">Find by role or text</text>
+          <text y="-46">Accessibility tree</text>
+          <text>Text &amp; Markdown</text>
+          <text y="46">CSS &amp; layout</text>
+          <text y="92">Check for blocked clicks</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="interact" class="branch" color="#999fff">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.375;1" dur=".48s"/>
+      <use xlink:href="#middle-arm" transform="scale(1 -1)"/>
+      <g transform="translate(-348 135)">
+        <use xlink:href="#twigs"/>
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <path d="M-11 -11 21 1 7 7 1 21Z M7 7 21 21 M-20 -20 -16 -16 M-3 -22 V-17 M-22 -3 H-17"/>
+        </g>
+        <text class="label" y="88">Interaction</text>
+        <g class="leaves left" transform="translate(-165 8)">
+          <text y="-92">Tabs &amp; navigation</text>
+          <text y="-46">Click, type, drag &amp; swipe</text>
+          <text>Forms &amp; dialogs</text>
+          <text y="46">Scroll &amp; resize</text>
+          <text y="92">Uploads &amp; downloads</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="automate" class="branch" color="#cd9aff">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.44;1" dur=".54s"/>
+      <use xlink:href="#curved-arm" transform="scale(1 -1)"/>
+      <g transform="translate(-320 405)">
+        <use xlink:href="#twigs"/>
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <rect x="-21" y="-21" width="15" height="15" rx="4"/>
+          <rect x="6" y="6" width="15" height="15" rx="4"/>
+          <path d="M-14 -6 V6 Q-14 14 -6 14 H6 M12 -21 20 -13 12 -5 M2 -13 H20"/>
+        </g>
+        <text class="label" y="88">Automation</text>
+        <g class="leaves left" transform="translate(-165 8)">
+          <text y="-92">Parallel reads</text>
+          <text y="-46">Token budgets</text>
+          <text>Action sequences</text>
+          <text y="46">Wait for page changes</text>
+          <text y="92">WebMCP with approval</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="access" class="branch" color="#ffbd68">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.17;1" dur=".36s"/>
+      <use xlink:href="#curved-arm" transform="scale(-1 1)"/>
+      <g transform="translate(320 -405)">
+        <use xlink:href="#twigs" transform="scale(-1 1)"/>
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <path d="M0 -22 Q8 -16 18 -15 V-3 Q18 13 0 22 Q-18 13 -18 -3 V-15 Q-8 -16 0 -22Z"/>
+          <path d="M-8 -1 -2 5 9 -6"/>
+        </g>
+        <text class="label" y="88">Permissions</text>
+        <g class="leaves right" transform="translate(165 8)">
+          <text y="-92">Signed-in sessions</text>
+          <text y="-46">Tab or window access</text>
+          <text>Response body controls</text>
+          <text y="46">Activity &amp; token estimates</text>
+          <text y="92">Revoke access anytime</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="debug" class="branch" color="#ff947f">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.29;1" dur=".42s"/>
+      <use xlink:href="#middle-arm" transform="scale(-1 1)"/>
+      <g transform="translate(348 -135)">
+        <use xlink:href="#twigs" transform="scale(-1 1)"/>
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <path d="M-8 -10 V-12 A8 8 0 0 1 8 -12 V-10 M-10 -22 -6 -18 M10 -22 6 -18"/>
+          <rect x="-13" y="-10" width="26" height="31" rx="12"/>
+          <path d="M0 2 V20 M-13 5 H-22 M13 5 H22 M-12 -4 -20 -10 M12 -4 20 -10 M-11 14 -19 20 M11 14 19 20"/>
+        </g>
+        <text class="label" y="88">Debugging</text>
+        <g class="leaves right" transform="translate(165 8)">
+          <text y="-92">Console errors</text>
+          <text y="-46">Network traffic</text>
+          <text>Mock or block requests</text>
+          <text y="46">Storage keys</text>
+          <text y="92">Performance metrics</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="patch" class="branch" color="#ff88b3">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.375;1" dur=".48s"/>
+      <use xlink:href="#middle-arm" transform="scale(-1 -1)"/>
+      <g transform="translate(348 135)">
+        <use xlink:href="#twigs" transform="scale(-1 1)"/>
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <path d="M-19 10 9 -18 Q12 -21 15 -18 L19 -14 Q22 -11 19 -8 L-9 20 -21 22Z"/>
+          <path d="M4 -13 14 -3 M-19 10 -9 20 M3 21 H21"/>
+        </g>
+        <text class="label" y="88">Live patches</text>
+        <g class="leaves right" transform="translate(165 8)">
+          <text y="-92">CSS changes</text>
+          <text y="-46">Text &amp; attributes</text>
+          <text>Toggle CSS classes</text>
+          <text y="46">Verify computed styles</text>
+          <text y="92">Undo individual patches</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="capture" class="branch" color="#a2df86">
+      <animate attributeName="opacity" values="0;0;1" keyTimes="0;.44;1" dur=".54s"/>
+      <use xlink:href="#curved-arm" transform="scale(-1 -1)"/>
+      <g transform="translate(320 405)">
+        <use xlink:href="#twigs" transform="scale(-1 1)"/>
+        <use xlink:href="#medallion"/>
+        <g class="icon">
+          <path d="M-16 -12 H-10 L-6 -19 H6 L10 -12 H16 Q22 -12 22 -6 V12 Q22 18 16 18 H-16 Q-22 18 -22 12 V-6 Q-22 -12 -16 -12Z"/>
+          <circle cy="3" r="9"/>
+        </g>
+        <text class="label" y="88">Capture</text>
+        <g class="leaves right" transform="translate(165 8)">
+          <text y="-92">Full-page screenshots</text>
+          <text y="-46">Element &amp; region captures</text>
+          <text>DOM &amp; visual diffs</text>
+          <text y="46">Record &amp; replay sessions</text>
+          <text y="92">HAR metadata export</text>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
