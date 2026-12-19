@@ -98,9 +98,12 @@ version suffix. Without it, installation selects the latest stable native
 release and does not detect your extension version automatically.
 
 A global install runs browser registration. If npm install scripts were skipped,
-run `bbx install` afterward. npm remains the update manager for this installation;
-the native signed updater does not replace npm's selected executable. See the
-[native CLI guide](./native-cli.md#versions-and-updates).
+run `bbx install` afterward. After installation, the native updater also covers
+npm installs: it checks GitHub Releases for your extension's release line and
+verifies each download against the release's `checksums.txt`. An update is kept
+as a separate managed copy; npm's selected executable stays in place and forwards
+to it. An exact `BBX_VERSION=X.Y.Z` pin turns this off. See the
+[native CLI guide](./native-cli.md#automatic-native-updates).
 
 ## 3. Refresh agent setup
 

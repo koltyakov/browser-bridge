@@ -380,15 +380,19 @@ latter is unfinished activity and is not exported as an entry.
 ## Intercept network requests
 
 ```bash
-bbx intercept add '/api/search' --respond '{"results":[]}' --status 200
-bbx intercept add '/tracker.js' --block
+bbx intercept add '*/api/search*' --respond '{"results":[]}' --status 200
+bbx intercept add '*/tracker.js*' --block
 bbx intercept list
 bbx intercept remove <ruleId>
 bbx intercept clear
 ```
 
 `bbx intercept add <urlPattern>` registers a request interception rule through
-the CDP Fetch domain. Without options the action is `continue` (observe the
+the CDP Fetch domain. The pattern must match the whole request URL, including
+the origin and query string, and is case-sensitive: `*` matches any run of
+characters and `?` matches at most one, so a bare path such as `/api/search`
+matches nothing. Wrap a path in `*` to match it on any origin and with any query.
+Without options the action is `continue` (observe the
 request without changing it). `--block` fails matching requests, and
 `--respond <body>` fulfills them locally with the given body plus an optional
 `--status <code>` (100-599, default 200). Each option may be given at most

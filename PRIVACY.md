@@ -48,13 +48,15 @@ Browser Bridge is designed for local debugging and automation of the browser sta
 
 Ordinary storage inspection does not return value prefixes. Exact Web Storage
 values require a separate key-specific sensitive read, are returned whole or
-rejected whole, are never batched or retried automatically, and produce a
-textual Sensitive access warning in Recent Activity. The warning stores the
-source/category and key length, not the key or value. Powerful explicit methods
-such as page evaluation and DOM inspection can still expose page data by design.
-Every page evaluation is therefore labeled as Sensitive access in Recent
-Activity, and its returned value and derived size are excluded from persisted
-activity diagnostics.
+rejected whole, are never batched or retried automatically, and appear in
+Activity with a **Sensitive** badge and under the **Sensitive** filter. The row
+stores the source, category and key length, not the key or value. Response body
+and IndexedDB record reads are marked the same way, without the request ID,
+database, store, key or value. Powerful explicit methods such as page evaluation
+and DOM inspection can still expose page data by design. Every page evaluation
+therefore appears in Activity as "Page evaluation with sensitive-data access
+capability", without the Sensitive badge, and its returned value and derived
+size are excluded from persisted activity diagnostics.
 
 The CLI and MCP server estimate result sizes locally with an embedded
 tokenizer. For eligible calls they send the originating extension a temporary

@@ -38,8 +38,8 @@ bbx proxy status                  # config, bind address, and daemon reachabilit
 bbx proxy disable                 # remove the config and restart the daemon on local-only transport
 ```
 
-While proxy mode is on, the extension side panel displays a "Remote proxy is on" banner with
-the bind endpoint, so exposure is never silent.
+While proxy mode is on, the extension side panel displays **Remote proxy on** followed by
+the bind endpoint, so exposure is never silent. Expand it to copy `bbx proxy disable`.
 
 ## 2. Open an SSH tunnel from the dev machine
 

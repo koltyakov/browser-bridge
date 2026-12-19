@@ -157,6 +157,10 @@ publisher signature. API, network, checksum, or probe failures keep the installe
 selection unchanged.
 
 Activation preserves the bootstrap executable and verified rollback payloads.
+For npm installs, the bootstrap is npm's selected executable: updates do not
+overwrite it, and it forwards each command to the activated release. A binary
+newer than the activated release, installed later through npm or the standalone
+installer, runs itself instead.
 Automatic updates restart the daemon and native host and request MCP restarts from their owning
 agents. No browser action is replayed. `bbx update status` reports the GitHub
 source, selected line, and payload integrity. Explicit commands are `bbx update

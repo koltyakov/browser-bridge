@@ -127,8 +127,8 @@ Deliberately read one exact sensitive value. Params are discriminated on
 
 The value bypasses token truncation, is never batched or automatically retried,
 and is returned whole or rejected whole at 262,144 decoded bytes
-(`RESULT_TOO_LARGE`). Every attempt creates a Sensitive access Recent Activity
-warning without retaining the key, requestId, database, store, or
+(`RESULT_TOO_LARGE`). Every attempt creates an Activity row with a Sensitive
+badge, without retaining the key, requestId, database, store, or
 value. An unknown `source` returns `INVALID_REQUEST` with
 `details.supportedSources`.
 
