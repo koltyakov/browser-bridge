@@ -42,6 +42,8 @@ export async function postinstall(options = {}) {
   try {
     if (options.initialize) await options.initialize(binary, env);
     else {
+      // The independently selected Go release owns store discovery. Passing a
+      // positional ID here would limit registration to a single extension.
       const result = await exec(binary, ['install', '--preserve-origins'], {
         env,
         timeout: 30_000,

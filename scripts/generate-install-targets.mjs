@@ -8,7 +8,7 @@ import { format } from 'oxfmt';
 
 /** @typedef {{key: string, goos: string, goarch: string, asset: string, runner: string, unixPatterns?: string[], windowsArch?: string}} NativePlatform */
 /** @typedef {{key: string, macDir: string, macNativeMessagingDir?: string, windowsDir: string, windowsRoaming?: boolean, windowsPackageFamily?: string, windowsManifestDir: string, linuxDir: string, linuxSnapDir?: string, linuxNativeMessagingDir?: string, registry: string}} BrowserTarget */
-/** @typedef {{hostName: string, extensionId: string, maxBinaryBytes: number, platforms: NativePlatform[], browsers: BrowserTarget[]}} InstallTargets */
+/** @typedef {{hostName: string, extensionId: string, additionalStoreExtensionIds: Record<string, string>, maxBinaryBytes: number, platforms: NativePlatform[], browsers: BrowserTarget[]}} InstallTargets */
 
 /** @param {unknown} input @returns {asserts input is InstallTargets} */
 export function validateInstallTargets(input) {
@@ -16,6 +16,15 @@ export function validateInstallTargets(input) {
   const source = /** @type {InstallTargets} */ (input);
   assert.match(source.hostName, /^[a-z][a-z0-9_.]+$/u);
   assert.match(source.extensionId, /^[a-p]{32}$/u);
+  const stores = source.additionalStoreExtensionIds;
+  assert(stores && typeof stores === 'object' && !Array.isArray(stores));
+  const ids = new Set([source.extensionId]);
+  for (const [store, id] of Object.entries(stores)) {
+    assert.match(store, /^[a-z]+(?:-[a-z]+)*$/u);
+    assert.match(id, /^[a-p]{32}$/u);
+    assert(!ids.has(id), `Duplicate extension ID for ${store}`);
+    ids.add(id);
+  }
   assert(Number.isSafeInteger(source.maxBinaryBytes) && source.maxBinaryBytes > 0);
   assert(Array.isArray(source.platforms) && source.platforms.length > 0);
   assert(Array.isArray(source.browsers) && source.browsers.length > 0);
@@ -71,7 +80,12 @@ export async function generateInstallTargets(
     JSON.parse(await fs.readFile(path.join(root, 'protocol/install-targets.json'), 'utf8'))
   );
   validateInstallTargets(source);
+  const extensionIds = [source.extensionId, ...Object.values(source.additionalStoreExtensionIds)];
   const quote = JSON.stringify;
+  const additionalIds = extensionIds
+    .slice(1)
+    .map((id) => quote(id))
+    .join(',');
   /** @param {string} filename @param {string} content */
   async function write(filename, content) {
     const destination = path.join(root, filename);
@@ -96,23 +110,36 @@ export async function generateInstallTargets(
     source.platforms.map((entry) => [entry.key, entry.asset])
   );
   const js = `// @ts-check\n// Code generated from protocol/install-targets.json. DO NOT EDIT.\n/** @typedef {{key: string, goos: string, goarch: string, asset: string, runner: string, unixPatterns?: string[], windowsArch?: string}} NativePlatform */\n/** @type {readonly NativePlatform[]} */\nexport const nativePlatforms = Object.freeze(${quote(source.platforms)});\n/** @type {Readonly<Record<string, string>>} */\nexport const nativeTargets = Object.freeze(${quote(nativeTargets)});\nexport const nativeMaxBytes = ${source.maxBinaryBytes};\n`;
-  // Formatting generated JS uses the same pinned formatter as checked-in source.
-  const formatted = await format('install-targets.js', js, {
-    singleQuote: true,
-    tabWidth: 2,
-    semi: true,
-    trailingComma: 'es5',
-  });
-  assert.equal(formatted.errors.length, 0);
-  await write('packages/npm/src/install-targets.js', formatted.code);
+  /** @param {string} filename @param {string} content */
+  async function writeFormatted(filename, content) {
+    const formatted = await format(filename, content, {
+      singleQuote: true,
+      tabWidth: 2,
+      semi: true,
+      trailingComma: 'es5',
+    });
+    assert.equal(formatted.errors.length, 0);
+    await write(filename, formatted.code);
+  }
+  await writeFormatted(
+    'packages/npm/src/install-targets.js',
+    js +
+      `/** @type {readonly string[]} */\nexport const publishedExtensionIds = Object.freeze(${quote(extensionIds)});\n`
+  );
   const go = `// Code generated from protocol/install-targets.json. DO NOT EDIT.\npackage bridge\nconst hostName = ${quote(source.hostName)}\nconst publishedExtensionID = ${quote(source.extensionId)}\nconst nativeMaxBytes = ${source.maxBinaryBytes}\nvar browserRegistry = []browserDefinition{${source.browsers.map((entry) => `{key:${quote(entry.key)}, macDir:${quote(entry.macDir)}, macNativeMessagingDir:${quote(entry.macNativeMessagingDir ?? '')}, windowsDir:${quote(entry.windowsDir)}, windowsRoaming:${entry.windowsRoaming ?? false}, windowsPackageFamily:${quote(entry.windowsPackageFamily ?? '')}, windowsManifestDir:${quote(entry.windowsManifestDir)}, linuxDir:${quote(entry.linuxDir)}, linuxSnapDir:${quote(entry.linuxSnapDir ?? '')}, linuxNativeMessagingDir:${quote(entry.linuxNativeMessagingDir ?? '')}, registry:${quote(entry.registry)}}`).join(',')},}\nvar nativePlatformRegistry = []nativePlatformDefinition{${source.platforms.map((entry) => `{key:${quote(entry.key)}, goos:${quote(entry.goos)}, goarch:${quote(entry.goarch)}, asset:${quote(entry.asset)}}`).join(',')},}\n`;
   await write(
     'internal/bridge/install_targets.gen.go',
-    execFileSync('gofmt', [], { input: go, encoding: 'utf8' })
+    execFileSync('gofmt', [], {
+      input: go + `var publishedExtensionIDs = []string{publishedExtensionID,${additionalIds}}\n`,
+      encoding: 'utf8',
+    })
   );
-  await write(
+  await writeFormatted(
     'packages/extension/src/install-targets.ts',
-    `// Code generated from protocol/install-targets.json. DO NOT EDIT.\nexport const PUBLISHED_EXTENSION_ID = '${source.extensionId}';\nexport const NATIVE_APP_NAME = '${source.hostName}';\n`
+    `// Code generated from protocol/install-targets.json. DO NOT EDIT.
+export const PUBLISHED_EXTENSION_ID = '${source.extensionId}';
+export const PUBLISHED_EXTENSION_IDS: readonly string[] = [PUBLISHED_EXTENSION_ID,${additionalIds}];
+export const NATIVE_APP_NAME = '${source.hostName}';`
   );
   await block(
     'scripts/install.sh',

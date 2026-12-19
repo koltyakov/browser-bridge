@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
@@ -14,7 +16,13 @@ import {
   nativePlatforms,
   nativeTargets,
   nativeMaxBytes,
+  publishedExtensionIds,
 } from '../../../packages/npm/src/install-targets.js';
+import { postinstall } from '../../../packages/npm/bin/postinstall.js';
+import {
+  PUBLISHED_EXTENSION_ID,
+  PUBLISHED_EXTENSION_IDS,
+} from '../../../packages/extension/src/install-targets.js';
 
 const execute = promisify(execFile);
 
@@ -33,6 +41,12 @@ test('installation targets are shared by the builder, npm launcher and generated
     Object.fromEntries(input.platforms.map((entry) => [entry.key, entry.asset]))
   );
   assert.equal(nativeMaxBytes, input.maxBinaryBytes);
+  assert.equal(PUBLISHED_EXTENSION_ID, 'jjjkmmcdkpcgamlopogicbnnhdgebhie');
+  assert.deepEqual(publishedExtensionIds, [
+    input.extensionId,
+    ...Object.values(input.additionalStoreExtensionIds),
+  ]);
+  assert.deepEqual(PUBLISHED_EXTENSION_IDS, publishedExtensionIds);
 });
 
 test('installation target validation rejects collisions and unsafe generated identifiers', async () => {
@@ -48,6 +62,18 @@ test('installation target validation rejects collisions and unsafe generated ide
     },
     (input: InstallTargets) => {
       input.extensionId = 'invalid';
+    },
+    (input: InstallTargets) => {
+      input.additionalStoreExtensionIds = { edge: input.extensionId };
+    },
+    (input: InstallTargets) => {
+      input.additionalStoreExtensionIds = { edge: 'a'.repeat(32), opera: 'a'.repeat(32) };
+    },
+    (input: InstallTargets) => {
+      input.additionalStoreExtensionIds = { edge: 'q'.repeat(32) };
+    },
+    (input: InstallTargets) => {
+      input.additionalStoreExtensionIds = { 'bad/store': 'a'.repeat(32) };
     },
     (input: InstallTargets) => {
       input.browsers[0].linuxDir = '../escape';
@@ -158,7 +184,7 @@ test('Windows-style Git checkouts preserve LF generated installation files', asy
   await generateInstallTargets(true, directory);
 });
 
-test('one new platform generates every consumer and stale output fails check mode', async (t) => {
+async function targetFixture(t: TestContext) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bbx-targets-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   for (const name of [
@@ -172,6 +198,11 @@ test('one new platform generates every consumer and stale output fails check mod
     await fs.mkdir(path.join(directory, name), { recursive: true });
   for (const name of ['scripts/install.sh', 'scripts/install.ps1', '.github/workflows/native.yml'])
     await fs.copyFile(new URL(`../../../${name}`, import.meta.url), path.join(directory, name));
+  return directory;
+}
+
+test('one new platform generates every consumer and stale output fails check mode', async (t) => {
+  const directory = await targetFixture(t);
   const input = await source();
   input.platforms.push({
     key: 'linux-riscv64',
@@ -197,3 +228,98 @@ test('one new platform generates every consumer and stale output fails check mod
   await generateInstallTargets(false, directory);
   await generateInstallTargets(true, directory);
 });
+
+test(
+  'global npm setup discovers a secondary store ID and registers both origins',
+  {
+    // A real Windows install would write to HKCU. Go fixture tests cover the registry.
+    skip: process.platform === 'win32',
+    timeout: 120_000,
+  },
+  async (t) => {
+    const root = await targetFixture(t);
+    const input = await source();
+    const secondary = 'b'.repeat(32);
+    input.additionalStoreExtensionIds = { 'test-store': secondary };
+    await fs.writeFile(path.join(root, 'protocol/install-targets.json'), JSON.stringify(input));
+    await generateInstallTargets(false, root);
+    for (const file of [
+      'packages/npm/src/install-targets.js',
+      'packages/extension/src/install-targets.ts',
+    ]) {
+      const generated = await fs.readFile(path.join(root, file), 'utf8');
+      assert(generated.includes(input.extensionId) && generated.includes(secondary), file);
+    }
+
+    // Build a fixture release without changing the checkout or trusting a test ID in production.
+    const goTargets = 'internal/bridge/install_targets.gen.go';
+    const overlay = path.join(root, 'overlay.json');
+    const original = fileURLToPath(new URL(`../../../${goTargets}`, import.meta.url));
+    await fs.writeFile(
+      overlay,
+      JSON.stringify({ Replace: { [original]: path.join(root, goTargets) } })
+    );
+    const binary = path.join(root, 'bbx');
+    const platform = nativePlatforms.find(
+      (entry) => entry.key === `${process.platform}-${process.arch}`
+    );
+    assert(platform);
+    const target = `go-${platform.goos}-${platform.goarch}`;
+    await execute(
+      'go',
+      [
+        'build',
+        '-overlay',
+        overlay,
+        '-trimpath',
+        '-buildvcs=false',
+        '-tags=nethttpomithttp2,purego',
+        '-gcflags=all=-l',
+        `-ldflags=-s -w -funcalign=8 -X github.com/koltyakov/browser-bridge/internal/bridge.buildTarget=${target}`,
+        '-o',
+        binary,
+        './cmd/bbx',
+      ],
+      { env: { ...process.env, CGO_ENABLED: '0' } }
+    );
+    const body = await fs.readFile(binary);
+    const digest = createHash('sha256').update(body).digest('hex');
+    const { asset } = platform;
+    const home = path.join(root, 'home');
+    const env = {
+      HOME: home,
+      BROWSER_BRIDGE_HOME: path.join(home, 'runtime'),
+      BBX_AUTO_UPDATE: 'off',
+      npm_config_global: 'true',
+    };
+    const version = (await execute(binary, ['--version'], { env })).stdout.trim();
+    const edge =
+      process.platform === 'darwin'
+        ? path.join(home, 'Library/Application Support/Microsoft Edge')
+        : path.join(home, '.config/microsoft-edge');
+    const profile = path.join(edge, 'Default/Extensions', secondary, '1.0.0_0');
+    await fs.mkdir(profile, { recursive: true });
+    await fs.writeFile(path.join(profile, 'manifest.json'), '{}');
+    await postinstall({
+      root,
+      env,
+      fetchFn: async (url) => {
+        if (String(url).startsWith('https://api.github.com/'))
+          return Response.json({
+            tag_name: `v${version}`,
+            draft: false,
+            prerelease: false,
+            assets: [{ name: asset, size: body.length }],
+          });
+        if (String(url).endsWith('/checksums.txt')) return new Response(`${digest}  ${asset}\n`);
+        return new Response(body);
+      },
+    });
+    const manifest = path.join(edge, 'NativeMessagingHosts', `${input.hostName}.json`);
+    const host = JSON.parse(await fs.readFile(manifest, 'utf8')) as { allowed_origins: string[] };
+    assert.deepEqual(
+      host.allowed_origins,
+      [input.extensionId, secondary].map((id) => `chrome-extension://${id}/`)
+    );
+  }
+);

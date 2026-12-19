@@ -9,7 +9,6 @@ import type {
 } from '../src/sidepanel-runtime.js';
 import {
   AGENT_CONNECT_PROMPT,
-  PUBLISHED_EXTENSION_ID,
   createSetupInstallMessage,
   formatTabActivityAge,
   getSidepanelAgentStatusView,
@@ -1001,7 +1000,6 @@ function renderNativeStatus(
     connected,
     error,
     runtimeId: chrome.runtime.id,
-    publishedExtensionId: PUBLISHED_EXTENSION_ID,
   });
   nativeIndicator.dataset.connected = String(connected);
   nativeIndicator.title = view.label;

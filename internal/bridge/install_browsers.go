@@ -56,14 +56,14 @@ func (s nativeRegistrationSystem) browserHasRegistration(ctx context.Context, c 
 	return false, errors.Join(failures...)
 }
 
-// Inspect only known browser profile locations and the requested extension ID.
+// Inspect only known browser profile locations and the requested extension IDs.
 // Browser installation alone is not a reason to register a native host, and an
 // unrelated unpacked extension must not gain access by copying BBX's name.
 func installDetectBrowsers(ctx context.Context, c config, extensionID string, system nativeRegistrationSystem) ([]string, []string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	id, explicit, err := installRequestedExtensionID(extensionID, system)
+	ids, explicit, err := installRequestedExtensionIDs(extensionID, system)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -83,7 +83,7 @@ func installDetectBrowsers(ctx context.Context, c config, extensionID string, sy
 			browsers = append(browsers, browser)
 			continue
 		}
-		installed, profileErr := system.browserHasExtension(ctx, browser, id)
+		installed, profileErr := system.browserHasExtension(ctx, browser, ids...)
 		if installed {
 			browsers = append(browsers, browser)
 		}
@@ -101,7 +101,7 @@ func installDetectBrowsers(ctx context.Context, c config, extensionID string, sy
 	return browsers, warnings, nil
 }
 
-func installBrowserHasExtension(ctx context.Context, root, extensionID string) (bool, error) {
+func installBrowserHasExtension(ctx context.Context, root string, ids ...string) (bool, error) {
 	// Windows can report ReadDir(file) as PATH_NOT_FOUND. Distinguish a
 	// missing profile from a malformed existing root before interpreting it.
 	info, err := os.Stat(root)
@@ -136,23 +136,26 @@ func installBrowserHasExtension(ctx context.Context, root, extensionID string) (
 		}
 		// Store installs have an extension directory. Preferences also identify
 		// unpacked installs, whose source may live outside the browser profile.
-		versions, readErr := os.ReadDir(filepath.Join(directory, "Extensions", extensionID))
-		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-			failures = append(failures, readErr)
-		}
-		for _, version := range versions {
-			if !version.IsDir() {
-				continue
+		for _, id := range ids {
+			extensionDir := filepath.Join(directory, "Extensions", id)
+			versions, readErr := os.ReadDir(extensionDir)
+			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+				failures = append(failures, readErr)
 			}
-			manifest := filepath.Join(directory, "Extensions", extensionID, version.Name(), "manifest.json")
-			if info, statErr := os.Stat(manifest); statErr == nil && info.Mode().IsRegular() {
-				return true, nil
-			} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-				failures = append(failures, statErr)
+			for _, version := range versions {
+				if !version.IsDir() {
+					continue
+				}
+				manifest := filepath.Join(extensionDir, version.Name(), "manifest.json")
+				if info, statErr := os.Stat(manifest); statErr == nil && info.Mode().IsRegular() {
+					return true, nil
+				} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+					failures = append(failures, statErr)
+				}
 			}
 		}
 		for _, filename := range []string{"Preferences", "Secure Preferences"} {
-			installed, readErr := installPreferencesHaveExtension(filepath.Join(directory, filename), extensionID)
+			installed, readErr := installPreferencesHaveExtension(filepath.Join(directory, filename), ids)
 			if installed {
 				return true, nil
 			}
@@ -164,7 +167,7 @@ func installBrowserHasExtension(ctx context.Context, root, extensionID string) (
 	return false, errors.Join(failures...)
 }
 
-func installPreferencesHaveExtension(path, extensionID string) (bool, error) {
+func installPreferencesHaveExtension(path string, ids []string) (bool, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -183,9 +186,11 @@ func installPreferencesHaveExtension(path, extensionID string) (bool, error) {
 	if err := json.NewDecoder(io.LimitReader(file, 16<<20)).Decode(&preferences); err != nil {
 		return false, fmt.Errorf("read extension registrations in %s: %w", path, err)
 	}
-	var registration map[string]json.RawMessage
-	if err := json.Unmarshal(preferences.Extensions.Settings[extensionID], &registration); err != nil {
-		return false, nil
+	for _, id := range ids {
+		var registration map[string]json.RawMessage
+		if json.Unmarshal(preferences.Extensions.Settings[id], &registration) == nil && len(registration) > 0 {
+			return true, nil
+		}
 	}
-	return len(registration) > 0, nil
+	return false, nil
 }

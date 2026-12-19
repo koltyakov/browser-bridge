@@ -21,6 +21,96 @@ func installTestBrowserExtension(t *testing.T, system nativeRegistrationSystem, 
 	installTestWrite(t, filepath.Join(installTestBrowserProfile(system, browser, profile), "Extensions", id, "2.1.0_0", "manifest.json"), `{"manifest_version":3,"name":"Browser Bridge","version":"2.1.0"}`)
 }
 
+func TestMultipleStoreRegistrations(t *testing.T) {
+	ctx := context.Background()
+	secondary, custom := strings.Repeat("b", 32), strings.Repeat("c", 32)
+	storeIDs := []string{publishedExtensionID, secondary}
+	for _, tc := range []struct {
+		name      string
+		existing  []string
+		installed []string
+		want      []string
+	}{
+		{"fresh", nil, nil, storeIDs},
+		{"upgrade", []string{publishedExtensionID}, nil, storeIDs},
+		{"duplicate", []string{publishedExtensionID, publishedExtensionID}, nil, storeIDs},
+		{"secondary first", []string{secondary}, nil, []string{secondary, publishedExtensionID}},
+		{"custom only", []string{custom}, nil, []string{custom}},
+		{"custom with secondary", []string{custom}, []string{secondary}, []string{custom, secondary}},
+		{"both detected", []string{custom}, storeIDs, []string{custom, publishedExtensionID, secondary}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeRegistrationFixture(t)
+			f.system.storeIDs = storeIDs
+			path := f.system.candidates(f.config, "edge")[0]
+			if tc.existing != nil {
+				f.writeManifest(t, path, tc.existing...)
+			}
+			for _, id := range tc.installed {
+				installTestBrowserExtension(t, f.system, "edge", "Work", id)
+			}
+			var want []string
+			for _, id := range tc.want {
+				want = append(want, "chrome-extension://"+id+"/")
+			}
+			for range 2 {
+				result, err := installDetectedBrowser(ctx, f.config, "edge", "", f.system)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				manifest, err := decodeObject(raw)
+				if err != nil || result.text("extensionId") != tc.want[0] {
+					t.Fatalf("result=%s err=%v", result, err)
+				}
+				for _, field := range []json.RawMessage{manifest["allowed_origins"], result["allowedOrigins"]} {
+					var got []string
+					if err := json.Unmarshal(field, &got); err != nil || !reflect.DeepEqual(got, want) {
+						t.Fatalf("got %s want %v err=%v", field, want, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMultipleStoreDiscoveryAndOverrides(t *testing.T) {
+	f := newNativeRegistrationFixture(t)
+	ctx := context.Background()
+	secondary, custom := strings.Repeat("b", 32), strings.Repeat("c", 32)
+	f.system.storeIDs = []string{publishedExtensionID, secondary}
+	installTestBrowserExtension(t, f.system, "chrome", "Default", publishedExtensionID)
+	installTestBrowserExtension(t, f.system, "edge", "Work", secondary)
+	installTestBrowserExtension(t, f.system, "brave", "Default", custom)
+	installTestWrite(t, filepath.Join(installTestBrowserProfile(f.system, "opera", ""), "Secure Preferences"),
+		`{"extensions":{"settings":{"`+secondary+`":{"manifest":{"version":"3.1.0"}},"`+publishedExtensionID+`":{"manifest":{"version":"2.9.0"}},"`+custom+`":{"manifest":{"version":"9.9.0"}}}}}`)
+	check := func(id string, want []string) {
+		t.Helper()
+		got, warnings, err := installDetectBrowsers(ctx, f.config, id, f.system)
+		if err != nil || len(warnings) != 0 || !reflect.DeepEqual(got, want) {
+			t.Fatalf("browsers=%v want=%v warnings=%v err=%v", got, want, warnings, err)
+		}
+	}
+	check("", []string{"chrome", "edge", "opera"})
+	if got := updateExtensionVersionWithSystem(ctx, f.system, ""); got != "3.1.0" {
+		t.Fatal("expected newest store version, got", got)
+	}
+	t.Setenv("BROWSER_BRIDGE_EXTENSION_ID", publishedExtensionID)
+	check("", []string{"chrome", "opera"})
+	check(secondary, []string{"edge", "opera"})
+	if got := updateExtensionVersionWithSystem(ctx, f.system, ""); got != "2.9.0" {
+		t.Fatal("version detection ignored explicit ID", got)
+	}
+	result, err := installNativeRegistrationWithSystem(ctx, f.config, "edge", secondary, false, f.system)
+	if err != nil || result.text("extensionId") != secondary ||
+		string(result["allowedOrigins"]) != `["chrome-extension://`+secondary+`/"]` {
+		t.Fatalf("explicit ID broadened: %s %v", result, err)
+	}
+}
+
 func TestInstallDetectBrowsersAcrossPlatforms(t *testing.T) {
 	for _, platform := range []string{"darwin", "linux", "windows"} {
 		t.Run(platform, func(t *testing.T) {

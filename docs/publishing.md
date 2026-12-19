@@ -10,7 +10,8 @@ This repo publishes three kinds of release artifacts:
 3. The npm bootstrap/launcher package, which selects native releases at installation
 
 The extension depends on the local native host installed by `bbx install`. npm is the bootstrap and launcher, with zero runtime npm dependencies; the Go executable provides the CLI, native host, daemon, and MCP server. Global npm installation downloads the latest stable binary, or a native version selected with `BBX_VERSION`, and initializes browser registration. Local dependency installation does not register browsers. If scripts were skipped, the first command downloads the binary and the user runs `bbx install` explicitly.
-The native runtime embeds the Browser Bridge store extension ID, so end-user docs should default to plain `bbx install`. Only unpacked or non-store builds should require `bbx install <extension-id>` or `BROWSER_BRIDGE_EXTENSION_ID=<extension-id>`.
+
+Keep the Chrome Web Store ID in `extensionId` in [protocol/install-targets.json](../protocol/install-targets.json). Add each verified store-assigned ID to `additionalStoreExtensionIds`, keyed by store name, then run `make generate-protocol`. Never add placeholders: each ID grants access to the native host. The Go release selected by npm or the standalone installer must include the new ID for automatic setup to work. Use plain `bbx install` for store builds and `bbx install <extension-id>` for unpacked builds.
 
 ## Version source
 

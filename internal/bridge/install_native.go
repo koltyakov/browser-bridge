@@ -278,17 +278,18 @@ func installNativeRegistrationWithSystem(ctx context.Context, c config, browser,
 	return installNativeRegistrations(ctx, c, browser, extensionID, preserveOrigins, system, false)
 }
 
-func installRequestedExtensionID(extensionID string, system nativeRegistrationSystem) (string, bool, error) {
-	explicit := extensionID != ""
-	if !explicit {
+func installRequestedExtensionIDs(extensionID string, system nativeRegistrationSystem) ([]string, bool, error) {
+	if extensionID == "" {
 		if fromEnv, exists := system.lookup("BROWSER_BRIDGE_EXTENSION_ID"); exists {
-			extensionID, explicit = fromEnv, true
+			extensionID = fromEnv
+		} else if len(system.storeIDs) > 0 {
+			return system.storeIDs, false, nil
 		} else {
-			extensionID = publishedExtensionID
+			return publishedExtensionIDs, false, nil
 		}
 	}
 	id, err := installParseExtensionID(extensionID)
-	return id, explicit, err
+	return []string{id}, true, err
 }
 
 type nativeRegistrationPlan struct {
@@ -296,11 +297,65 @@ type nativeRegistrationPlan struct {
 	file   nativeRegistrationFile
 }
 
+type nativeOriginPolicy struct {
+	ids      []string
+	explicit bool
+	preserve bool
+	profiles []string
+}
+
+// New hosts and upgrades of store-only hosts accept every published ID.
+// Custom allowlists gain only IDs detected in this manifest's own profiles.
+func (p nativeOriginPolicy) merge(ctx context.Context, existing, migrated []string) ([]string, string) {
+	if p.explicit && !p.preserve {
+		existing = nil
+	}
+	storeOnly := true
+	primary := ""
+	var origins []string
+	for _, origin := range existing {
+		if installContains(origins, origin) {
+			continue
+		}
+		origins = append(origins, origin)
+		id, err := installParseExtensionID(origin)
+		if err != nil || !installContains(p.ids, id) {
+			storeOnly = false
+		}
+		if err == nil && primary == "" {
+			primary = id
+		}
+	}
+	if primary == "" {
+		primary = p.ids[0]
+	}
+	// The requested IDs and migrated origins have already been validated.
+	for _, id := range p.ids {
+		origin := "chrome-extension://" + id + "/"
+		if installContains(origins, origin) {
+			continue
+		}
+		if !p.explicit && !storeOnly {
+			if installed, _ := installProfileRootsHaveExtension(ctx, p.profiles, id); !installed {
+				continue
+			}
+		}
+		origins = append(origins, origin)
+	}
+	for _, id := range migrated {
+		origin := "chrome-extension://" + id + "/"
+		if !installContains(origins, origin) {
+			origins = append(origins, origin)
+		}
+	}
+	return origins, primary
+}
+
 func installNativeRegistrations(ctx context.Context, c config, browser, extensionID string, preserveOrigins bool, system nativeRegistrationSystem, detected bool) (object, error) {
 	if !installContains(installBrowsers, browser) {
 		return nil, fmt.Errorf("unsupported browser %q", browser)
 	}
-	id, _, err := installRequestedExtensionID(extensionID, system)
+	ids, explicit, err := installRequestedExtensionIDs(extensionID, system)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +368,7 @@ func installNativeRegistrations(ctx context.Context, c config, browser, extensio
 		return nil, err
 	}
 	var roots []string
-	if detected {
+	if detected && !explicit {
 		// An unreadable profile must not block repair of an existing host.
 		// Discovery reports inspection errors separately.
 		roots, _ = system.browserProfileRoots(browser)
@@ -325,16 +380,12 @@ func installNativeRegistrations(ctx context.Context, c config, browser, extensio
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		additionalIDs := []string{}
-		// Preserve each root's allowlist independently. An ID installed only
-		// in Snap must not be added to a native-only custom registration.
-		if detected {
-			profiles := system.profileRootsForManifest(browser, path, roots)
-			if installed, _ := installProfileRootsHaveExtension(ctx, profiles, id); installed {
-				additionalIDs = append(additionalIDs, id)
-			}
+		// Snap and native Chromium may have independent custom allowlists.
+		policy := nativeOriginPolicy{
+			ids: ids, explicit: explicit, preserve: preserveOrigins,
+			profiles: system.profileRootsForManifest(browser, path, roots),
 		}
-		plan, err := prepareNativeRegistration(c, browser, extensionID, preserveOrigins, system, path, launcherPath, additionalIDs)
+		plan, err := prepareNativeRegistration(ctx, c, browser, policy, system, path, launcherPath)
 		if err != nil {
 			return nil, err
 		}
@@ -371,8 +422,9 @@ func nativeRegistrationResultPaths(result object) []string {
 	return []string{result.text("manifestPath")}
 }
 
-func prepareNativeRegistration(c config, browser, extensionID string, preserveOrigins bool, system nativeRegistrationSystem, manifestPath, launcherPath string, additionalIDs []string) (*nativeRegistrationPlan, error) {
+func prepareNativeRegistration(ctx context.Context, c config, browser string, policy nativeOriginPolicy, system nativeRegistrationSystem, manifestPath, launcherPath string) (*nativeRegistrationPlan, error) {
 	manifest := object{}
+	var additionalIDs []string
 	var err error
 	// Read a legacy browser-only registration for migration, but resolve
 	// diagnostics to the directory the browser actually queries.
@@ -391,10 +443,6 @@ func prepareNativeRegistration(c config, browser, extensionID string, preserveOr
 	} else if !errors.Is(readErr, os.ErrNotExist) {
 		return nil, readErr
 	}
-	extensionID, explicit, err := installRequestedExtensionID(extensionID, system)
-	if err != nil {
-		return nil, err
-	}
 	owners, err := system.registrationOwners(c, browser, manifestPath, manifest)
 	if err != nil {
 		return nil, err
@@ -407,7 +455,7 @@ func prepareNativeRegistration(c config, browser, extensionID string, preserveOr
 			(manifest.text("name") != hostName || manifest.text("type") != "stdio" || manifest.text("path") != launcherPath) {
 			return nil, fmt.Errorf("shared native host %s belongs to another installation; refusing to redirect it", manifestPath)
 		}
-		preserveOrigins = preserveOrigins || system.macSharedBrowser(browser) || len(owners) > 1 || len(owners) == 1 && !installContains(owners, browser)
+		policy.preserve = policy.preserve || system.macSharedBrowser(browser) || len(owners) > 1 || len(owners) == 1 && !installContains(owners, browser)
 		// Shared consumers can authorize different BBX IDs at this path.
 		// An explicit scoped install must not discard another owner's origins.
 		if !installContains(owners, browser) {
@@ -434,7 +482,7 @@ func prepareNativeRegistration(c config, browser, extensionID string, preserveOr
 			}
 		}
 	}
-	if system.platform == "windows" && system.sharedRegistration(browser) && preserveOrigins {
+	if system.platform == "windows" && system.sharedRegistration(browser) && policy.preserve {
 		// A browser may already have its own manifest from an older installer
 		// even though its primary registry is now shared with other browsers.
 		// Carry that allowlist into the shared host instead of silently losing it.
@@ -469,35 +517,13 @@ func prepareNativeRegistration(c config, browser, extensionID string, preserveOr
 			}
 		}
 	}
-	if explicit && preserveOrigins {
-		additionalIDs = append(additionalIDs, extensionID)
-	}
-	origins := []string{"chrome-extension://" + extensionID + "/"}
 	var existingOrigins []string
 	if raw, exists := manifest["allowed_origins"]; exists {
 		if err := json.Unmarshal(raw, &existingOrigins); err != nil {
 			return nil, fmt.Errorf("invalid allowed_origins in %s: %w", manifestPath, err)
 		}
 	}
-	if len(existingOrigins) > 0 && (!explicit || preserveOrigins) {
-		origins = existingOrigins
-		for _, origin := range origins {
-			if id, parseErr := installParseExtensionID(origin); parseErr == nil {
-				extensionID = id
-				break
-			}
-		}
-	}
-	for _, additionalID := range additionalIDs {
-		id, err := installParseExtensionID(additionalID)
-		if err != nil {
-			return nil, err
-		}
-		origin := "chrome-extension://" + id + "/"
-		if !installContains(origins, origin) {
-			origins = append(origins, origin)
-		}
-	}
+	origins, extensionID := policy.merge(ctx, existingOrigins, additionalIDs)
 	manifest["name"], manifest["description"] = value(hostName), value("Browser Bridge native host")
 	manifest["path"], manifest["type"], manifest["allowed_origins"] = value(launcherPath), value("stdio"), value(origins)
 	data, err := json.MarshalIndent(manifest, "", "  ")

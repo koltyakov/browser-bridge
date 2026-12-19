@@ -33,7 +33,7 @@ func updateInstalledExtensionVersion(ctx context.Context, observed string) strin
 // the update line after an extension has been removed or disabled.
 func updateExtensionVersionWithSystem(ctx context.Context, system nativeRegistrationSystem, observed string) string {
 	newest := updateNewestVersion("", observed)
-	id, _, err := installRequestedExtensionID("", system)
+	ids, _, err := installRequestedExtensionIDs("", system)
 	if err != nil {
 		return newest
 	}
@@ -57,7 +57,7 @@ func updateExtensionVersionWithSystem(ctx context.Context, system nativeRegistra
 					return newest
 				}
 				for _, filename := range []string{"Preferences", "Secure Preferences"} {
-					newest = updateNewestVersion(newest, updateProfileExtensionVersion(directory, filename, id))
+					newest = updateNewestVersion(newest, updateProfileExtensionVersion(directory, filename, ids))
 				}
 			}
 		}
@@ -65,28 +65,39 @@ func updateExtensionVersionWithSystem(ctx context.Context, system nativeRegistra
 	return newest
 }
 
-func updateProfileExtensionVersion(directory, filename, id string) string {
+type updateExtensionEntry struct {
+	Path           string          `json:"path"`
+	State          *int            `json:"state"`
+	DisableReasons json.RawMessage `json:"disable_reasons"`
+	Manifest       struct {
+		Version string `json:"version"`
+	} `json:"manifest"`
+}
+
+func updateProfileExtensionVersion(directory, filename string, ids []string) string {
 	raw, err := updateReadRegular(filepath.Join(directory, filename), 16<<20)
 	if err != nil {
 		return ""
 	}
 	var preferences struct {
 		Extensions struct {
-			Settings map[string]struct {
-				Path           string          `json:"path"`
-				State          *int            `json:"state"`
-				DisableReasons json.RawMessage `json:"disable_reasons"`
-				Manifest       struct {
-					Version string `json:"version"`
-				} `json:"manifest"`
-			} `json:"settings"`
+			Settings map[string]updateExtensionEntry `json:"settings"`
 		} `json:"extensions"`
 	}
 	if err := json.Unmarshal(raw, &preferences); err != nil {
 		return ""
 	}
-	entry, exists := preferences.Extensions.Settings[id]
-	if !exists || entry.State != nil && *entry.State == 0 {
+	newest := ""
+	for _, id := range ids {
+		if entry, exists := preferences.Extensions.Settings[id]; exists {
+			newest = updateNewestVersion(newest, updateRegisteredExtensionVersion(directory, entry))
+		}
+	}
+	return newest
+}
+
+func updateRegisteredExtensionVersion(directory string, entry updateExtensionEntry) string {
+	if entry.State != nil && *entry.State == 0 {
 		return ""
 	}
 	if reason := string(entry.DisableReasons); reason != "" && reason != "[]" && reason != "0" && reason != "null" {

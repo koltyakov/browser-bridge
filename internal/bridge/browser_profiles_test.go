@@ -67,6 +67,8 @@ func TestChromiumMultiRootRegistrationPreservesIndependentOrigins(t *testing.T) 
 		t.Run(installedRoot, func(t *testing.T) {
 			f, native, snap := chromiumProfileFixture(t)
 			custom := strings.Repeat("d", 32)
+			secondary := strings.Repeat("b", 32)
+			f.system.storeIDs = []string{publishedExtensionID, secondary}
 			nativeID, snapID := custom, publishedExtensionID
 			profile := snap
 			if installedRoot == "native" {
@@ -77,6 +79,7 @@ func TestChromiumMultiRootRegistrationPreservesIndependentOrigins(t *testing.T) 
 			f.writeManifest(t, nativeManifest, nativeID)
 			f.writeManifest(t, snapManifest, snapID)
 			writeProfileExtension(t, profile, publishedExtensionID)
+			writeProfileExtension(t, profile, secondary)
 			ctx := context.Background()
 			for range 2 {
 				result, err := installDetectedBrowser(ctx, f.config, "chromium", "", f.system)
@@ -94,8 +97,12 @@ func TestChromiumMultiRootRegistrationPreservesIndependentOrigins(t *testing.T) 
 				}
 				manifest, err := decodeObject(raw)
 				var origins []string
+				want := []string{"chrome-extension://" + id + "/"}
+				if id == publishedExtensionID {
+					want = append(want, "chrome-extension://"+secondary+"/")
+				}
 				if err != nil || json.Unmarshal(manifest["allowed_origins"], &origins) != nil ||
-					!reflect.DeepEqual(origins, []string{"chrome-extension://" + id + "/"}) ||
+					!reflect.DeepEqual(origins, want) ||
 					manifest.text("userProperty") != "keep" || manifest[nativeRegistrationOwnersKey] != nil {
 					t.Fatalf("mixed root origins or ownership: %s", raw)
 				}

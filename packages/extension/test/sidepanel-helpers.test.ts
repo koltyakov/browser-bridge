@@ -920,7 +920,6 @@ test('getSidepanelNativeStatusView derives install commands and disconnected lab
       connected: false,
       error: 'bridge down',
       runtimeId: 'dev-extension-id',
-      publishedExtensionId: 'jjjkmmcdkpcgamlopogicbnnhdgebhie',
     }),
     {
       hidden: false,
@@ -937,7 +936,6 @@ test('getSidepanelNativeStatusView derives install commands and disconnected lab
     getSidepanelNativeStatusView({
       connected: true,
       runtimeId: 'jjjkmmcdkpcgamlopogicbnnhdgebhie',
-      publishedExtensionId: 'jjjkmmcdkpcgamlopogicbnnhdgebhie',
     }),
     {
       hidden: true,
@@ -965,7 +963,6 @@ test('getSidepanelNativeStatusView points daemon failures at bbx-daemon', () => 
         connected: false,
         error,
         runtimeId: 'dev-extension-id',
-        publishedExtensionId: 'jjjkmmcdkpcgamlopogicbnnhdgebhie',
       }).diagnosticMessage,
       `Native host unreachable for 10s. Last error: ${error} Run: bbx-daemon or bbx doctor`
     );
@@ -984,7 +981,6 @@ test('host-exit diagnostics explain uncertainty without prescribing a fix or alt
       connected: false,
       error,
       runtimeId: 'dev-extension-id',
-      publishedExtensionId: 'jjjkmmcdkpcgamlopogicbnnhdgebhie',
     });
     assert.equal(view.label, error);
     assert.equal(
@@ -1007,7 +1003,6 @@ test('missing and forbidden native-host diagnostics still recommend browser regi
       connected: false,
       error,
       runtimeId: 'dev-extension-id',
-      publishedExtensionId: 'jjjkmmcdkpcgamlopogicbnnhdgebhie',
     });
     assert.equal(
       view.diagnosticMessage,

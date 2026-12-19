@@ -142,8 +142,7 @@ export type SidepanelAgentStatusViewState = {
 };
 
 const MANAGED_CLIENT_PACKAGE = '@browserbridge/bbx';
-import { PUBLISHED_EXTENSION_ID } from './install-targets.js';
-export { PUBLISHED_EXTENSION_ID };
+import { PUBLISHED_EXTENSION_IDS } from './install-targets.js';
 
 export function getNpmInstallCommand(version: string): string {
   const versionMatch = /^(\d+\.\d+)(?:\.|$)/u.exec(version);
@@ -166,7 +165,7 @@ export function getStandaloneInstallView(
         : null;
   if (!arch) return null;
   const scriptsUrl = 'https://raw.githubusercontent.com/koltyakov/browser-bridge/main/scripts';
-  const customExtension = runtimeId !== PUBLISHED_EXTENSION_ID;
+  const customExtension = !PUBLISHED_EXTENSION_IDS.includes(runtimeId);
   if (platform.os === 'win' && arch === 'x64') {
     const extensionOption = customExtension ? ` -ExtensionId '${runtimeId}'` : '';
     return {
@@ -728,15 +727,14 @@ export function getSidepanelNativeStatusView({
   connected,
   error,
   runtimeId,
-  publishedExtensionId,
 }: {
   connected: boolean;
   error?: string;
   runtimeId: string;
-  publishedExtensionId: string;
 }): SidepanelNativeStatusView {
-  const installCommand =
-    runtimeId === publishedExtensionId ? 'bbx install' : `bbx install ${runtimeId}`;
+  const installCommand = PUBLISHED_EXTENSION_IDS.includes(runtimeId)
+    ? 'bbx install'
+    : `bbx install ${runtimeId}`;
   return {
     hidden: connected,
     installCommand,

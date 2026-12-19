@@ -1,6 +1,7 @@
 {
   "hostName": "com.browserbridge.browser_bridge",
   "extensionId": "jjjkmmcdkpcgamlopogicbnnhdgebhie",
+  "additionalStoreExtensionIds": {},
   "maxBinaryBytes": 12000000,
   "platforms": [
     {

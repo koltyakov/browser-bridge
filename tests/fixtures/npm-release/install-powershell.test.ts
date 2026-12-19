@@ -42,7 +42,9 @@ function Invoke-TestBootstrap {
   if (($args -join ' ') -ne 'update status') { throw 'Unexpected bootstrap command' }
   if ($env:BROWSER_BRIDGE_HOME -ne (Join-Path $env:PROBE_DIR 'detection')) { throw 'Probe was not isolated' }
   if ($env:BBX_AUTO_UPDATE -ne 'off' -or $env:BBX_REMOTE) { throw 'Probe could update or route remotely' }
-  if ($env:BROWSER_BRIDGE_EXTENSION_ID -ne ('a' * 32)) { throw 'Lost extension ID override' }
+  if ($script:probeCase -eq 'default') {
+    if (Test-Path Env:BROWSER_BRIDGE_EXTENSION_ID) { throw 'Discovery limited to one store' }
+  } elseif ($env:BROWSER_BRIDGE_EXTENSION_ID -ne ('a' * 32)) { throw 'Lost extension ID override' }
   $global:LASTEXITCODE = 0
   if ($script:probeCase -eq 'failed') { $global:LASTEXITCODE = 1; return }
   if ($script:probeCase -eq 'legacy') { return '{"runningVersion":"9.0.0"}' }
@@ -61,6 +63,10 @@ foreach ($caseName in @('installed','none','legacy','failed','invalid')) {
     throw 'Probe changed caller environment'
   }
 }
+$script:probeCase = 'default'
+Remove-Item Env:BROWSER_BRIDGE_EXTENSION_ID
+$result = Get-BootstrapDetection 'Invoke-TestBootstrap' $env:PROBE_DIR
+if ($result.installedExtensionVersion -ne '2.3.0') { throw 'Default store discovery failed' }
 `,
       ],
       { encoding: 'utf8', env: { ...process.env, INSTALLER: installer, PROBE_DIR: directory } }

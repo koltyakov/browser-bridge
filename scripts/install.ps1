@@ -105,7 +105,7 @@ function Get-BootstrapDetection {
     $env:BROWSER_BRIDGE_HOME = Join-Path $Directory 'detection'
     $env:BBX_REMOTE = ''
     $env:BBX_AUTO_UPDATE = 'off'
-    $env:BROWSER_BRIDGE_EXTENSION_ID = $ExtensionId
+    if ($ExtensionId) { $env:BROWSER_BRIDGE_EXTENSION_ID = $ExtensionId }
     $raw = & $Executable update status 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'Native profile discovery unavailable' }
     $status = ($raw -join "`n") | ConvertFrom-Json
@@ -160,7 +160,7 @@ $previousExtensionId = $env:BROWSER_BRIDGE_EXTENSION_ID
 try {
   $exe = Save-VerifiedBinary $base $asset $tmp
   if (-not $Version) {
-    $detection = Get-BootstrapDetection $exe $tmp $ExtensionId
+    $detection = Get-BootstrapDetection $exe $tmp $PSBoundParameters['ExtensionId']
     if ($null -ne $detection -and $detection.installedExtensionVersion) {
       $releaseLine = ($detection.installedExtensionVersion -split '\.')[0..1] -join '.'
       Write-Host "Detected Browser Bridge extension v$($detection.installedExtensionVersion)"

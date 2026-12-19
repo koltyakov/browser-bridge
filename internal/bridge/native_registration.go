@@ -21,6 +21,7 @@ type nativeRegistrationSystem struct {
 	readRegistry  func(context.Context, string) (string, error)
 	writeRegistry func(context.Context, ...string) error
 	userDataDir   string
+	storeIDs      []string
 }
 
 func nativeRegistrationHostSystem() (nativeRegistrationSystem, error) {

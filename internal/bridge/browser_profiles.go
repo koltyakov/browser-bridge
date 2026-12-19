@@ -56,13 +56,13 @@ func (s nativeRegistrationSystem) browserProfileRoots(browser string) ([]string,
 	return roots, nil
 }
 
-func installProfileRootsHaveExtension(ctx context.Context, roots []string, extensionID string) (bool, error) {
+func installProfileRootsHaveExtension(ctx context.Context, roots []string, ids ...string) (bool, error) {
 	var failures []error
 	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		installed, err := installBrowserHasExtension(ctx, root, extensionID)
+		installed, err := installBrowserHasExtension(ctx, root, ids...)
 		if installed {
 			return true, nil
 		}
@@ -73,9 +73,9 @@ func installProfileRootsHaveExtension(ctx context.Context, roots []string, exten
 	return false, errors.Join(failures...)
 }
 
-func (s nativeRegistrationSystem) browserHasExtension(ctx context.Context, browser, extensionID string) (bool, error) {
+func (s nativeRegistrationSystem) browserHasExtension(ctx context.Context, browser string, ids ...string) (bool, error) {
 	roots, err := s.browserProfileRoots(browser)
-	installed, profileErr := installProfileRootsHaveExtension(ctx, roots, extensionID)
+	installed, profileErr := installProfileRootsHaveExtension(ctx, roots, ids...)
 	if installed {
 		return true, nil
 	}

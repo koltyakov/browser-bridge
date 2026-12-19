@@ -153,10 +153,13 @@ if printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+$'; then
   resolve_release_line
 fi
 download_verified_binary
+if [ -n "${BBX_EXTENSION_ID:-}" ]; then
+  export BROWSER_BRIDGE_EXTENSION_ID="$extension_id"
+fi
 if [ -z "$version" ]; then
   # Run only the verified bootstrap, with private state and automatic updates
   # disabled. Its shared browser registry handles profiles, channels and MSIX.
-  if detection="$(BROWSER_BRIDGE_HOME="$tmp/detection" BBX_REMOTE='' BBX_AUTO_UPDATE=off BROWSER_BRIDGE_EXTENSION_ID="$extension_id" "$tmp/bbx" update status 2>/dev/null)"; then
+  if detection="$(BROWSER_BRIDGE_HOME="$tmp/detection" BBX_REMOTE='' BBX_AUTO_UPDATE=off "$tmp/bbx" update status 2>/dev/null)"; then
     detected="$(printf '%s\n' "$detection" | sed -n 's/.*"installedExtensionVersion"[[:space:]]*:[[:space:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p')"
     bootstrap_version="$(printf '%s\n' "$detection" | sed -n 's/.*"runningVersion"[[:space:]]*:[[:space:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p')"
     if [ -n "$detected" ]; then
@@ -199,9 +202,6 @@ if [ "$volta_status" = absent ] && command -v npm >/dev/null 2>&1; then
   else
     echo 'Warning: could not check for the legacy global npm package. Continuing with standalone installation.' >&2
   fi
-fi
-if [ -n "${BBX_EXTENSION_ID:-}" ]; then
-  export BROWSER_BRIDGE_EXTENSION_ID="$extension_id"
 fi
 BBX_AUTO_UPDATE=off BBX_BROWSER="$browser" "$tmp/bbx" install-self --bin-dir "$install_dir" --no-restart
 set -- install

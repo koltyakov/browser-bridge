@@ -62,3 +62,5 @@ export const nativeTargets = Object.freeze({
   'win32-x64': 'bbx-windows-x64.exe',
 });
 export const nativeMaxBytes = 12000000;
+/** @type {readonly string[]} */
+export const publishedExtensionIds = Object.freeze(['jjjkmmcdkpcgamlopogicbnnhdgebhie']);

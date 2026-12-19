@@ -615,6 +615,7 @@ test(
     assert.equal(result.status, 0, result.stderr);
     assert.match(await fs.readFile(env.URLS!, 'utf8'), /releases\/latest\/download/);
     assert.doesNotMatch(await fs.readFile(env.CALLS!, 'utf8'), /jjjkmmcdkpcgamlopogicbnnhdgebhie/);
+    assert.doesNotMatch(await fs.readFile(env.PROBE_CALLS!, 'utf8'), /extensionId/);
     assert.match(await fs.readFile(env.CALLS!, 'utf8'), /brave/);
     env.BBX_VERSION = 'v2.3.4';
     result = run();

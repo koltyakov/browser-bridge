@@ -593,7 +593,7 @@ func installNativeCommand(ctx context.Context, c config, args []string) error {
 	system.userDataDir = userDataDir
 	var explicitExtensionID bool
 	if !remove {
-		_, explicitExtensionID, err = installRequestedExtensionID(extensionID, system)
+		_, explicitExtensionID, err = installRequestedExtensionIDs(extensionID, system)
 		if err != nil {
 			return err
 		}
