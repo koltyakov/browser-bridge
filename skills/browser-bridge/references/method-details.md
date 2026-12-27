@@ -30,14 +30,14 @@ If access is already pending for a window, do not call `access.request` again. A
 
 ### page.evaluate
 
-Run a JS expression in the page context via CDP `Runtime.evaluate`. Expression is evaluated as a statement and the return value is serialized. Supports `awaitPromise` for async expressions.
+Run a JS expression in the page context via CDP `Runtime.evaluate`. The value of the expression is returned as JSON. For a promise, pass `awaitPromise: true` without a leading `await`: top-level `await` is a syntax error. Use `(async () => { ... })()` for several steps. `NaN`, `Infinity`, `-0`, and BigInt values return as text with `unserializable: true`.
 
 Use only when non-debugger reads are insufficient. Prefer `page.get_storage`, `page.get_text`, `page.get_console`, `page.get_network`, or DOM methods first.
 
 ```bash
 bbx eval 'document.title'
 bbx eval 'window.__NEXT_DATA__.props'
-bbx call page.evaluate '{"expression":"await fetch(\"/api/health\").then(r=>r.json())","awaitPromise":true}'
+bbx call page.evaluate '{"expression":"fetch(\"/api/health\").then(r=>r.json())","awaitPromise":true}'
 ```
 
 ### page.get_console

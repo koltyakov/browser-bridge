@@ -1159,6 +1159,7 @@ test('background native marks the connection unstable after repeated disconnects
     await flushAsyncWork();
 
     assert.equal(state.nativeUnstable, true);
+    assert.equal(state.nativeError, 'daemon exited', 'the notice keeps its cause');
     assert.notEqual(state.nativeReconnectAttempts, 0);
     const connectedStatus = portPair.left.postedMessages
       .filter(
@@ -1184,6 +1185,7 @@ test('background native marks the connection unstable after repeated disconnects
     await flushAsyncWork();
 
     assert.equal(state.nativeUnstable, false);
+    assert.equal(state.nativeError, null);
     assert.equal(state.nativeReconnectAttempts, 0);
     const recoveredStatus = portPair.left.postedMessages
       .filter(
@@ -1311,6 +1313,7 @@ test('background native scheduleNativeReconnect broadcasts disconnect state and 
       state: {
         nativeConnected: false,
         nativeUnstable: false,
+        nativeError: 'native host exited',
         nativeHostVersion: null,
         daemonProxy: null,
         accessSettings: DEFAULT_ACCESS_SETTINGS,
@@ -1329,7 +1332,9 @@ test('background native scheduleNativeReconnect broadcasts disconnect state and 
     timers.scheduled[0].callback();
     assert.equal(connectCalls, 2);
     assert.equal(timers.scheduled[1]?.delay, 500);
-    assert.deepEqual(secondPortMessages, [{ type: 'host.identity', tokenEstimates: true }]);
+    assert.deepEqual(secondPortMessages, [
+      { type: 'host.identity', mutationScheduling: true, tokenEstimates: true },
+    ]);
 
     timers.scheduled[1].callback();
     await flushAsyncWork();
@@ -1924,4 +1929,77 @@ test('background native clearTabBridgeState swallows restricted content script c
       kind: 'inject',
     },
   ]);
+});
+
+test('background native reports registration and relay failures from the native host', async () => {
+  for (const [id, summary] of [
+    [
+      'native_register',
+      'Native host startup failed (attempt 1): Token rejected. Reconnecting in 2000ms.',
+    ],
+    ['native_relay', 'Native host disconnected (attempt 1): Token rejected. Reconnecting in 50ms.'],
+  ]) {
+    const nativePort = createNativePort([]);
+    const timers = installManualTimers();
+    try {
+      const loaded = await loadBackground({
+        chrome: createChromeFake({ runtime: { connectNative: () => nativePort } }),
+        query: `test-background-${id}-${Date.now()}-${Math.random()}`,
+      });
+      await flushAsyncWork();
+      const state = getNativeModule(loaded).getStateForTest();
+      nativePort.onMessage.dispatch({
+        type: 'host.bridge_response',
+        response: createFailure(id, ERROR_CODES.NATIVE_HOST_UNAVAILABLE, 'Token rejected'),
+      });
+      nativePort.onDisconnect.dispatch();
+      await flushAsyncWork();
+      assert.equal(state.nativeReconnectAttempts, 1, `${id} schedules one reconnect`);
+      assert.equal(state.pendingNativePort, null);
+      assert.equal(state.actionLog.at(-1)?.summary, summary);
+      // The panel may open later, so the reason is part of its state.
+      const panel = createMessagePortPair({ leftName: 'ui-sidepanel', rightName: 'agent' });
+      getRuntimeOnConnect(loaded.chrome).dispatch(panel.left.port);
+      await flushAsyncWork();
+      const [sync] = getStateSyncMessages(panel.left.postedMessages);
+      assert.equal(sync?.state.nativeError, 'Token rejected', id);
+    } finally {
+      timers.restore();
+    }
+  }
+});
+
+test('background native cancels requests when a port drops before it is stable', async () => {
+  const state = createExtensionState();
+  const port = createNativePort([]);
+  let disconnects = 0;
+  const timers = installManualTimers();
+  try {
+    const controller = createNativeConnectionController(
+      state,
+      {
+        runtime: { id: 'a'.repeat(32), connectNative: () => port, lastError: undefined },
+        storage: { local: createStorageArea(), session: createStorageArea() },
+      } as unknown as typeof chrome,
+      {
+        async appendActionLogEntry() {},
+        broadcastUi() {},
+        clearSetupStatus() {},
+        async emitUiState() {},
+        async handleBridgeRequest() {},
+        handleHostStatusMessage: () => false,
+        async refreshActionIndicators() {},
+        refreshSetupStatus() {},
+        reply() {},
+        handleDestinationDisconnect: () => void (disconnects += 1),
+      }
+    );
+    controller.connectNative();
+    assert.equal(state.pendingNativePort, port, 'the stability timer has not fired');
+    port.onDisconnect.dispatch();
+    assert.equal(disconnects, 1);
+    assert.equal(state.pendingNativePort, null);
+  } finally {
+    timers.restore();
+  }
 });

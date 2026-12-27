@@ -183,3 +183,44 @@ test('handleNavigationRequest can skip waiting and read the tab directly', async
   assert.equal(dependencies.calls.emitUiState, 1);
   assert.equal(response.ok, true);
 });
+
+test('a load wait ends with the request deadline and can be canceled with it', async () => {
+  const waits: Array<{ timeoutMs: number; requestId?: string }> = [];
+  const dependencies = createDependencies({
+    async waitForTabComplete(_tabId: number, timeoutMs: number, options?: { requestId?: string }) {
+      waits.push({ timeoutMs, requestId: options?.requestId });
+      return tab({ id: 17, windowId: 4, status: 'complete', url: 'https://example.com/next' });
+    },
+  });
+  const request = makeRequest('navigation.navigate', {
+    id: 'req-nav-deadline',
+    params: { url: 'https://example.com/next', timeoutMs: 30_000 },
+  });
+  await handleNavigationRequest(request, dependencies);
+  await handleNavigationRequest(
+    { ...request, meta: { ...request.meta, deadline_ms: Date.now() + 2_000 } } as BridgeRequest,
+    dependencies
+  );
+  assert.deepEqual(waits[0], { timeoutMs: 30_000, requestId: 'req-nav-deadline' });
+  assert.ok(waits[1].timeoutMs > 1_000 && waits[1].timeoutMs <= 2_000, `${waits[1].timeoutMs}`);
+});
+
+test('a navigation that settles after its deadline is not reported as a success', async () => {
+  for (const waitForLoad of [true, false]) {
+    const dependencies = createDependencies({
+      updateTab: () => new Promise((resolve) => setTimeout(resolve, 60)),
+    });
+    const request = makeRequest('navigation.navigate', {
+      id: `req-nav-late-${waitForLoad}`,
+      params: { url: 'https://example.com/next', waitForLoad },
+    });
+    await assert.rejects(
+      handleNavigationRequest(
+        { ...request, meta: { ...request.meta, deadline_ms: Date.now() + 20 } } as BridgeRequest,
+        dependencies
+      ),
+      { code: 'TIMEOUT', details: { outcomeUncertain: true } }
+    );
+    assert.deepEqual(dependencies.calls.wait, []);
+  }
+});

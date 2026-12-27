@@ -89,7 +89,8 @@ export type PageRequestControllerDependencies = {
   waitForUrl: (
     tabId: number,
     windowId: number,
-    params: import('../../../protocol/src/types.js').NormalizedWaitForLoadStateParams
+    params: import('../../../protocol/src/types.js').NormalizedWaitForLoadStateParams,
+    requestId?: string
   ) => Promise<{ tab: chrome.tabs.Tab; elapsedMs: number; observedNavigationKind: string }>;
   agentTabs?: import('./background-agent-tabs.js').AgentTabLeaseStore | null;
   onRequestRouted?: (requestId: string, routing: TabRouting) => void;
@@ -161,7 +162,11 @@ export function createPageRequestController(
       onRouted?: (routing: TabRouting) => void;
     }
   ) => Promise<ResolvedTabTarget>;
-  waitForTabComplete: (tabId: number, timeoutMs: number) => Promise<chrome.tabs.Tab>;
+  waitForTabComplete: (
+    tabId: number,
+    timeoutMs: number,
+    options?: { armingMs?: number; requestId?: string }
+  ) => Promise<chrome.tabs.Tab>;
   handlePageGetConsole: (request: BridgeRequest) => Promise<BridgeResponse>;
   handlePageGetState: (request: BridgeRequest) => Promise<BridgeResponse>;
   handlePageDialog: (request: BridgeRequest) => Promise<BridgeResponse>;
@@ -324,10 +329,11 @@ only an unbound or idle-expired session follows the active tab. */
   async function waitForTabComplete(
     tabId: number,
     timeoutMs: number,
-    options: { armingMs?: number } = {}
+    options: { armingMs?: number; requestId?: string } = {}
   ): Promise<chrome.tabs.Tab> {
     return new Promise((resolve, reject) => {
       let finished = false;
+      let untrack = () => {};
       let armingId: ReturnType<typeof setTimeout> | undefined;
       const timeoutId = setTimeout(() => {
         cleanup();
@@ -346,6 +352,7 @@ only an unbound or idle-expired session follows the active tab. */
         finished = true;
         clearTimeout(timeoutId);
         clearTimeout(armingId);
+        untrack();
         chromeObj.tabs.onUpdated.removeListener(onUpdated);
         chromeObj.tabs.onRemoved.removeListener(onRemoved);
       }
@@ -373,6 +380,16 @@ only an unbound or idle-expired session follows the active tab. */
 
       chromeObj.tabs.onUpdated.addListener(onUpdated);
       chromeObj.tabs.onRemoved.addListener(onRemoved);
+      // Only a timer and listeners are outstanding, so cancellation settles
+      // the wait at once instead of holding the tab until the timeout.
+      if (options.requestId) {
+        untrack = requestLifetimes.track(options.requestId, () => {
+          if (finished) return;
+          cleanup();
+          reject(requestEndedError());
+        });
+      }
+      if (finished) return;
 
       void chromeObj.tabs.get(tabId).then(
         (tab) => {
@@ -1017,7 +1034,12 @@ or reset to natural size when width/height are 0. */
     const target = await resolveRequestTarget(request, { allowPendingUrl: true });
     const params = normalizeWaitForLoadStateParams(request.params);
     if (params.url && params.urlMatch) {
-      const matched = await dependencies.waitForUrl(target.tabId, target.windowId, params);
+      const matched = await dependencies.waitForUrl(
+        target.tabId,
+        target.windowId,
+        params,
+        request.id
+      );
       return createSuccess(
         request.id,
         {
@@ -1033,6 +1055,7 @@ or reset to natural size when width/height are 0. */
     const tab = params.waitForLoad
       ? await waitForTabComplete(target.tabId, params.timeoutMs, {
           armingMs: Math.min(LOAD_WAIT_ARMING_MS, params.timeoutMs),
+          requestId: request.id,
         })
       : await chromeObj.tabs.get(target.tabId);
     return createSuccess(request.id, summarizeTabResult(tab, request.method), {
@@ -1237,4 +1260,4 @@ function createHarTooLargeError(byteLength: number, maxBytes: number) {
     }
   );
 }
-import { requestLifetimes } from './background-request-lifetime.js';
+import { requestEndedError, requestLifetimes } from './background-request-lifetime.js';

@@ -183,16 +183,18 @@ credential. See [remote access](./remote-proxy.md) for configured remote destina
 
 ## Available methods
 
-The full method list lives in
-[`protocol/src/registry.ts`](../protocol/src/registry.ts),
-grouped here by domain.
+Every method, grouped by domain. Parameters live in
+[`protocol/src/registry.ts`](../protocol/src/registry.ts) and in
+`bbx protocol describe <method>`.
 
 ### System
 
 | Method                      | Description                                                                                       |
 | --------------------------- | ------------------------------------------------------------------------------------------------- |
 | `access.request`            | Request Browser Bridge access for the focused window. Do not repeat while access is pending       |
+| `access.wait_for_change`    | Wait up to 25 seconds for a user access-setting revision change, without replaying an action      |
 | `protocol.describe`         | Return compact method or registry-group parameters and metadata locally                           |
+| `protocol.capabilities`     | Advisory eligibility for 1..32 calls under the selected tab, mode, frame and grant                |
 | `skill.get_runtime_context` | Return runtime method groups, budgets, and limits                                                 |
 | `setup.get_status`          | Return MCP and skill setup status                                                                 |
 | `setup.install`             | Install or uninstall MCP or skill integration targets                                             |
@@ -423,6 +425,14 @@ read the full outline as before.
 | `screenshot.capture_element`  | Capture a screenshot of one element               |
 | `screenshot.capture_full_page` | Capture a full-page screenshot beyond the viewport |
 
+#### Visual baselines
+
+| Method                        | Description                                                                             |
+| ----------------------------- | --------------------------------------------------------------------------------------- |
+| `screenshot.baseline.create`  | Opt-in scoped visual reference when DOM diffs are insufficient; memory-only, sequential |
+| `screenshot.baseline.compare` | Exact Go comparison, context-expanded before/after evidence; sequential                 |
+| `screenshot.baseline.release` | Idempotently release visual pixels; sequential                                          |
+
 ### Artifacts
 
 | Method           | Description                                    |
@@ -456,13 +466,58 @@ read the full outline as before.
 | ------------------------- | ------------------------------------------------------------------------ |
 | `performance.get_metrics` | Read a raw Chrome/CDP counter point sample; names and units vary, and BBX measures no navigation window, LCP, CLS, or INP |
 
+### Emulation
+
+| Method             | Description                                                    |
+| ------------------ | -------------------------------------------------------------- |
+| `emulation.apply`  | Emulate device, network, CPU, locale, timezone, or geolocation |
+| `emulation.status` | Applied emulation settings and pending cleanup                 |
+| `emulation.reset`  | Remove the emulation settings this tool applied                |
+
+### Files and downloads
+
+| Method              | Description                                                                    |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `files.stage`       | Stage file bytes on the browser machine in ordered chunks                      |
+| `files.release`     | Release one staged file                                                        |
+| `input.set_files`   | Assign staged files, or browser-machine `paths` (CDP), to a file input         |
+| `input.paste_image` | Paste a staged PNG with trusted input; overwrites the clipboard, never retried |
+| `download.resource` | Fetch a URL in the page context into a chunked artifact, up to 16 MiB          |
+| `download.start`    | Start a browser-native download; returns a `downloadId`                        |
+| `download.status`   | Progress of one download started by Browser Bridge                             |
+| `download.pause`    | Pause that download                                                            |
+| `download.resume`   | Resume that download                                                           |
+| `download.cancel`   | Cancel that download                                                           |
+| `download.release`  | Release a finished download handle; the file stays                             |
+
+### Recording
+
+| Method                   | Description                                                             |
+| ------------------------ | ----------------------------------------------------------------------- |
+| `session.start`          | Start a bounded recording; `bodies` needs the response-body setting     |
+| `session.status`         | Recorder health, counters, and gaps                                     |
+| `session.read`           | Page through recorded events with `cursor`; `waitMs` waits for new ones |
+| `session.stop`           | Stop and drain a recording; evidence stays for five minutes             |
+| `session.export`         | Stop, then export JSON or HTML as an artifact                           |
+| `session.release`        | Stop and discard a recording                                            |
+| `session.journal_read`   | Read a durable recording journal by its secret `journalId`              |
+| `session.journal_delete` | Delete a durable recording journal                                      |
+
+### WebMCP
+
+| Method                | Description                                                               |
+| --------------------- | ------------------------------------------------------------------------- |
+| `webmcp.list_tools`   | Bounded top-document website tool summaries; optional query/pagination    |
+| `webmcp.get_tool`     | Complete atomic schema by document/session-bound toolRef                  |
+| `webmcp.execute_tool` | Exact-argument extension approval; never batched or automatically retried |
+
 ## Error codes
 
 | Code                      | Retryable | Meaning                                           |
 | ------------------------- | --------- | ------------------------------------------------- |
 | `ACCESS_DENIED`           | No        | Browser Bridge is disabled for this window        |
-| `EXTENSION_DISCONNECTED`  | Yes (3 s) | Extension not connected to daemon                 |
-| `TIMEOUT`                 | Yes (1 s) | Extension did not respond in time                 |
+| `EXTENSION_DISCONNECTED`  | Reads (3 s) | Extension not connected to daemon               |
+| `TIMEOUT`                 | Reads (1 s) | Extension did not respond in time               |
 | `CONTENT_SCRIPT_UNAVAILABLE` | No       | Page is restricted or cannot host the content script |
 | `DOM_BASELINE_NOT_FOUND`  | No        | Baseline expired, was released/evicted, or does not exist |
 | `DOM_BASELINE_INVALIDATED` | No       | Navigation, document, or access scope changed       |
@@ -488,13 +543,19 @@ read the full outline as before.
 | `DIALOG_ACTION_CONFLICT`  | No        | Dialog observation changed around dispatch         |
 | `TAB_MISMATCH`            | No        | Tab closed or not found                           |
 | `INVALID_REQUEST`         | No        | Malformed method or params                        |
-| `INTERNAL_ERROR`          | Yes (1 s) | Unexpected extension-side error                   |
+| `INTERNAL_ERROR`          | Reads (1 s) | Unexpected extension-side error                 |
 | `DAEMON_OFFLINE`          | No        | Daemon not running - start with `bbx-daemon`      |
 | `CONNECTION_LOST`         | Yes       | Socket dropped mid-request - retry                |
 | `BRIDGE_TIMEOUT`          | Yes (1 s) | Extension took too long - retry with simpler call |
 | `NATIVE_HOST_UNAVAILABLE` | No        | Run `bbx doctor` to diagnose                      |
 | `RESULT_TOO_LARGE`        | No        | Exact sensitive value exceeds the atomic limit    |
 | `SENSITIVE_TARGET_NOT_FOUND` | No     | Requested exact storage key, response body or IndexedDB record is unavailable; see `details.reason` |
+
+**Reads** means only reads are safe to repeat. An action that ends with one of
+these codes may already have run, so its response has `recovery.retry: false`
+and `details.outcomeUncertain: true`; inspect the page before acting again.
+`details.dispatched: false` means the action never reached the page and can be
+retried.
 
 ## Interaction contracts
 
@@ -507,7 +568,8 @@ and coordinates). `cdp.dispatch_key_event`/MCP `cdp_press_key` and
 identity; selectors are ranked only when the first match is not actionable, and
 ambiguous or obscured targets fail safely.
 
-`executionMode` accepts `dom` or `cdp` and defaults to `dom`. CDP supports click,
+`executionMode` accepts `dom`, `cdp`, or `auto` and defaults to `dom`. `auto`
+uses `cdp` only for targets that are likely to ignore synthetic events. CDP supports click,
 hover, drag, type, fill, press_key, and touch. DOM events follow real device
 event order but are untrusted, so gesture-gated features such as audio may need CDP.
 `input.fill.mode` separately selects the DOM fill strategy: `auto`, `setter`,
@@ -583,12 +645,14 @@ Verify with a targeted wait or structured read.
 ### Response bodies
 
 Response bodies are read one at a time with `sensitive.read`, never through
-`page.get_network`, HAR export, recordings, or artifacts.
+`page.get_network` or HAR export. A recording started with
+`session.start {network: true, bodies: true}` also collects them, behind the
+same setting and remote-proxy refusal.
 
 1. The user turns on **Allow reading response bodies**
    (`accessSettings.settings.allowResponseBodyReads`, default off). Otherwise
-   both steps below return `ACCESS_DENIED` with
-   `details.reason: "policy_setting_disabled"`.
+   both steps below, and `session.start` with `bodies`, return `ACCESS_DENIED`
+   with `details.reason: "policy_setting_disabled"`.
 2. Start capture with `page.get_network {source: "cdp", capture: "start",
    bodies: {urlPattern, maxResourceBytes}}`. Without `bodies`, Chrome's
    buffers stay at zero. With it, Chrome buffers up to `maxResourceBytes`

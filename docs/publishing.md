@@ -24,7 +24,7 @@ The combined release workflow labels all artifacts with that resolved version. T
 
 1. Set the local version in [manifest.json](../manifest.json) and run `make generate-protocol`. Do not edit npm version mirrors independently.
 2. Run `npm install` if dependencies changed.
-3. Run `make release-check`.
+3. Run `make release-check`. Start the CI and Native CLI workflows by hand; only weekly and manual runs test macOS and Windows.
 4. In npm package settings, add a GitHub Actions trusted publisher for this repository and workflow file `release.yml`.
 5. Verify the [macOS signing setup](#macos-signing-and-rehearsals) before pushing the release tag `v<version>`. GitHub Actions takes the release version from this tag, runs checks, builds all native targets after tests, signs and notarizes both macOS binaries, verifies the GitHub release draft, publishes it, then publishes npm.
 6. After the first successful trusted publish, set npm package publishing access to require 2FA and disallow tokens, then revoke any old automation token.
@@ -244,7 +244,7 @@ Current expected answers with the code as it exists today:
 - Remote code: do not default this to `No`. Browser Bridge can execute user-requested expressions in page context through the Chrome Debugger API. Answer this honestly in the dashboard and explain that the extension does not load remote-hosted extension scripts.
 - Data collection: disclose the page data the product can access for the enabled window, including browsing/page content, DOM/style/layout and semantic accessibility data, console output, fetch/XHR and optional all-resource network metadata, dialog messages/default prompt text, storage key and IndexedDB metadata and deliberate exact sensitive values when requested (IndexedDB records only with the user's opt-in setting), screenshots when requested, and native pointer/text actions
 - Sensitive reads: verify ordinary storage is metadata-only; exact values use a distinct sequential, non-retryable, atomic method with visible warning activity and no value retention in logs/diagnostics
-- Network exclusions: CDP network lists and HAR exports omit bodies, cookies, and authorization headers and redact URL credentials, fragments, and query values. Reading a captured response body requires both the user's sensitive-read setting and a capture started with body buffering.
+- Network exclusions: CDP network lists and HAR exports omit bodies, cookies, and authorization headers and redact URL credentials, fragments, and query values. Reading a captured response body requires both the user's response-body setting and a capture started with body buffering. Activity recordings collect bodies only with the same setting.
 - Cookie access: the extension does not request the `cookies` permission or offer a cookie reader. Explicit page evaluation has the same `document.cookie` access as the page's own scripts.
 - Diagnostics and stale recovery: explain that persisted diagnostic summaries exclude dialog text and sensitive payload values, while optional same-document stale recovery keeps bounded in-memory hashed semantic descriptors rather than writing ref attributes into the page
 - Data sale: `No`

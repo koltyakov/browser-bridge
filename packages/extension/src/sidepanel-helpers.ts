@@ -167,10 +167,10 @@ export function getStandaloneInstallView(
   if (!arch) return null;
   const scriptsUrl = 'https://raw.githubusercontent.com/koltyakov/browser-bridge/main/scripts';
   const customExtension = runtimeId !== PUBLISHED_EXTENSION_ID;
-  if (platform.os === 'win' && arch === 'x64') {
+  if (platform.os === 'win') {
     const extensionOption = customExtension ? ` -ExtensionId '${runtimeId}'` : '';
     return {
-      label: 'Windows x64 · Run in PowerShell',
+      label: `Windows ${arch} · Run in PowerShell`,
       command: customExtension
         ? `& ([scriptblock]::Create((irm '${scriptsUrl}/install.ps1')))${extensionOption}`
         : `irm ${scriptsUrl}/install.ps1 | iex`,
@@ -182,6 +182,39 @@ export function getStandaloneInstallView(
     label: `${platform.os === 'mac' ? 'macOS' : 'Linux'} ${arch} · Run in Terminal`,
     command: `curl -fsSL ${scriptsUrl}/install.sh |${extensionOption} sh`,
   };
+}
+
+export type CommandToken = {
+  text: string;
+  kind: 'command' | 'option' | 'string' | 'variable' | 'operator' | null;
+};
+
+/** Split a command for syntax highlighting. This covers the shell and PowerShell
+commands the panel shows, not either grammar. The texts always join back to the
+command, because the setup buttons copy what is displayed. */
+export function tokenizeCommand(command: string): CommandToken[] {
+  const tokens: CommandToken[] = [];
+  let expectsCommand = true;
+  for (const [text] of command.matchAll(
+    /\s+|'[^']*'|"[^"]*"|[|&;()]|[A-Z_][A-Z0-9_]*=|[^\s|&;()'"]+|['"]/gu
+  )) {
+    let kind: CommandToken['kind'] = null;
+    if (/^[|&;()]/u.test(text)) {
+      kind = 'operator';
+      expectsCommand = text !== ')';
+    } else if (/^['"]/u.test(text) || (tokens.at(-1)?.kind === 'variable' && text.trim())) {
+      kind = 'string';
+    } else if (/^[A-Z_][A-Z0-9_]*=$/u.test(text)) {
+      kind = 'variable';
+    } else if (text.trim()) {
+      if (expectsCommand) kind = 'command';
+      else if (text.startsWith('-')) kind = 'option';
+      else if (text.includes('/')) kind = 'string';
+      expectsCommand = false;
+    }
+    tokens.push({ text, kind });
+  }
+  return tokens;
 }
 
 function parseRelease(version: string | null | undefined) {
@@ -719,9 +752,15 @@ export const AGENT_CONNECT_PROMPT = [
 ].join('\n');
 
 /** Diagnostic shown when the native host connection keeps dropping and
-reconnecting (crash-looping daemon) instead of being merely offline. */
-export function getUnstableConnectionDiagnostic(): string {
-  return 'Connection to the local host keeps dropping - the bridge daemon appears to be restarting repeatedly. Run `bbx doctor` in a terminal for the cause and fix steps.';
+reconnecting instead of being merely offline. The host's own last error names
+the cause; Chrome's says only that the process ended, which suggests a
+crash-looping daemon. */
+export function getUnstableConnectionDiagnostic(lastError?: string | null): string {
+  const error = lastError?.trim().replace(/\.$/u, '');
+  if (!error || /\bhost (?:has )?(?:exited|disconnected)\b/iu.test(error)) {
+    return 'Connection to the local host keeps dropping - the bridge daemon appears to be restarting repeatedly. Run `bbx doctor` in a terminal for the cause and fix steps.';
+  }
+  return `Connection to the local host keeps failing. Last error: ${error}. Run \`bbx doctor\` in a terminal for fix steps.`;
 }
 
 export function getSidepanelNativeStatusView({

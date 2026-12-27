@@ -15,7 +15,7 @@ Browser Bridge reads and drives the tabs the user already has open in Chrome thr
 ## Limitations
 
 - Restricted pages (`chrome://`, extension pages, and similar) return `CONTENT_SCRIPT_UNAVAILABLE`; use a normal web page.
-- Debugger-backed methods (`page.evaluate`, `cdp.*`, captures, CDP accessibility trees) can show Chrome's "started debugging this browser" banner.
+- `input.*` (to detect dialogs, even with DOM events) and debugger-backed methods (`page.evaluate`, `cdp.*`, captures, CDP accessibility trees) can show Chrome's "started debugging this browser" banner.
 - Element refs and tab IDs are local to one browser profile and go stale after navigation or reconnect.
 
 ## Start and route

@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -296,4 +297,32 @@ func TestMutationSchedulerInvalidTargetReleasesExtensionAndAccessRegrants(t *tes
 		}
 	}
 	t.Fatal("restored access did not grant ready work")
+}
+
+func TestInterruptedMutationsReportWhetherTheyStarted(t *testing.T) {
+	d := serviceTestDaemon(t)
+	extension := serviceTestPeer(t, d, "extension")
+	extension.identity["mutationScheduling"] = value(true)
+	agent := serviceTestPeer(t, d, "agent")
+	route := func() object {
+		d.route(agent, newRequest("input.click", object{"target": value(object{"selector": value("button")})}, nil, 12))
+		request := serviceNextMessage(t, extension).object("request")
+		d.mutationReady(extension, object{"requestId": request["id"], "tabId": value(12)})
+		return request
+	}
+	running := route()
+	if grant := serviceNextMessage(t, extension); grant.text("requestId") != running.text("id") {
+		t.Fatalf("wrong grant: %s", value(grant))
+	}
+	waiting := route()
+	cancel := func(request object) object {
+		d.handle(agent, object{"type": value("agent.cancel"), "requestId": value(d.pending[request.text("id")].original)})
+		return serviceNextMessage(t, agent).object("response").object("error")
+	}
+	if err := cancel(waiting); string(err.object("details")["dispatched"]) != "false" || !strings.Contains(err.text("message"), "Nothing was dispatched") || !err.object("recovery").boolean("retry") {
+		t.Fatalf("a queued click looks like it may have run: %s", value(err))
+	}
+	if err := cancel(running); err.object("details")["dispatched"] != nil || !err.object("details").boolean("outcomeUncertain") || err.object("recovery").boolean("retry") {
+		t.Fatalf("a dispatched click looks safe to repeat: %s", value(err))
+	}
 }

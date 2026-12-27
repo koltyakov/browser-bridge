@@ -13,6 +13,11 @@ export type DataScopeDependencies = {
   resolveRequestTarget: (
     request: BridgeRequest
   ) => Promise<import('./background-state.js').ResolvedTabTarget>;
+  /** Check access without registering an in-flight request or touching the tab's idle clock. */
+  resolvePageRequestTarget: (
+    request: BridgeRequest,
+    options: { peek: true }
+  ) => Promise<import('./background-state.js').ResolvedTabTarget>;
 };
 export type StoreByteArtifact = <K extends import('../../../protocol/src/types.js').ArtifactKind>(
   requestId: string,
@@ -26,24 +31,27 @@ export async function resolveDataRequestScope(request: BridgeRequest, deps: Data
   const port = deps.state.nativePort ?? deps.state.pendingNativePort;
   const transportOwner = request.meta?.transport_owner;
   const assertActive = requestLifetimes.guard(request.id);
+  const lastingMeta = { ...request.meta };
+  delete lastingMeta.deadline_ms;
   if (typeof transportOwner !== 'string' || !transportOwner) {
     throw new BridgeError(
       ERROR_CODES.ACCESS_DENIED,
       'Data operations require a current daemon connection identity.'
     );
   }
-  const assertScope = () => {
-    assertActive();
+  const scopeChanged = () =>
+    new BridgeError(ERROR_CODES.ACCESS_DENIED, 'Data operation access or transport changed.');
+  const assertGrant = () => {
     if (
       !sameWindowGrant(access, deps.state.enabledWindow) ||
-      port !== (deps.state.nativePort ?? deps.state.pendingNativePort) ||
-      deps.disconnectedDataRequests.has(request.id)
-    ) {
-      throw new BridgeError(
-        ERROR_CODES.ACCESS_DENIED,
-        'Data operation access or transport changed.'
-      );
-    }
+      port !== (deps.state.nativePort ?? deps.state.pendingNativePort)
+    )
+      throw scopeChanged();
+  };
+  const assertScope = () => {
+    assertActive();
+    assertGrant();
+    if (deps.disconnectedDataRequests.has(request.id)) throw scopeChanged();
   };
   assertScope();
   const target = await deps.resolveRequestTarget(request);
@@ -53,6 +61,25 @@ export async function resolveDataRequestScope(request: BridgeRequest, deps: Data
     await deps.resolveRequestTarget({ ...request, tab_id: target.tabId });
     assertScope();
   };
+  /** The same access checks for work that outlives this request, such as a
+   * recording. The request's deadline and cancellation do not end that work,
+   * and its checks must not move the agent's working tab. */
+  const assertLastingAccess = async () => {
+    assertGrant();
+    await deps.resolvePageRequestTarget(
+      { ...request, id: `${request.id}:lasting`, tab_id: target.tabId, meta: lastingMeta },
+      { peek: true }
+    );
+    assertGrant();
+  };
   const owner = `${transportOwner}:${normalizeAgentSession(request.meta?.agent_session)}`;
-  return { target, access, transportOwner, owner, assertScope, assertAccess };
+  return {
+    target,
+    access,
+    transportOwner,
+    owner,
+    assertScope,
+    assertAccess,
+    assertLastingAccess,
+  };
 }

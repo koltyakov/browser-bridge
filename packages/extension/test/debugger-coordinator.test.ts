@@ -706,6 +706,7 @@ test('TabDebuggerCoordinator does not replay an out-of-band dialog action after 
     message: 'detach race',
   });
 
+  first.catch(() => {});
   await assert.rejects(
     coordinator.runForDialog(
       7,
@@ -721,8 +722,9 @@ test('TabDebuggerCoordinator does not replay an out-of-band dialog action after 
   assert.equal(coordinator.getDialog(7), null);
   assert.deepEqual(coordinator.getDialogStatus(7), { status: 'unknown', observable: false });
 
+  // The normal task lost its session as well.
   releaseFirstTask();
-  await first;
+  await assert.rejects(first, { code: 'REQUEST_CANCELED' });
 });
 
 test('TabDebuggerCoordinator exposes bounded conflict and detach categories without raw errors', async () => {
@@ -897,7 +899,7 @@ test('a lane timeout discards its session within its turn and keeps a queued req
   );
 });
 
-test('abandoning a task fences only its own target and keeps the task error', async () => {
+test('abandoning a task ends every command of its session and keeps the task error', async () => {
   const events: string[] = [];
   const coordinator = new TabDebuggerCoordinator({
     attach: async () => {
@@ -909,14 +911,11 @@ test('abandoning a task fences only its own target and keeps the task error', as
     onSessionDiscarded: () => events.push('discarded'),
   });
   let abandonedCommand: Promise<unknown> | null = null;
-  let finishOther!: (value: string) => void;
-  // A command of another owner on the same tab, such as network capture.
-  const other = coordinator.untilDetached(
-    { tabId: 9 },
-    () =>
-      new Promise<string>((resolve) => {
-        finishOther = resolve;
-      })
+  // A command of another owner on the same tab, such as network capture. Its
+  // reply is lost with the session.
+  const other = assert.rejects(
+    coordinator.untilDetached({ tabId: 9 }, () => new Promise<never>(() => {})),
+    { code: 'REQUEST_CANCELED' }
   );
   const abandoned = assert.rejects(
     coordinator.run(9, async (target) => {
@@ -936,8 +935,7 @@ test('abandoning a task fences only its own target and keeps the task error', as
   assert.deepEqual(events, ['attach', 'detach', 'discarded', 'attach', 'queued']);
   assert(abandonedCommand);
   await assert.rejects(abandonedCommand, { code: 'REQUEST_CANCELED' });
-  finishOther('unaffected');
-  assert.equal(await other, 'unaffected');
+  await other;
 });
 
 test(
@@ -1062,4 +1060,335 @@ test('a released session lingers so a following one-shot read reuses it', async 
   assert.deepEqual(events, ['attach'], 'the second read reused the session');
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.deepEqual(events, ['attach', 'detach'], 'the session detached after the linger');
+});
+
+test('a debugger session that never initializes frees the tab for the next request', async () => {
+  const events: string[] = [];
+  let initializations = 0;
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => void events.push('attach'),
+    detach: async () => void events.push('detach'),
+    initialize: () => {
+      initializations += 1;
+      return initializations === 1 ? new Promise<void>(() => {}) : Promise.resolve();
+    },
+    initializeTimeoutMs: 20,
+  });
+  let ran = 0;
+  const task = async () => void (ran += 1);
+  await assert.rejects(coordinator.run(7, task, { releaseAfterRun: true }), (error: unknown) => {
+    const { code, details } = error as { code: string; details: Record<string, unknown> };
+    assert.equal(code, 'TIMEOUT');
+    assert.equal(details.stage, 'debugger_initialize');
+    assert.equal(details.sessionDiscarded, true);
+    // Earlier steps of the same request may have acted on the page already.
+    assert.equal('dispatched' in details, false);
+    return true;
+  });
+  assert.equal(ran, 0);
+  await coordinator.run(7, task, { releaseAfterRun: true });
+  await nextTick();
+  assert.equal(ran, 1);
+  assert.deepEqual(events, ['attach', 'detach', 'attach', 'detach']);
+});
+
+test('a hold that never starts or never cleans up does not block the tab', async () => {
+  const events: string[] = [];
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => void events.push('attach'),
+    detach: async () => void events.push('detach'),
+    initialize: async () => {},
+    laneTimeoutMs: 20,
+  });
+  await assert.rejects(coordinator.acquire(7, never), /did not finish/);
+  assert.equal(await coordinator.run(7, async () => 'after acquire'), 'after acquire');
+
+  await coordinator.acquire(8, async () => {});
+  await assert.rejects(coordinator.release(8, never), /did not finish/);
+  assert.equal(await coordinator.run(8, async () => 'after release'), 'after release');
+});
+
+const never = () => new Promise<never>(() => {});
+
+test('a session that Chrome never opens frees the tab, and a late answer is closed', async () => {
+  const events: string[] = [];
+  let answer!: () => void;
+  let attaches = 0;
+  const coordinator = new TabDebuggerCoordinator({
+    attach: () => {
+      events.push('attach');
+      attaches += 1;
+      return attaches === 1
+        ? new Promise<void>((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve();
+    },
+    detach: async () => void events.push('detach'),
+    onSessionDiscarded: () => assert.fail('no owner ever had this session'),
+    initializeTimeoutMs: 20,
+  });
+  await assert.rejects(
+    coordinator.run(7, async () => assert.fail('no session')),
+    (error: { code?: string; details?: Record<string, unknown> }) =>
+      error.code === 'TIMEOUT' &&
+      error.details?.stage === 'debugger_attach' &&
+      !('sessionDiscarded' in error.details)
+  );
+  assert.equal(coordinator.pendingByTab.has(7), false);
+  assert.equal(coordinator.attachingByTab.has(7), false);
+  answer();
+  await nextTick();
+  assert.deepEqual(events, ['attach', 'detach']);
+
+  assert.equal(await coordinator.run(7, async () => 'next'), 'next');
+  assert.deepEqual(events, ['attach', 'detach', 'attach']);
+});
+
+test('a late answer to an abandoned attach leaves the replacement session alone', async () => {
+  let answer!: () => void;
+  let attaches = 0;
+  const coordinator = new TabDebuggerCoordinator({
+    attach: () => {
+      attaches += 1;
+      return attaches === 1
+        ? new Promise<void>((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve();
+    },
+    detach: async () => assert.fail('the replacement session is in use'),
+    initializeTimeoutMs: 20,
+  });
+  await assert.rejects(
+    coordinator.run(7, async () => {}),
+    { code: 'TIMEOUT' }
+  );
+  await coordinator.run(7, async () => {
+    answer();
+    await nextTick();
+  });
+  assert.equal(coordinator.attachedTabs.has(7), true);
+});
+
+test('an ownership probe that never answers frees the tab', async () => {
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => {
+      throw new Error('Another debugger is already attached to the tab');
+    },
+    detach: async () => {},
+    ownsAttachment: never,
+    initializeTimeoutMs: 20,
+  });
+  await assert.rejects(
+    coordinator.run(7, async () => {}),
+    { code: 'TIMEOUT' }
+  );
+  assert.equal(coordinator.pendingByTab.has(7), false);
+});
+
+test('owners hear once that a session was discarded, and it is closed once', async () => {
+  for (const stage of ['initialize', 'hold'] as const) {
+    const events: string[] = [];
+    const coordinator = new TabDebuggerCoordinator({
+      attach: async () => {},
+      detach: async () => void events.push('detach'),
+      initialize: stage === 'initialize' ? never : async () => {},
+      onSessionDiscarded: () => events.push('discarded'),
+      laneTimeoutMs: 20,
+      initializeTimeoutMs: 20,
+    });
+    await assert.rejects(
+      coordinator.acquire(7, stage === 'hold' ? never : undefined),
+      (error: { details?: Record<string, unknown> }) => error.details?.sessionDiscarded === true
+    );
+    assert.deepEqual(events, ['detach', 'discarded'], stage);
+  }
+});
+
+test('a dialog command that times out does not claim that the session was discarded', async () => {
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => {},
+    detach: async () => assert.fail('a hold still uses the session'),
+    onSessionDiscarded: () => assert.fail('the session is still open'),
+    laneTimeoutMs: 20,
+  });
+  await coordinator.acquire(7);
+  coordinator.handleEvent(7, 'Page.javascriptDialogOpening', { type: 'alert', message: 'Hi' });
+  await assert.rejects(
+    coordinator.runForDialog(7, never),
+    (error: { code?: string; message: string; details?: Record<string, unknown> }) =>
+      error.code === 'TIMEOUT' &&
+      !('sessionDiscarded' in (error.details ?? {})) &&
+      !/discarded/.test(error.message)
+  );
+  assert.equal(coordinator.attachedTabs.has(7), true);
+});
+
+test('an owner command that never answers ends the session for every owner', async () => {
+  const events: string[] = [];
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => void events.push('attach'),
+    detach: async () => void events.push('detach'),
+    onSessionDiscarded: () => events.push('discarded'),
+    initializeTimeoutMs: 20,
+  });
+  await coordinator.acquire(7);
+  assert.equal(await coordinator.runOwnerCommand({ tabId: 7 }, async () => 'ok'), 'ok');
+  await assert.rejects(
+    coordinator.runOwnerCommand({ tabId: 7 }, async () => {
+      throw new Error('Refused');
+    }),
+    /Refused/
+  );
+  assert.equal(coordinator.attachedTabs.has(7), true);
+
+  const running = assert.rejects(coordinator.run(7, never), { code: 'REQUEST_CANCELED' });
+  await assert.rejects(
+    coordinator.runOwnerCommand({ tabId: 7 }, never),
+    (error: { code?: string; details?: Record<string, unknown> }) =>
+      error.code === 'TIMEOUT' && error.details?.sessionDiscarded === true
+  );
+  await running;
+  assert.deepEqual(events, ['attach', 'detach', 'discarded']);
+  assert.equal(coordinator.holdsByTab.has(7), false);
+  assert.equal(await coordinator.run(7, async () => 'fresh'), 'fresh');
+});
+
+test('an open dialog does not count as a lost reply', async () => {
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => {},
+    detach: async () => assert.fail('the dialog must stay reachable'),
+    initializeTimeoutMs: 10,
+  });
+  await coordinator.acquire(7);
+  coordinator.handleEvent(7, 'Page.javascriptDialogOpening', { type: 'alert', message: 'Hi' });
+  let answer!: (value: string) => void;
+  const command = coordinator.runOwnerCommand(
+    { tabId: 7 },
+    () =>
+      new Promise<string>((resolve) => {
+        answer = resolve;
+      })
+  );
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  coordinator.handleEvent(7, 'Page.javascriptDialogClosed', {});
+  answer('applied');
+  assert.equal(await command, 'applied');
+});
+
+test('an owner command of a closed session cannot end the next one', async () => {
+  const events: string[] = [];
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => void events.push('attach'),
+    detach: async () => void events.push('detach'),
+    onSessionDiscarded: () => assert.fail('the next session is healthy'),
+    initializeTimeoutMs: 30,
+  });
+  const target = { tabId: 7 };
+  await coordinator.acquire(7);
+  const lost = assert.rejects(coordinator.runOwnerCommand(target, never), {
+    code: 'REQUEST_CANCELED',
+  });
+  await coordinator.release(7);
+  await lost;
+  await assert.rejects(
+    coordinator.runOwnerCommand(target, async () => assert.fail('belongs to the old session')),
+    { code: 'REQUEST_CANCELED' }
+  );
+
+  // Access cleanup ends the session without waiting for its owners.
+  await coordinator.acquire(7);
+  const stale = assert.rejects(coordinator.runOwnerCommand({ tabId: 7 }, never), {
+    code: 'REQUEST_CANCELED',
+  });
+  await coordinator.discard(7);
+  const result = await coordinator.run(7, async () => {
+    await stale;
+    return 'healthy';
+  });
+  assert.equal(result, 'healthy');
+  assert.deepEqual(events, ['attach', 'detach', 'attach', 'detach', 'attach']);
+});
+
+test('a late attach is closed when the attempt that replaced it fails too', async () => {
+  const events: string[] = [];
+  let answer!: () => void;
+  let attaches = 0;
+  const coordinator = new TabDebuggerCoordinator({
+    attach: () => {
+      attaches += 1;
+      if (attaches > 1) throw new Error('Another debugger is already attached to the tab');
+      return new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+    },
+    detach: async () => void events.push('detach'),
+    ownsAttachment: () => {
+      answer();
+      return never();
+    },
+    initializeTimeoutMs: 20,
+  });
+  for (const attempt of ['first', 'second'])
+    await assert.rejects(
+      coordinator.run(7, async () => assert.fail(attempt)),
+      { code: 'TIMEOUT' }
+    );
+  await nextTick();
+  assert.deepEqual(events, ['detach']);
+  assert.equal(coordinator.attachedTabs.has(7), false);
+});
+
+test('a detach that Chrome never confirms does not hold the tab', async () => {
+  for (const path of ['initialize', 'idle', 'discard'] as const) {
+    let detaches = 0;
+    const coordinator = new TabDebuggerCoordinator({
+      attach: async () => {},
+      detach: () => {
+        detaches += 1;
+        return detaches === 1 ? never() : Promise.resolve();
+      },
+      initialize: async () => {
+        if (path === 'initialize' && detaches === 0) throw new Error('Page.enable failed');
+      },
+      burstIdleMs: 1,
+      initializeTimeoutMs: 20,
+    });
+    const first = coordinator.run(7, async () => {});
+    if (path === 'initialize') await assert.rejects(first, /Page\.enable failed/);
+    else await first;
+    if (path === 'discard') await coordinator.discard(7);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(detaches, 1, path);
+    assert.equal(await coordinator.run(7, async () => 'next'), 'next', path);
+  }
+});
+
+test('a retried read is not stopped by a sibling command of the lost session', async () => {
+  let attaches = 0;
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => {
+      attaches += 1;
+    },
+    detach: async () => {},
+  });
+  const targets = new Set<object>();
+  const result = await coordinator.run(
+    7,
+    async (target) => {
+      targets.add(target);
+      const [box] = await Promise.all([
+        coordinator.untilDetached(target, async () => {
+          if (attaches === 1) throw new Error('Detached while handling command.');
+          return 'box';
+        }),
+        coordinator.untilDetached(target, () => (attaches === 1 ? never() : Promise.resolve())),
+      ]);
+      return box;
+    },
+    { retryDetached: true }
+  );
+  assert.equal(result, 'box');
+  assert.deepEqual([attaches, targets.size], [2, 2]);
 });

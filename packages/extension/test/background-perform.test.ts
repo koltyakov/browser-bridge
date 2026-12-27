@@ -11,6 +11,7 @@ import {
 } from '../../../protocol/src/index.js';
 import type { BridgeRequest, BridgeResponse, PerformResult } from '../../../protocol/src/types.js';
 import { captureWindowGrant } from '../src/background-access.js';
+import { requestLifetimes } from '../src/background-request-lifetime.js';
 import type { EnabledWindowContainer } from '../src/background-access.js';
 
 type StepHandler = (request: BridgeRequest, at: number) => BridgeResponse;
@@ -1178,4 +1179,41 @@ test('input.perform never retries an action whose document unloaded mid-dispatch
     dispatched.map((entry) => entry.request.id),
     ['seq#0', 'seq#1']
   );
+});
+
+test('canceling a sequence ends a step delay instead of sleeping through it', async () => {
+  const { dependencies, dispatched } = createHarness();
+  const request = performRequest({ steps: [{ ...click('#later'), delayMs: 20_000 }] });
+  const finish = requestLifetimes.begin(request);
+  try {
+    const startedAt = performance.now();
+    const running = executeInputPerform(request, {
+      resolveRequestTarget: dependencies.resolveRequestTarget,
+      dispatch: dependencies.dispatch,
+    });
+    setTimeout(() => requestLifetimes.cancel(request.id), 20);
+    await running.then(
+      (response) => assert.equal(response.ok, false),
+      (error) => assert.match(String(error), /canceled or expired/)
+    );
+    assert.ok(performance.now() - startedAt < 5_000);
+    assert.equal(dispatched.length, 0);
+  } finally {
+    finish();
+  }
+});
+
+test('a last step that overruns the sequence limit is not a success', async () => {
+  const { dependencies } = createHarness(undefined, 600);
+  const late = await executeInputPerform(
+    performRequest({ steps: [click('#a'), click('#b')], timeoutMs: 1000, returnLastResult: true }),
+    dependencies
+  );
+  assert.equal(late.ok, false);
+  assert.equal(late.error?.code, 'TIMEOUT');
+  assert.match(late.error?.message ?? '', /All steps ran, but the last one finished after/);
+  const details = late.error?.details as Record<string, unknown>;
+  assert.equal(details.completed, 2);
+  assert.ok(details.lastResult, 'the evidence of the last step is kept');
+  assert.equal(late.error?.recovery?.retry, false);
 });

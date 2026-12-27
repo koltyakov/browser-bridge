@@ -16,7 +16,7 @@ import {
   summarizeBridgeResponse,
 } from '../../../protocol/src/index.js';
 import type { BridgeMethod, BridgeResponse } from '../../../protocol/src/types.js';
-import type { ExtensionState } from '../src/background-state.js';
+import { KEEPALIVE_ALARM_NAME, type ExtensionState } from '../src/background-state.js';
 import type { AgentTabUiState } from '../src/background-ui.js';
 import { createMessagePortPair } from '../../../tests/_helpers/messagePort.ts';
 
@@ -696,4 +696,206 @@ test('panel shows both targets for one alternating agent and stays scoped to its
     latest()?.map((tab) => [tab.tabId, tab.isCurrent]),
     [[81, true]]
   );
+});
+
+test('a request canceled during its lookups no longer changes tabs', async () => {
+  for (const [method, params, lookup] of [
+    ['tabs.activate', { tabId: 82 }, 'get'],
+    ['tabs.activate', { tabId: 82 }, 'query'],
+    ['tabs.close', { tabId: 82 }, 'get'],
+    ['tabs.create', { url: 'https://app.test/new', active: true }, 'query'],
+  ] as const) {
+    const label = `${method} during tabs.${lookup}`;
+    const { loaded, tabs, updates } = await loadTwoTabBackground(`canceled-${method}-${lookup}`);
+    const fake = loaded.chrome.tabs as unknown as Record<string, (arg: unknown) => unknown>;
+    const removed: unknown[] = [];
+    fake.remove = async (tabId) => void removed.push(tabId);
+    const port = loaded.module.getStateForTest().nativePort as unknown as {
+      onMessage: FakeChromeEvent;
+    };
+    const original = fake[lookup].bind(fake);
+    const id = `canceled-${method}-${lookup}`;
+    let held = false;
+    // The window grant stays valid; only the request ends.
+    fake[lookup] = async (arg) => {
+      const result = await original(arg);
+      const relevant = lookup === 'get' || (arg as { active?: boolean }).active === true;
+      if (relevant && !held) {
+        held = true;
+        port.onMessage.dispatch({ type: 'host.request_cancelled', requestId: id });
+      }
+      return result;
+    };
+    const response = await loaded.dispatch(createRequest({ id, method, params }));
+    assert.equal(held, true, label);
+    assert.equal(response.ok, false, label);
+    assert.equal(response.error?.code, ERROR_CODES.TIMEOUT, label);
+    assert.deepEqual([updates, removed, tabs.size], [[], [], 2], label);
+  }
+});
+
+test('a sequence step that lost its debugger session cannot navigate afterwards', async () => {
+  const { loaded, updates } = await loadTwoTabBackground('perform-lost-session');
+  const fake = loaded.chrome as unknown as {
+    tabs: { get: (tabId: number) => Promise<unknown> };
+    debugger: { attach: () => Promise<void>; onDetach: FakeChromeEvent };
+  };
+  let attached = false;
+  fake.debugger.attach = async () => {
+    attached = true;
+  };
+  const get = fake.tabs.get.bind(fake.tabs);
+  let release = () => {};
+  const looking = new Promise<void>((started) => {
+    fake.tabs.get = async (tabId) => {
+      const tab = await get(tabId);
+      if (attached) {
+        fake.tabs.get = get;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+          started();
+        });
+      }
+      return tab;
+    };
+  });
+  const response = loaded.dispatch(
+    createRequest({
+      id: 'perform-lost-session',
+      method: 'input.perform',
+      tabId: 81,
+      params: {
+        steps: [
+          {
+            method: 'navigation.navigate',
+            params: { url: 'https://app.test/next', waitForLoad: false },
+          },
+        ],
+      },
+    })
+  );
+  await looking;
+  fake.debugger.onDetach.dispatch({ tabId: 81 }, 'target_closed');
+  const result = await response;
+  assert.equal(result.ok, false);
+  assert.equal(result.error?.code, ERROR_CODES.REQUEST_CANCELED);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(updates, [], 'the failed step went on in the background');
+});
+
+test('a canceled tab creation closes the new tab only where it was opened', async () => {
+  for (const moved of [false, true]) {
+    const { loaded, tabs } = await loadTwoTabBackground(`canceled-create-${moved}`);
+    const fake = loaded.chrome as unknown as {
+      tabs: { remove: (tabId: number) => Promise<void>; onAttached: FakeChromeEvent };
+      storage: { session: { set: (items: Record<string, unknown>) => Promise<void> } };
+    };
+    const state = loaded.module.getStateForTest() as ExtensionState;
+    const removed: number[] = [];
+    fake.tabs.remove = async (tabId) => {
+      removed.push(tabId);
+      tabs.delete(tabId);
+    };
+    const set = fake.storage.session.set.bind(fake.storage.session);
+    const id = `canceled-create-${moved}`;
+    let held = false;
+    fake.storage.session.set = async (items) => {
+      if (!held && state.aiCreatedTabs['83']) {
+        held = true;
+        if (moved) {
+          const tab = tabs.get(83);
+          assert.ok(tab);
+          tab.windowId = 8;
+          fake.tabs.onAttached.dispatch(83, { newWindowId: 8, newPosition: 0 });
+        }
+        (
+          state.nativePort as unknown as { onMessage: { dispatch: (message: unknown) => void } }
+        ).onMessage.dispatch({ type: 'host.request_cancelled', requestId: id });
+      }
+      return set(items);
+    };
+    const response = await loaded.dispatch(
+      createRequest({ id, method: 'tabs.create', params: { url: 'https://app.test/new' } })
+    );
+    assert.equal(held, true);
+    assert.equal(response.error?.code, ERROR_CODES.TIMEOUT);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual(removed, moved ? [] : [83]);
+    assert.equal(tabs.has(83), moved);
+    if (moved) assert.equal(state.aiCreatedTabs['83'], undefined, "the tab is the user's now");
+  }
+});
+
+test('the action log keeps the page of an action that finished before its lookup', async () => {
+  const { loaded } = await loadTwoTabBackground('late-log-context');
+  const state = loaded.module.getStateForTest() as ExtensionState;
+  const fake = loaded.chrome.tabs as unknown as { get: (tabId: number) => Promise<unknown> };
+  const get = fake.get.bind(fake);
+  let release = () => {};
+  // The log looks up its page first, so it sees the one before the action.
+  fake.get = async (tabId) => {
+    const tab = await get(tabId);
+    fake.get = get;
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return tab;
+  };
+  const response = await call(loaded, 'navigation.navigate', {
+    tabId: 81,
+    params: { url: 'https://app.test/after', waitForLoad: false },
+  });
+  assert.equal(response.ok, true);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const entry = state.actionLog.find(({ method }) => method === 'navigation.navigate');
+  assert.equal(entry?.url, 'https://app.test/');
+});
+
+test('reads and pending waits keep an agent tab from being closed as idle', async (t) => {
+  // The worker keeps the clock it finds at startup.
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const { loaded, tabs } = await loadTwoTabBackground('idle-page-reads');
+  const fake = loaded.chrome as unknown as {
+    tabs: { remove: (tabId: number) => Promise<void> };
+    alarms: { onAlarm: FakeChromeEvent };
+  };
+  const removed: number[] = [];
+  fake.tabs.remove = async (tabId) => void removed.push(tabId);
+  const created = await call(loaded, 'tabs.create', {
+    params: { url: 'https://app.test/new', idleTtlMs: 300_000 },
+  });
+  const { tabId } = created.result as { tabId: number };
+  const sweep = async () => {
+    fake.alarms.onAlarm.dispatch({ name: KEEPALIVE_ALARM_NAME });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  now = start + 299_000;
+  assert.equal((await call(loaded, 'page.get_state', { tabId })).ok, true);
+  now = start + 301_000;
+  await sweep();
+  assert.deepEqual(removed, [], 'the page was read two seconds ago');
+
+  const tab = tabs.get(tabId);
+  assert.ok(tab);
+  tab.status = 'loading';
+  const waiting = loaded.dispatch(
+    createRequest({
+      id: 'idle-wait',
+      method: 'page.wait_for_load_state',
+      tabId,
+      params: { timeoutMs: 100 },
+    })
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  now = start + 900_000;
+  await sweep();
+  assert.deepEqual(removed, [], 'a request still waits on the tab');
+  await waiting;
+  now = start + 1_300_000;
+  await sweep();
+  assert.deepEqual(removed, [tabId], 'an unused tab still closes');
 });

@@ -138,7 +138,15 @@ export function createWindowSessionController(
         state.enabledWindow = null;
         return;
       }
-      if (state.enabledWindow) await persistEnabledWindow();
+      if (state.enabledWindow) {
+        await persistEnabledWindow();
+        // Chrome does not promise to keep alarms, and idle-tab cleanup runs
+        // only on this one. Creating it again would restart its period.
+        if (!(await chrome.alarms.get(KEEPALIVE_ALARM_NAME)))
+          await chrome.alarms.create(KEEPALIVE_ALARM_NAME, {
+            periodInMinutes: KEEPALIVE_PERIOD_MINUTES,
+          });
+      }
     });
   }
 

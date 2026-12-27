@@ -246,6 +246,11 @@ function recordTabRouting(
   requestId: string,
   routing: import('./background-page.js').TabRouting
 ): void {
+  noteTabActivity(requestId, routing.tabId);
+  // input.perform steps run as `parent#step` on the parent's fixed target.
+  // Only the parent's response reports routing, and nothing would ever take
+  // step entries out again, so long sequences evicted live requests.
+  if (requestId.includes('#')) return;
   tabRoutingByRequestId.set(requestId, mutationGate.routing(requestId, routing));
   if (tabRoutingByRequestId.size > MAX_TRACKED_TAB_ROUTINGS) {
     const oldest = tabRoutingByRequestId.keys().next().value;
@@ -320,22 +325,34 @@ function sendDebuggerCommand(
   );
 }
 
+/** Send a command for a feature that keeps the session between requests. */
+function sendOwnerCommand(
+  target: { tabId: number },
+  method: string,
+  params?: object
+): Promise<unknown> {
+  return tabDebugger.runOwnerCommand(target, () =>
+    chrome.debugger.sendCommand(target, method, params)
+  );
+}
+
 const cdpNetworkCapture = createCdpNetworkCapture({
   acquireDebugger: (tabId) => tabDebugger.acquire(tabId),
   releaseDebugger: (tabId) => tabDebugger.release(tabId),
   assertDebuggerAvailable: (tabId) => tabDebugger.assertCanStart(tabId),
-  sendCommand: sendDebuggerCommand,
+  sendCommand: sendOwnerCommand,
 });
 
 const emulation = createEmulationController({
   acquire: (tabId) => tabDebugger.acquire(tabId),
   release: (tabId) => tabDebugger.release(tabId),
-  send: (tabId, method, params) => sendDebuggerCommand({ tabId }, method, params),
+  send: (tabId, method, params) => sendOwnerCommand({ tabId }, method, params),
 });
 
 const journals = createJournalTransport(() => activeNativePort());
 const artifactTransport = createArtifactTransport(() => activeNativePort());
 const recordings = createRecordingController({
+  bodyReadsAllowed: () => state.accessSettings.allowResponseBodyReads === true,
   acquireReplay: (tabId) => tabDebugger.acquire(tabId),
   releaseReplay: (tabId) => tabDebugger.release(tabId),
   page: async (tabId, action, sessionId, durationMs) => {
@@ -372,7 +389,14 @@ const recordings = createRecordingController({
     return cdpNetworkCapture.start(tabId);
   },
   stopNetwork: (tabId) => cdpNetworkCapture.stop(tabId),
-  send: (tabId, method, params) => sendDebuggerCommand({ tabId }, method, params),
+  // The recorder gives up on a slow body by itself; that is no reason to end
+  // the recording's session.
+  send: (tabId, method, params) =>
+    (method === 'Network.getResponseBody' ? sendDebuggerCommand : sendOwnerCommand)(
+      { tabId },
+      method,
+      params
+    ),
   captureFrame: (tabId) =>
     tabDebugger.run(
       tabId,
@@ -441,7 +465,7 @@ const fetchInterceptor = createFetchInterceptor({
   acquireDebugger: (tabId, init) => tabDebugger.acquire(tabId, init),
   releaseDebugger: (tabId) => tabDebugger.release(tabId),
   assertDebuggerAvailable: (tabId) => tabDebugger.assertCanStart(tabId),
-  sendCommand: sendDebuggerCommand,
+  sendCommand: sendOwnerCommand,
   addEventFilter: (tabId, handler) => fetchEventFilters.set(tabId, handler),
   removeEventFilter: (tabId) => fetchEventFilters.delete(tabId),
 });
@@ -454,6 +478,8 @@ const {
   injectContentScriptsForWindow,
   ensureContentScript,
   getCleanupFrames,
+  listPatchFrames,
+  knownPatchFrames,
   clearCleanupFrames,
   invalidateFrames,
   installNavigationSignals,
@@ -478,6 +504,7 @@ const tabCleanupController = createTabCleanupController(chrome, {
   ensureContentScript,
   sendTabMessage,
   listFrames: getCleanupFrames,
+  knownFrames: knownPatchFrames,
   clearFrames: clearCleanupFrames,
   sendFrameMessage,
   disableConsoleInterceptor,
@@ -667,7 +694,8 @@ const {
   getDialogObservation: (tabId) => tabDebugger.getDialogObservation(tabId),
   getDialogStatus: (tabId) => tabDebugger.getDialogStatus(tabId),
   clearDialog: (tabId, dialogId) => tabDebugger.clearDialog(tabId, dialogId),
-  waitForUrl: (tabId, windowId, params) => navigationWaits.wait(tabId, windowId, params),
+  waitForUrl: (tabId, windowId, params, requestId) =>
+    navigationWaits.wait(tabId, windowId, params, requestId),
   agentTabs,
   onRequestRouted: recordTabRouting,
 });
@@ -680,10 +708,14 @@ async function resolveRequestTarget(
   assertActive();
   const target = await resolvePageRequestTarget(request, options);
   assertActive();
-  // Any request that reaches a tab counts as agent activity on it.
-  idleTabs.touch(target.tabId);
-  requestTabs.set(request.id, target.tabId);
+  noteTabActivity(request.id, target.tabId);
   return target;
+}
+
+/** Any request that reaches a tab counts as agent activity on it. */
+function noteTabActivity(requestId: string, tabId: number): void {
+  idleTabs.touch(tabId);
+  requestTabs.set(requestId, tabId);
 }
 
 /** Requests by tab, so idle cleanup never closes a tab with work in flight. */
@@ -769,12 +801,14 @@ const dataRequestDependencies = {
   state,
   disconnectedDataRequests,
   resolveRequestTarget,
+  resolvePageRequestTarget,
   storeByteArtifact,
 };
 const handleRecordingRequest = createRecordingRequestHandler({
   ...dataRequestDependencies,
   recordings,
   journals,
+  assertBodyReadsAllowed: () => assertSensitiveDataReadsAllowed(state, 'response_body'),
 });
 const handleFileRequest = createFileRequestHandler({
   ...dataRequestDependencies,
@@ -818,7 +852,8 @@ const {
 } = createActionLogController(state, chrome, {
   emitUiState,
   getCurrentTabState,
-  resolveRequestTarget,
+  // A lookup for the log is not agent activity on the tab.
+  resolveRequestTarget: resolvePageRequestTarget,
 });
 
 const { handleNativeInput } = createBackgroundInputController({
@@ -830,8 +865,8 @@ const { handleNativeInput } = createBackgroundInputController({
     if (!isNativeInputRelease(method, params)) tabDebugger.assertTaskActive(target);
   },
   sendCommand: sendDebuggerCommand,
-  sendTabMessage: (tabId, message, timeoutMs = CONTENT_SCRIPT_TIMEOUT_MS) =>
-    sendTabMessage(tabId, message, timeoutMs),
+  sendTabMessage: (tabId, message, timeoutMs = CONTENT_SCRIPT_TIMEOUT_MS, signal) =>
+    sendTabMessage(tabId, message, timeoutMs, signal),
 });
 
 const { clearSetupStatus, handleHostStatusMessage, handleSetupInstallAction, refreshSetupStatus } =
@@ -1060,7 +1095,7 @@ function bytesToBase64(value: Uint8Array) {
 
 /** Auto execution mode: use debugger (trusted) input only when the target
 likely ignores synthetic events (file pickers, media, new-window links, rich
-editors). Otherwise stay on DOM events so no debugger banner appears. The
+editors). Otherwise stay on DOM events, which work in background tabs. The
 choice depends on the target alone, not on whether a debugger session
 happens to be attached, so the same action behaves the same cold and warm. */
 async function chooseInputExecutionMode(
@@ -1161,7 +1196,7 @@ const tabBoundRequestDependencies: Parameters<typeof executeTabBoundRequest>[1] 
   toFailureResponse,
   recordStaleRecovery: (outcome, group) =>
     recoveryTelemetry.record('stale_ref_recovery', outcome, group),
-  frames: { listFrames, getFrameForRef, sendFrameMessage },
+  frames: { listFrames, getFrameForRef, sendFrameMessage, listPatchFrames },
   activitySignals: { install: installActivitySignals, uninstall: uninstallActivitySignals },
 };
 
@@ -1312,15 +1347,17 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
   if (alarm.name === KEEPALIVE_ALARM_NAME) {
     domBaselines.pruneExpired();
-    // Close agent-opened tabs past their idle TTL, then regroup: user tabs
-    // leave the BBX group once agent activity on them goes idle.
-    void idleTabs
-      .sweep()
-      .then(() => syncWorkingTabIndicators())
+    // This alarm can wake a suspended worker. Until the grant is restored,
+    // access looks off, and clearing the alarm then would end idle cleanup.
+    void accessStateInitialization
+      .then(async () => {
+        if (!state.enabledWindow) await chrome.alarms.clear(KEEPALIVE_ALARM_NAME);
+        // Close agent-opened tabs past their idle TTL, then regroup: user tabs
+        // leave the BBX group once agent activity on them goes idle.
+        await idleTabs.sweep();
+        await syncWorkingTabIndicators();
+      })
       .catch(reportAsyncError);
-    if (!state.enabledWindow) {
-      void chrome.alarms.clear(KEEPALIVE_ALARM_NAME);
-    }
   }
 });
 
@@ -1399,8 +1436,9 @@ async function handleBridgeRequest(request: BridgeRequest): Promise<void> {
 }
 
 async function handleActiveBridgeRequest(request: BridgeRequest): Promise<void> {
-  await accessStateInitialization;
   let finish: () => void;
+  // Register before the first await. The port already delivers cancellations
+  // and owner disconnects while access state is still loading.
   try {
     finish = requestLifetimes.begin(request);
   } catch (error) {
@@ -1414,6 +1452,7 @@ async function handleActiveBridgeRequest(request: BridgeRequest): Promise<void> 
       /^(?:files\.|session\.|download\.|input\.(?:set_files|paste_image)$)/u.test(request.method)
     )
       dataRequestOwners.set(request.id, request.meta.transport_owner);
+    await accessStateInitialization;
     // Capture the log context beside the command instead of before it: the
     // lookup is read-only and starts first, so it still sees the prior page.
     const actionContext = shouldLogAction(request.method)
@@ -1426,6 +1465,12 @@ async function handleActiveBridgeRequest(request: BridgeRequest): Promise<void> 
     let response: BridgeResponse;
 
     try {
+      if (!requestLifetimes.isActive(request.id))
+        throw new BridgeError(
+          ERROR_CODES.TIMEOUT,
+          'The request was canceled or expired before it started. Nothing was dispatched.',
+          { dispatched: false }
+        );
       request = await mutationGate.prepare(request);
       response = await dispatchBridgeRequest(request);
     } catch (error) {
@@ -1781,6 +1826,7 @@ async function dispatchBridgeRequest(request: BridgeRequest): Promise<BridgeResp
         readNetwork: (tabId, after) => readNetworkBuffer(tabId, false, chrome, true, after),
         getTabStatus: async (tabId) => (await chrome.tabs.get(tabId)).status,
         dispatch: async (step) => {
+          const endStep = requestLifetimes.beginStep(step.id);
           try {
             // Input steps own their guard. Guard waits and reads too, so an
             // alert scheduled after an edit cannot strand the remaining flow.
@@ -1789,6 +1835,8 @@ async function dispatchBridgeRequest(request: BridgeRequest): Promise<BridgeResp
               : tabDebugger.runGuarded(step.tab_id, () => dispatchBridgeRequest(step)));
           } catch (error) {
             return toFailureResponse(step, error);
+          } finally {
+            endStep();
           }
         },
       });
@@ -1884,19 +1932,28 @@ async function handlePageEvaluate(request: BridgeRequest): Promise<BridgeRespons
   });
 }
 
+/** Close a tab whose creation request failed, unless the user has moved it to
+another window in the meantime. It is theirs then. */
+async function discardCreatedTab(tabId: number, windowId: number): Promise<void> {
+  const current = await chrome.tabs.get(tabId).catch(() => null);
+  if (!current) return;
+  if (current.windowId === windowId) await chrome.tabs.remove(tabId).catch(() => {});
+  else await accessSettings.forget(tabId).catch(reportAsyncError);
+}
+
 /** Create a new tab with an optional URL. */
 async function handleCreateTab(request: BridgeRequest): Promise<BridgeResponse> {
   const grant = state.enabledWindow;
-  const assertGrant = captureWindowGrant(state);
+  const assertAccess = captureTabMutation(request);
   const { idleTtlMs } = normalizeTabCreateParams(request.params);
   const response = await executeCreateTab(
     request,
     state,
     {
       createTab: async (properties, reservation) => {
-        assertGrant();
         const fromTabId =
           properties.active && grant ? await getActiveTabId(grant.windowId) : undefined;
+        assertAccess();
         const focus = properties.active ? focusReturn.begin() : null;
         let tab: chrome.tabs.Tab;
         try {
@@ -1906,13 +1963,13 @@ async function handleCreateTab(request: BridgeRequest): Promise<BridgeResponse> 
           throw error;
         }
         try {
-          assertGrant();
+          assertAccess();
           if (grant && typeof tab.id === 'number') {
             reservation.tabId = tab.id;
             await accessSettings.track(tab.id, grant, idleTtlMs);
             idleTabs.touch(tab.id);
           }
-          assertGrant();
+          assertAccess();
           if (focus && grant && typeof tab.id === 'number' && fromTabId !== undefined) {
             focus.commitSwitch({
               session: normalizeAgentSession(request.meta?.agent_session),
@@ -1927,7 +1984,7 @@ async function handleCreateTab(request: BridgeRequest): Promise<BridgeResponse> 
           return tab;
         } catch (error) {
           focus?.abort();
-          if (typeof tab.id === 'number') await chrome.tabs.remove(tab.id);
+          if (typeof tab.id === 'number') await discardCreatedTab(tab.id, tab.windowId);
           throw error;
         }
       },
@@ -1947,7 +2004,7 @@ async function handleCreateTab(request: BridgeRequest): Promise<BridgeResponse> 
 
 /** Close a tab by tabId. */
 async function handleCloseTab(request: BridgeRequest): Promise<BridgeResponse> {
-  const assertGrant = captureWindowGrant(state);
+  const assertAccess = captureTabMutation(request);
   const params = normalizeTabCloseParams(request.params);
   if (!state.enabledWindow) {
     return createFailure(request.id, ERROR_CODES.ACCESS_DENIED, ACCESS_DENIED_WINDOW_OFF, null, {
@@ -1966,7 +2023,7 @@ async function handleCloseTab(request: BridgeRequest): Promise<BridgeResponse> {
       { method: request.method }
     );
   }
-  assertGrant();
+  assertAccess();
   if (tab.windowId !== state.enabledWindow.windowId) {
     return createFailure(request.id, ERROR_CODES.ACCESS_DENIED, ACCESS_DENIED_TAB_CLOSE, null, {
       method: request.method,
@@ -2059,13 +2116,24 @@ async function handleFetchInterceptRequest(request: BridgeRequest) {
  * changed tabs since. Tab-targeted operations do not normally require activation.
  */
 
+/** Check again right before changing a tab: the lookups that come first can
+outlast the request, its connection, or its access. */
+function captureTabMutation(request: BridgeRequest): () => void {
+  const assertGrant = captureWindowGrant(state);
+  const assertActive = requestLifetimes.guard(request.id, request.meta?.deadline_ms);
+  return () => {
+    assertActive();
+    assertGrant();
+  };
+}
+
 async function getActiveTabId(windowId: number): Promise<number | undefined> {
   const [active] = await chrome.tabs.query({ active: true, windowId });
   return typeof active?.id === 'number' ? active.id : undefined;
 }
 
 async function handleActivateTab(request: BridgeRequest) {
-  const assertGrant = captureWindowGrant(state);
+  const assertAccess = captureTabMutation(request);
   const tabId = request.params?.tabId;
   if (typeof tabId !== 'number' || !Number.isFinite(tabId)) {
     return createFailure(request.id, ERROR_CODES.INVALID_REQUEST, 'tabId is required.', null, {
@@ -2085,7 +2153,7 @@ async function handleActivateTab(request: BridgeRequest) {
       method: request.method,
     });
   }
-  assertGrant();
+  assertAccess();
   if (!isGrantedTab(state, tabId, tab.windowId)) {
     return createFailure(
       request.id,
@@ -2098,7 +2166,7 @@ async function handleActivateTab(request: BridgeRequest) {
   const grant = state.enabledWindow;
   const session = normalizeAgentSession(request.meta?.agent_session);
   const activeTabId = tab.active ? tabId : await getActiveTabId(tab.windowId);
-  assertGrant();
+  assertAccess();
   // Switching back to the tab this agent moved focus away from, while the
   // user has not changed tabs since.
   const restoring =

@@ -29,12 +29,18 @@ on:
   # No paths filter on pull_request: required status checks would stay
   # pending forever on PRs that only touch unmatched files.
   pull_request:
+  # macOS and Windows runners cost more Actions minutes, so they run weekly and
+  # on demand. Start this workflow by hand before a release.
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A push to main must not cancel the weekly run on the same branch.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -93,10 +99,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Temporarily Ubuntu-only to conserve GitHub Actions minutes.
-        # Restore macos-latest, windows-latest, windows-11-arm for cross-platform tests.
         # Windows activates Named Pipe transport tests that skip on other platforms.
-        os: [ubuntu-24.04]
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04","macos-latest","windows-latest","windows-11-arm"]' || '["ubuntu-24.04"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

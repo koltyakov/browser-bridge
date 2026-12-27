@@ -1,3 +1,5 @@
+import { tokenizeCommand } from '../src/sidepanel-helpers.js';
+
 const shapes = {
   agents: 'M9 3H4v6h5zM20 3h-6v6h6zM9 14H4v6h5zM20 14h-6v6h6z',
   prompts: 'M4 6l6 6-6 6m9 0h7',
@@ -41,19 +43,39 @@ export function icon(name: string): SVGSVGElement {
   return svg;
 }
 
+/** Show a command with syntax colors. Its text content stays the exact command. */
+export function renderCommand(element: HTMLElement, command: string): void {
+  element.replaceChildren(
+    ...tokenizeCommand(command).map(({ text, kind }) => {
+      if (!kind) return text;
+      const token = document.createElement('span');
+      token.className = `code-${kind}`;
+      token.textContent = text;
+      return token;
+    })
+  );
+}
+
+/** A copy button for a command. Use copyText for prose. */
 export function copyCommand(command: string, step?: number) {
+  const button = copyText(command, step);
+  renderCommand(button.querySelector('code')!, command);
+  return button;
+}
+
+export function copyText(value: string, step?: number) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'copy-step';
-  button.title = `Copy ${command}`;
-  button.setAttribute('aria-label', `${step ? `Step ${step}: ` : ''}Copy ${command}`);
+  button.title = `Copy ${value}`;
+  button.setAttribute('aria-label', `${step ? `Step ${step}: ` : ''}Copy ${value}`);
   if (step) {
     const number = document.createElement('span');
     number.textContent = String(step);
     button.append(number);
   }
   const text = document.createElement('code');
-  text.textContent = command;
+  text.textContent = value;
   const result = document.createElement('span');
   result.setAttribute('role', 'status');
   button.append(text, icon('copy'), result);
@@ -61,7 +83,7 @@ export function copyCommand(command: string, step?: number) {
   button.addEventListener('click', async () => {
     clearTimeout(reset);
     try {
-      await navigator.clipboard.writeText(command);
+      await navigator.clipboard.writeText(value);
       result.textContent = 'Copied';
     } catch {
       result.textContent = 'Copy failed';

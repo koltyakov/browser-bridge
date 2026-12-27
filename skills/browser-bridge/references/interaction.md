@@ -255,7 +255,7 @@ This holds debugger ownership and is more expensive than default instrumentation
 
 ## Network Interception
 
-Block, stub, or modify matching requests via CDP (debugger-backed). Patterns are globs: `*` matches any characters, `?` matches one character.
+Block, stub, or modify matching requests via CDP (debugger-backed). Patterns are case-sensitive globs for the whole URL: `*` matches any characters, `?` matches at most one.
 
 ```bash
 bbx intercept add '*/api/users*' --respond '{"users":[]}' --status 200
@@ -268,7 +268,8 @@ bbx intercept clear                          # remove all rules, detach debugger
 Caveats:
 
 - Rules are **in-memory and per-tab**. They drop silently if the debugger detaches (user dismisses the infobar, tab closes, extension service worker restarts). Verify with `bbx intercept list` before relying on them.
-- Sessions auto-expire after 10 minutes as a safety net.
+- All rules on a tab expire 10 minutes after the last add.
+- A fulfilled response has only the headers you give it. For a cross-origin API, add CORS headers through the raw method, or the page sees a network error: `bbx call network.intercept.add '{"urlPattern":"https://api.example.com/users*","action":"fulfill","body":"[]","headers":{"Content-Type":"application/json","Access-Control-Allow-Origin":"https://app.example.com"}}'`.
 - Always `bbx intercept clear` when finished so the page returns to normal traffic.
 
 ## Form Controls
@@ -298,7 +299,7 @@ Prefer `fill` for setting form values: it uses the native prototype setter plus 
 
 `fill` checks that the field kept the value. Date, time, month, week, number, range, and color inputs take their wire format (`YYYY-MM-DD`, `HH:MM`, `#rrggbb`, a plain number); unambiguous human values such as `March 5, 2026`, `3:05 PM`, `1,234`, or `blue` are converted, and the result reports `normalizedValue`. A value the input cannot hold, or one a field silently drops, fails with `INPUT_VALUE_REJECTED` and `details.actual`. Masked text fields pass when every letter and digit survives in order, so `5551234567` filled as `(555) 123-4567` succeeds.
 
-`mode` is not `executionMode`. The latter accepts only `dom` or `cdp`, defaults to `dom` for compatibility, and selects the dispatch path. CDP execution is available for click, hover, drag, type, fill, press_key, and touch; unsupported combinations fail with `INPUT_UNSUPPORTED` instead of silently changing paths.
+`mode` is not `executionMode`. The latter accepts `dom`, `cdp`, or `auto`, defaults to `dom` for compatibility, and selects the dispatch path. `auto` uses CDP only for targets that are likely to ignore synthetic events. CDP execution is available for click, hover, drag, type, fill, press_key, and touch; unsupported combinations fail with `INPUT_UNSUPPORTED` instead of silently changing paths.
 
 ## DOM vs CDP Input
 
@@ -342,7 +343,7 @@ Use it for long-press menus, sustained notes, and buttons that act while pressed
 
 Click, focus, type/fill, key, checkbox, select, hover, and drag results include `aftermath` separately from existing `effects`. CDP touch includes it too:
 
-- `dispatch: "completed"` means the input routine returned, not that the application task succeeded. `"not_started"` means dispatch did not begin. `"uncertain"` means input may have reached the page before interruption.
+- `dispatch: "completed"` means the input routine returned, not that the application task succeeded. `"not_started"` means dispatch did not begin. `"uncertain"` means input, or the focus change that prepares it, may have reached the page before interruption.
 - `observation.status` is `"not_requested"`, `"completed"`, `"unavailable"`, `"interrupted"`, or `"failed"`. Observation startup or finish failure does not fail acknowledged input. Missing observation is not evidence of navigation or an unchanged page.
 - `verification: "not_requested"` applies to individual inputs. Effects and local value read-back do not verify application postconditions. Use explicit `input.perform` outcomes for `verified` and per-condition evidence.
 

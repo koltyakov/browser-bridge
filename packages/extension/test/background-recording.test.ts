@@ -15,6 +15,7 @@ const options: RecordingOptions = {
 };
 function setup(overrides: Partial<RecordingDependencies> = {}) {
   return createRecordingController({
+    bodyReadsAllowed: () => true,
     page: async () => ({ epoch: 'document', active: true, events: [], dropped: 0 }),
     captureFrame: async () => 'YQ==',
     startNetwork: async () => ({}),
@@ -333,4 +334,36 @@ test('continuous replay acknowledges frames, journals in order, and surfaces dis
   assert.equal(released, true);
   assert.ok(commands.includes('Page.stopScreencast'));
   assert.equal(commands.filter((command) => command === 'Page.screencastFrameAck').length, 2);
+});
+
+test('turning body reads off stops queued and in-flight bodies without ending the recording', async (t) => {
+  let allowed = true;
+  let reads = 0;
+  let answer = (_value: unknown) => {};
+  const recorder = setup({
+    bodyReadsAllowed: () => allowed,
+    send: async (_tab, method) => {
+      if (method !== 'Network.getResponseBody') return {};
+      reads += 1;
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    },
+  });
+  t.after(() => recorder.clear(1));
+  const started = await recorder.start(1, 'owner', options, async () => {});
+  request(recorder, 'in-flight');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 1);
+  allowed = false;
+  request(recorder, 'later');
+  answer({ body: 'private', base64Encoded: false });
+  const exported = await recorder.exportSession(1, 'owner', started.sessionId);
+  assert.equal(reads, 1, 'no body is requested once the setting is off');
+  assert.deepEqual(exported.bodies, []);
+  for (const id of ['in-flight', 'later']) {
+    const entry = exported.events.find((event) => event.requestId === id);
+    assert.equal(entry?.status, 200);
+    assert.equal(entry?.bodyError, 'body_reads_disabled');
+  }
 });

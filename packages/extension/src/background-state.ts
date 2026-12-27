@@ -131,6 +131,8 @@ export type ExtensionState = {
   nativeReconnectAttempts: number;
   nativeDisconnectTimes: number[];
   nativeUnstable: boolean;
+  /** Why the native host last disconnected, until a connection is stable again. */
+  nativeError: string | null;
   actionLog: ActionLogEntry[];
   uiPorts: Map<chrome.runtime.Port, UiPortState>;
   setupStatus: SetupStatus | null;
@@ -220,6 +222,7 @@ export function createExtensionState(): ExtensionState {
     nativeReconnectAttempts: 0,
     nativeDisconnectTimes: [],
     nativeUnstable: false,
+    nativeError: null,
     actionLog: [],
     uiPorts: new Map(),
     setupStatus: null,

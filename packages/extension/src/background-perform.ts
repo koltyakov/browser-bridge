@@ -188,8 +188,20 @@ async function waitForCapture(
   }
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Sleep until the timer fires or the request ends. A canceled sequence must
+ * not hold its request slot and its tab's turn for the rest of the delay.
+ * Callers check access after waking, which stops an ended request. */
+function sleepWhileActive(requestId: string, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let untrack = () => {};
+    const wake = () => {
+      clearTimeout(timer);
+      untrack();
+      resolve();
+    };
+    const timer = setTimeout(wake, ms);
+    untrack = requestLifetimes.track(requestId, wake);
+  });
 }
 
 /** Run an input.perform sequence inside the extension so step timing does not
@@ -210,7 +222,7 @@ export async function executeInputPerform(
   const params = normalizeInputPerformParams(request.params);
   const target = await dependencies.resolveRequestTarget(request);
   const now = dependencies.now ?? (() => performance.now());
-  const sleep = dependencies.sleep ?? defaultSleep;
+  const sleep = dependencies.sleep ?? ((ms: number) => sleepWhileActive(request.id, ms));
   const startedAt = now();
   // Time spent queued behind other mutations on this tab is part of the
   // request deadline, so the sequence cannot keep its full timeoutMs.
@@ -538,6 +550,15 @@ export async function executeInputPerform(
         }
       );
     }
+
+    // Verified outcomes already prove the result. Without them, a last step
+    // that overran must not make the time limit look respected.
+    if (!outcomes && now() > deadline)
+      return fail(
+        ERROR_CODES.TIMEOUT,
+        `All steps ran, but the last one finished after the sequence's ${Math.round(budgetMs)}ms limit.`,
+        null
+      );
 
     const result: PerformResult = {
       performed: true,

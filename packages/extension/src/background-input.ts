@@ -69,7 +69,8 @@ export function createBackgroundInputController(dependencies: {
   sendTabMessage: (
     tabId: number,
     message: Record<string, unknown>,
-    timeoutMs?: number
+    timeoutMs?: number,
+    signal?: AbortSignal
   ) => Promise<unknown>;
   contentScriptTimeoutMs: number;
   assertCommandActive?: (
@@ -97,13 +98,15 @@ export function createBackgroundInputController(dependencies: {
         // Access or debugger ownership may change while checking tab activity.
         assertAllowed();
       }
-      if (method.startsWith('Input.') && !release) {
-        const aftermath = dispatches.get(target);
-        if (aftermath) aftermath.dispatch = 'uncertain';
-      }
+      if (method.startsWith('Input.') && !release) markDispatched(target);
       return originalSend(target, method, params);
     },
   };
+
+  function markDispatched(target: DebuggerTarget): void {
+    const aftermath = dispatches.get(target);
+    if (aftermath) aftermath.dispatch = 'uncertain';
+  }
 
   async function handleNativeInput(
     request: BridgeRequest,
@@ -177,52 +180,79 @@ export function createBackgroundInputController(dependencies: {
     }
 
     const observe = params.observe as { settleMs?: unknown } | null | undefined;
-    return dependencies.runWithDebugger(
-      tab.tabId,
-      async (debuggerTarget) => {
-        guards.set(debuggerTarget, assertAccess);
-        dispatches.set(debuggerTarget, aftermath);
-        let observationId: string | null = null;
-        try {
-          assertAccess();
-          observationId = observe ? await beginObservation(tab.tabId) : null;
-          if (observe && !observationId)
-            aftermath.observation = { status: 'unavailable', reason: 'start_failed' };
-          if (observationId)
-            aftermath.observation = { status: 'interrupted', reason: 'action_interrupted' };
-          assertAccess();
-          const result = await executeNative(debuggerTarget);
-          aftermath.dispatch = 'completed';
-          completion.result = result;
-          if (observationId) {
-            const finishedId = observationId;
-            observationId = null;
-            const observed = splitInputObservation(
-              await finishObservation(
-                tab.tabId,
-                finishedId,
-                Number(observe?.settleMs) || 0,
-                typeof result.elementRef === 'string' ? result.elementRef : null
-              )
-            );
-            aftermath.observation = observed.observation;
-            if (Object.keys(observed.effects).length) result.effects = observed.effects;
-            if (observed.observation.status === 'failed') {
-              await finishObservation(tab.tabId, finishedId, 0, null, true);
+    const focus = new AbortController();
+    return dependencies
+      .runWithDebugger(
+        tab.tabId,
+        async (debuggerTarget) => {
+          guards.set(debuggerTarget, assertAccess);
+          dispatches.set(debuggerTarget, aftermath);
+          let observationId: string | null = null;
+          try {
+            assertAccess();
+            observationId = observe ? await beginObservation(tab.tabId) : null;
+            if (observe && !observationId)
+              aftermath.observation = { status: 'unavailable', reason: 'start_failed' };
+            if (observationId)
+              aftermath.observation = { status: 'interrupted', reason: 'action_interrupted' };
+            assertAccess();
+            const result = await executeNative(debuggerTarget);
+            aftermath.dispatch = 'completed';
+            completion.result = result;
+            if (observationId) {
+              const finishedId = observationId;
+              observationId = null;
+              const observed = splitInputObservation(
+                await finishObservation(
+                  tab.tabId,
+                  finishedId,
+                  Number(observe?.settleMs) || 0,
+                  typeof result.elementRef === 'string' ? result.elementRef : null
+                )
+              );
+              aftermath.observation = observed.observation;
+              if (Object.keys(observed.effects).length) result.effects = observed.effects;
+              if (observed.observation.status === 'failed') {
+                await finishObservation(tab.tabId, finishedId, 0, null, true);
+              }
             }
+            result.aftermath = aftermath;
+            return result;
+          } finally {
+            if (observationId) {
+              await finishObservation(tab.tabId, observationId, 0, null, true);
+            }
+            guards.delete(debuggerTarget);
+            dispatches.delete(debuggerTarget);
           }
-          result.aftermath = aftermath;
-          return result;
-        } finally {
-          if (observationId) {
-            await finishObservation(tab.tabId, observationId, 0, null, true);
-          }
-          guards.delete(debuggerTarget);
-          dispatches.delete(debuggerTarget);
+        },
+        { retryDetached: false }
+      )
+      .finally(() => focus.abort());
+
+    // The debugger guard can finish before the content script answers. Cancel
+    // its wait on detach, even for a standalone request with no step scope.
+    async function focusNative(kind: 'editable' | 'focus'): Promise<NativeResolution> {
+      focus.signal.throwIfAborted();
+      assertAccess();
+      // Focus and blur handlers can run before we receive the reply.
+      aftermath.dispatch = 'uncertain';
+      const resolved = await resolveNative(
+        tab.tabId,
+        params.target,
+        kind,
+        params.recoverStale,
+        params.timeoutMs,
+        {
+          requestId: request.id,
+          deadlineMs: request.meta?.deadline_ms,
+          signal: focus.signal,
         }
-      },
-      { retryDetached: false }
-    );
+      );
+      focus.signal.throwIfAborted();
+      assertAccess();
+      return resolved;
+    }
 
     async function executeNative(debuggerTarget: DebuggerTarget): Promise<Record<string, unknown>> {
       switch (request.method) {
@@ -233,11 +263,19 @@ export function createBackgroundInputController(dependencies: {
         case 'input.drag':
           return drag(debuggerTarget, tab.tabId, params);
         case 'input.type':
-          return type(debuggerTarget, tab.tabId, params, false);
         case 'input.fill':
-          return type(debuggerTarget, tab.tabId, params, true);
-        case 'input.press_key':
-          return pressKey(debuggerTarget, tab.tabId, params);
+          return type(
+            debuggerTarget,
+            tab.tabId,
+            params,
+            request.method === 'input.fill',
+            await focusNative('editable')
+          );
+        case 'input.press_key': {
+          const spec = params.target as { elementRef?: string; selector?: string } | undefined;
+          const resolved = spec?.elementRef || spec?.selector ? await focusNative('focus') : null;
+          return pressKey(debuggerTarget, params, resolved);
+        }
         case 'input.touch':
           return touch(debuggerTarget, tab.tabId, params);
         default:
@@ -331,17 +369,11 @@ is best effort: an unscriptable page simply reports no effects. */
   /** Press one key through CDP so the page receives trusted keyboard events
 (user activation included). A target is focused first; otherwise the key
 goes to whatever currently has focus. */
-  async function pressKey(target: DebuggerTarget, tabId: number, params: Record<string, unknown>) {
-    const targetParams =
-      params.target && typeof params.target === 'object'
-        ? (params.target as { elementRef?: string; selector?: string })
-        : undefined;
-
-    const resolved: NativeResolution | null =
-      targetParams?.elementRef || targetParams?.selector
-        ? await resolveNative(tabId, targetParams, 'focus', params.recoverStale, params.timeoutMs)
-        : null;
-
+  async function pressKey(
+    target: DebuggerTarget,
+    params: Record<string, unknown>,
+    resolved: NativeResolution | null
+  ) {
     let events: Array<Record<string, unknown>>;
     try {
       events = createCdpKeyPressEventPair({ key: params.key, modifiers: params.modifiers ?? [] });
@@ -598,15 +630,9 @@ interpolated touchMove events across holdMs, then lift them together. */
     target: DebuggerTarget,
     tabId: number,
     params: Record<string, unknown>,
-    fill: boolean
+    fill: boolean,
+    resolved: NativeResolution
   ) {
-    const resolved = await resolveNative(
-      tabId,
-      params.target,
-      'editable',
-      params.recoverStale,
-      params.timeoutMs
-    );
     const shouldClear = fill || params.clear === true;
     const text = String(fill ? (params.value ?? '') : (params.text ?? ''));
     let mutationDispatched = false;
@@ -799,7 +825,8 @@ interpolated touchMove events across holdMs, then lift them together. */
     target: unknown,
     kind: 'pointer' | 'editable' | 'focus',
     recoverStale: unknown,
-    timeoutMs?: unknown
+    timeoutMs?: unknown,
+    focus?: { requestId: string; deadlineMs: unknown; signal: AbortSignal }
   ): Promise<NativeResolution> {
     const waitMs = Math.min(Math.max(Number(timeoutMs) || 0, 0), 15_000);
     const response = await dependencies.sendTabMessage(
@@ -807,9 +834,11 @@ interpolated touchMove events across holdMs, then lift them together. */
       {
         type: 'bridge.execute',
         method: 'input.resolve_native',
+        ...(focus && { requestId: focus.requestId, deadlineMs: focus.deadlineMs }),
         params: { target, kind, recoverStale: recoverStale === true, timeoutMs: waitMs },
       },
-      dependencies.contentScriptTimeoutMs + waitMs
+      dependencies.contentScriptTimeoutMs + waitMs,
+      focus?.signal
     );
     return unwrapContentResponse(response) as NativeResolution;
   }

@@ -396,3 +396,20 @@ test('UI revocation is serialized, rejects a newer grant, and preserves another 
   await controller.disableWindowAccess(access.windowId, access.enabledAt);
   assert.deepEqual(cleared, [7], 'already revoked grants are idempotent');
 });
+
+test('a restored grant recreates a lost keepalive alarm without resetting a live one', async () => {
+  const { chromeObj, controller, startWorker } = createUpdateHarness();
+  await controller.setWindowEnabled(7, 'Test', true);
+  const created: string[] = [];
+  let existing: chrome.alarms.Alarm | undefined;
+  chromeObj.alarms.get = (async () => existing) as unknown as typeof chrome.alarms.get;
+  chromeObj.alarms.create = (async (name: string) => {
+    created.push(name);
+  }) as unknown as typeof chrome.alarms.create;
+
+  await startWorker().controller.restoreEnabledWindow();
+  assert.equal(created.length, 1);
+  existing = { name: created[0] } as chrome.alarms.Alarm;
+  await startWorker().controller.restoreEnabledWindow();
+  assert.equal(created.length, 1);
+});

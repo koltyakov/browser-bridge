@@ -237,10 +237,12 @@ where an operation happened even if that operation later revokes the session. */
       if (!bridgeMethodNeedsTab(request.method)) {
         return null;
       }
-      const tab = await deps.resolveRequestTarget(request, {
-        requireScriptable: request.method !== 'tabs.create',
-        peek: true,
-      });
+      // The log may finish this lookup after the request was answered, when
+      // nothing may run under the request's own ID anymore.
+      const tab = await deps.resolveRequestTarget(
+        { ...request, id: `${request.id}:log` },
+        { requireScriptable: request.method !== 'tabs.create', peek: true }
+      );
       return {
         tabId: tab.tabId,
         url: tab.url,

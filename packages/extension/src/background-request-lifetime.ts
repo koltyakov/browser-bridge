@@ -8,12 +8,26 @@ type Lifetime = {
   deadline: number;
   timer: ReturnType<typeof setTimeout>;
   cancelers: Set<() => void>;
+  /** The caller has its answer, so nothing may act for this request anymore. */
+  finished: boolean;
+  steps: Map<string, StepScope>;
 };
+/** One dispatched step of a sequence (`id#n`), which can end before the request. */
+type StepScope = { ended: boolean; cancelers: Set<() => void> };
 
 /** Grace after a request's deadline before its slot is reclaimed. Work past
  * the deadline has already been aborted; a slot still held this long later
  * belongs to work that will never settle (a wedged command). */
 export const REQUEST_SLOT_REAP_GRACE_MS = 30_000;
+
+/** Reported when a request was canceled or ran past its deadline. */
+export function requestEndedError(): BridgeError {
+  return new BridgeError(
+    ERROR_CODES.TIMEOUT,
+    'Request canceled or expired. Inspect postconditions before retrying a mutation.',
+    { outcomeUncertain: true }
+  );
+}
 
 /** Retain canceled work until it settles, within a grace period. Capacity is
  * not reclaimed when a caller times out while its browser command still runs,
@@ -21,12 +35,7 @@ export const REQUEST_SLOT_REAP_GRACE_MS = 30_000;
 export function createRequestLifetimes(maxPending = 128, reapGraceMs = REQUEST_SLOT_REAP_GRACE_MS) {
   const active = new Map<string, Lifetime>();
   const key = (id: string) => id.split('#', 1)[0];
-  const error = () =>
-    new BridgeError(
-      ERROR_CODES.TIMEOUT,
-      'Request canceled or expired. Inspect postconditions before retrying a mutation.',
-      { outcomeUncertain: true }
-    );
+  const error = requestEndedError;
 
   /** Drop slots whose work is far past its deadline and was already aborted. */
   function reap(now: number): number {
@@ -78,19 +87,42 @@ export function createRequestLifetimes(maxPending = 128, reapGraceMs = REQUEST_S
       deadline,
       timer,
       cancelers,
+      finished: false,
+      steps: new Map<string, StepScope>(),
     };
     active.set(request.id, lifetime);
     return () => {
       clearTimeout(timer);
+      lifetime.finished = true;
       if (active.get(request.id) === lifetime) active.delete(request.id);
+    };
+  }
+
+  /** Track one step of a sequence. Call the result once the step has answered:
+   * a step can fail while its own work is still waiting, for example when the
+   * debugger session closes, and that work must not act afterwards. */
+  function beginStep(id: string): () => void {
+    const lifetime = active.get(key(id));
+    if (!lifetime) return () => {};
+    const scope: StepScope = { ended: false, cancelers: new Set() };
+    lifetime.steps.set(id, scope);
+    return () => {
+      scope.ended = true;
+      if (lifetime.steps.get(id) === scope) lifetime.steps.delete(id);
+      for (const cancel of [...scope.cancelers]) cancel();
     };
   }
 
   function guard(id: string, deadline?: unknown): () => void {
     const lifetime = active.get(key(id));
+    const step = lifetime?.steps.get(id);
     return () => {
       if (
-        (lifetime && (lifetime.controller.signal.aborted || Date.now() >= lifetime.deadline)) ||
+        step?.ended ||
+        (lifetime &&
+          (lifetime.finished ||
+            lifetime.controller.signal.aborted ||
+            Date.now() >= lifetime.deadline)) ||
         (typeof deadline === 'number' && Number.isFinite(deadline) && Date.now() >= deadline)
       )
         throw error();
@@ -107,10 +139,15 @@ export function createRequestLifetimes(maxPending = 128, reapGraceMs = REQUEST_S
   function track(id: string, cancel: () => void): () => void {
     const lifetime = active.get(key(id));
     if (!lifetime) return () => {};
+    const step = lifetime.steps.get(id);
     if (lifetime.controller.signal.aborted) cancel();
-    else lifetime.cancelers.add(cancel);
+    else {
+      lifetime.cancelers.add(cancel);
+      step?.cancelers.add(cancel);
+    }
     return () => {
       lifetime.cancelers.delete(cancel);
+      step?.cancelers.delete(cancel);
     };
   }
   function cancelOwner(owner: string) {
@@ -122,6 +159,7 @@ export function createRequestLifetimes(maxPending = 128, reapGraceMs = REQUEST_S
   }
   return {
     begin,
+    beginStep,
     guard,
     track,
     isActive,

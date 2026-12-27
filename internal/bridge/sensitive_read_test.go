@@ -390,3 +390,42 @@ func TestAccessSettingsSnapshotToleratesOlderExtensionsButNotMalformedGate(t *te
 		t.Fatal("non-boolean gate accepted")
 	}
 }
+
+func TestRecordedBodiesFollowTheRemoteSensitiveReadPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		bodies, allow bool
+		wantForward   bool
+	}{
+		{name: "bodies refused", bodies: true},
+		{name: "bodies opted in", bodies: true, allow: true, wantForward: true},
+		{name: "metadata unchanged", wantForward: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := sensitiveTestDaemon(t)
+			d.config.network, d.config.bind = "tcp", "127.0.0.1:9223"
+			d.config.proxyTransport, d.config.remoteSensitiveReads = true, tc.allow
+			_, extensionReader := serviceWirePeer(t, d, "extension")
+			server, client := sensitiveTCPPair(t)
+			agent, agentReader := sensitiveWirePeer(t, d, "agent", server, client)
+			request := newRequest("session.start", object{"network": value(true), "bodies": value(tc.bodies)}, nil, 12)
+			if err := agent.send(object{"type": value("agent.request"), "request": value(request)}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantForward {
+				if message, err := readLine(extensionReader); err != nil || message.object("request").text("method") != "session.start" {
+					t.Fatalf("recording was not forwarded: %s %v", value(message), err)
+				}
+				return
+			}
+			message, err := readLine(agentReader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := message.object("response").object("error")
+			if e.text("code") != "ACCESS_DENIED" || e.object("details").text("reason") != "remote_sensitive_reads_disabled" || string(e.object("details")["dispatched"]) != "false" {
+				t.Fatalf("remote bodies were not refused: %s", value(message))
+			}
+		})
+	}
+}

@@ -10,6 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { ChaosHarness } from './chaos-harness.ts';
 import { eventually, object } from '../_helpers/chromePipe.ts';
 import { isolatedBridgeEnv, nativeExecutable, repoRoot } from '../_helpers/runCli.ts';
+import { DEBUGGER_IDLE_DETACH_MS } from '../../packages/extension/src/background-state.js';
 import { createBrowserBridge } from '../../internal/bridge/generated/code-mode/browser-bridge.mjs';
 
 function evidence(result: CallToolResult): Record<string, unknown> {
@@ -78,6 +79,129 @@ test(
     }
     const after = await h.call(client, 'dom.get_accessibility_tree', { ...params, find: 'Paid' });
     assert.equal(object(after.search).returnedMatches, 1);
+  }
+);
+
+test(
+  'iframe text and patches, evaluated values and recorded bodies behave as documented',
+  { timeout: 90000 },
+  async (t) => {
+    const chrome = process.env.BBX_CHAIN_CHROME;
+    assert(chrome);
+    const paragraph = 'Framed paragraph. '.repeat(40).trim();
+    const server = createServer((req, res) => {
+      if (req.url === '/api') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end('{"order":"BODY_CANARY"}');
+        return;
+      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(
+        req.url === '/child'
+          ? `<h2 id="box">Checkout</h2><p>${paragraph}</p>`
+          : '<h1 id="title">Store</h1><iframe src="/child"></iframe>'
+      );
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const address = server.address();
+    assert(address && typeof address === 'object');
+    const h = new ChaosHarness({ portable: true, headless: true });
+    t.after(() => h.close());
+    await h.start(chrome);
+    const client = h.control;
+    assert(client);
+    await h.call(client, 'navigation.navigate', { url: `http://127.0.0.1:${address.port}/` });
+
+    // Following nextOffset returns the shell and the whole frame once.
+    let text = '';
+    let offset: unknown = 0;
+    for (let page = 0; typeof offset === 'number'; page += 1) {
+      assert(page < 20, 'paging did not finish');
+      const result = await h.call(client, 'page.get_text', { textBudget: 100, offset });
+      text += String(result.value).replace(/…$/u, result.nextOffset === undefined ? '…' : '');
+      offset = result.nextOffset;
+    }
+    assert.match(text, /^Store\s*\n\[frame \d+\]\nCheckout/u);
+    assert.equal(text.split('Framed paragraph.').length - 1, 40);
+
+    // A patch in the frame is listed and rolled back by its ID alone.
+    const found = await h.call(client, 'dom.find_by_text', { text: 'Checkout', exact: true });
+    assert(Array.isArray(found.nodes) && found.nodes.length > 0, JSON.stringify(found));
+    const elementRef = object(found.nodes[0]).elementRef;
+    const color = async () =>
+      (
+        await h.call(client, 'styles.get_computed', {
+          target: { elementRef },
+          properties: ['color'],
+        })
+      ).color;
+    const before = await color();
+    const patch = await h.call(client, 'patch.apply_styles', {
+      target: { elementRef },
+      declarations: { color: 'rgb(1, 2, 3)' },
+    });
+    assert.equal(await color(), 'rgb(1, 2, 3)');
+    const listed = await client.request(
+      { method: 'patch.list', params: {}, tab_id: h.tabId },
+      3000
+    );
+    assert(listed.ok && Array.isArray(listed.result));
+    const entry = listed.result.map(object).find((item) => item.patchId === patch.patchId);
+    assert(entry && Number(entry.frameId) > 0, JSON.stringify(listed.result));
+    await h.call(client, 'patch.rollback', { patchId: patch.patchId });
+    assert.equal(await color(), before);
+
+    const nan = await h.call(client, 'page.evaluate', { expression: '0/0' });
+    assert.deepEqual(nan, { value: 'NaN', type: 'number', unserializable: true });
+    const awaited = await client.request(
+      { method: 'page.evaluate', params: { expression: 'await 1' }, tab_id: h.tabId },
+      5000
+    );
+    assert(!awaited.ok);
+    assert.match(JSON.stringify(awaited.error), /awaitPromise: true/);
+
+    // Recorded bodies need the same setting as sensitive.read.
+    const start = { network: true, bodies: true, durationMs: 30000 };
+    const denied = await client.request(
+      { method: 'session.start', params: start, tab_id: h.tabId },
+      5000
+    );
+    assert(!denied.ok);
+    assert.equal(denied.error.code, 'ACCESS_DENIED');
+    assert.equal(object(denied.error.details).setting, 'allowResponseBodyReads');
+    await h.uiEvaluate("document.getElementById('allow-response-body-reads').click()");
+    await eventually('body setting', 5000, async (remaining) => {
+      const health = await h.call(client, 'health.ping', {}, Math.min(remaining, 3000));
+      assert.equal(object(object(health.accessSettings).settings).allowResponseBodyReads, true);
+    });
+    const { sessionId } = await h.call(client, 'session.start', start, 5000);
+    await h.call(
+      client,
+      'page.evaluate',
+      { expression: "fetch('/api').then((r) => r.text())", awaitPromise: true },
+      5000
+    );
+    await eventually('recorded body', 8000, async (remaining) => {
+      const read = await h.call(
+        client,
+        'session.read',
+        { sessionId, cursor: 0, limit: 100 },
+        Math.min(remaining, 3000)
+      );
+      assert(Array.isArray(read.events));
+      assert(
+        read.events.map(object).some((event) => String(event.url).endsWith('/api') && event.body),
+        JSON.stringify(read.events)
+      );
+    });
+    await h.call(client, 'session.release', { sessionId }, 5000);
   }
 );
 
@@ -327,9 +451,13 @@ test('MCP to installed extension full-chain regressions', { timeout: 240000 }, a
           if (attachment === 'retained') {
             assert.equal(await attached(), true, 'Restart must interrupt a retained attachment');
           } else {
-            await eventually('normal burst-idle detach before restart', 10000, async () => {
-              assert.equal(await attached(), false);
-            });
+            await eventually(
+              'normal burst-idle detach before restart',
+              DEBUGGER_IDLE_DETACH_MS + 10_000,
+              async () => {
+                assert.equal(await attached(), false);
+              }
+            );
           }
           const oldConnection = client.extensionId;
           const workerId = await harness.stopWorker();

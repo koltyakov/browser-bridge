@@ -247,6 +247,12 @@ func (s *mcpSession) discoverTabWindow(ctx context.Context, params, args object,
 		}
 		return failure(health.text("id"), "ACCESS_DENIED", "No connected profile has an enabled window. Select an extensionId from connectedExtensions and request access only for that profile."), nil
 	}
+	// Merging several profiles needs each one's rows from the start. A single
+	// profile already pages in the final order, so ask only for the window.
+	source := window
+	if len(profiles) > 1 {
+		source = window.prefix()
+	}
 	responses := make([]object, len(profiles))
 	jobs := make(chan int, len(profiles))
 	for i := range profiles {
@@ -264,7 +270,7 @@ func (s *mcpSession) discoverTabWindow(ctx context.Context, params, args object,
 				}
 				options := mcpClone(args)
 				options["extensionId"] = profiles[i]["extensionId"]
-				response, err := s.readTabWindow(ctx, params, options, era, window.prefix())
+				response, err := s.readTabWindow(ctx, params, options, era, source)
 				if err != nil {
 					response = failure("", "INTERNAL_ERROR", err.Error())
 				}
@@ -284,7 +290,10 @@ func (s *mcpSession) discoverTabWindow(ctx context.Context, params, args object,
 		partial = partial || !record.boolean("ok")
 		results = append(results, record)
 	}
-	result := window.page(matches.rows, matches.total)
+	result := object{"tabs": value(matches.rows), "pagination": value(window.pagination(len(matches.rows), matches.total))}
+	if len(profiles) > 1 {
+		result = window.page(matches.rows, matches.total)
+	}
 	if params["query"] != nil {
 		result["filtered"] = value(true)
 	}

@@ -207,6 +207,9 @@ export async function connectFakeExtension(
   });
   sendMessage({ type: 'register', role: 'extension', authToken: extensionToken });
   await registered;
+  // Every extension version describes itself after registering. The daemon holds
+  // mutations until then.
+  sendMessage({ type: 'extension.identity' });
 
   function nextRequest(timeoutMs = 3_000): Promise<BridgeRequest> {
     const existing = buffered.shift();

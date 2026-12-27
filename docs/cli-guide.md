@@ -48,9 +48,9 @@ targets regardless of detection. For a custom browser user-data directory, use
 `bbx install --browser chrome --user-data-dir "/absolute/path/to/browser-data"`.
 
 Installation target names and runtime browser selectors are different. Chrome
-channels normally identify as `chrome` at runtime. Give their BBX profiles
-distinct labels, then use `--profile` or `--extension` to select a connection
-when several channels are open. Do not assume `--browser chrome-canary` selects
+channels normally identify as `chrome` at runtime. When several channels are
+open, select a connection with `--extension <connectionId>` from
+`connectedExtensions` in `bbx call health.ping`. Do not assume `--browser chrome-canary` selects
 a live Canary connection.
 
 Use `bbx tabs` to preview tabs in the enabled window, then
@@ -80,11 +80,14 @@ acting on tabs. `bbx call health.ping` returns connection IDs in
 ```bash
 bbx call --extension <connectionId> tabs.list '{}'
 bbx call --extension <connectionId> --tab <tabId> page.get_state '{}'
-bbx call --browser Chrome --profile Work --tab <tabId> page.get_text '{}'
+bbx call --profile <profileLabel> --tab <tabId> page.get_text '{}'
 bbx batch '[{"method":"page.get_state","extensionId":"<connectionId>","tabId":123}]'
 ```
 
-Browser/profile names work only when they uniquely match a connection. Tab IDs
+`profileLabel` is the generated `profile_...` value that `health.ping` lists for
+each connection. It is not the Chrome profile name, but unlike the connection ID
+it survives a reconnect. `--browser` takes the listed `browserName`. Both work
+only when they uniquely match a connection. Tab IDs
 are profile-local, so `--tab` alone cannot select a profile. Ambiguous calls
 fail before reaching a page. Never disable unrelated windows to fix routing,
 and rediscover connection IDs after a reconnect. Unscoped MCP `tabs.list`
@@ -403,7 +406,16 @@ to target a specific tab.
 `bbx intercept remove <ruleId>` deletes one rule; `bbx intercept clear`
 removes every rule and disables interception. Interception holds debugger
 ownership on the tab while any rule is active, so clear rules when the
-reproduction is done.
+reproduction is done. All rules on a tab expire 10 minutes after the last one
+was added.
+
+A fulfilled response has only the headers you give it. When the page calls an
+API on another origin, include the CORS headers the real API would send, or the
+browser blocks the response. Pass headers through the raw method:
+
+```bash
+bbx call network.intercept.add '{"urlPattern":"https://api.example.com/users*","action":"fulfill","statusCode":200,"body":"[]","headers":{"Content-Type":"application/json","Access-Control-Allow-Origin":"https://app.example.com"}}'
+```
 
 ## Investigate efficiently
 

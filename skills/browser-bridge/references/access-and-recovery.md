@@ -8,7 +8,7 @@ The side panel can grant access to just one tab and control tab creation, user-t
 
 New tabs opened from an authorized tab inherit its tab-only access within the same window. This also applies to links opened from those new tabs. Unrelated tabs remain outside the grant, and linked user tabs are not AI-owned or automatically closed when access ends. Group membership alone never grants access.
 
-**Allow reading response bodies** (`allowResponseBodyReads`) gates `response_body` reads and `page.get_network` capture start with `bodies`. **Allow reading IndexedDB records** (`allowIndexedDBReads`) gates `indexeddb` reads. Both default off; `local_storage` and `session_storage` reads and `page.get_storage` metadata (including IndexedDB) are unaffected. Over a remote proxy those sources are also refused (`details.reason=remote_sensitive_reads_disabled`) unless the browser machine runs `bbx proxy enable --remote-sensitive-reads allow`; that is a daemon setting, so `access.wait_for_change` does not observe it.
+**Allow reading response bodies** (`allowResponseBodyReads`) gates `response_body` reads, `page.get_network` capture start with `bodies`, and `session.start` with `bodies`. **Allow reading IndexedDB records** (`allowIndexedDBReads`) gates `indexeddb` reads. Both default off; `local_storage` and `session_storage` reads and `page.get_storage` metadata (including IndexedDB) are unaffected. Over a remote proxy those sources, and recordings with `bodies`, are also refused (`details.reason=remote_sensitive_reads_disabled`) unless the browser machine runs `bbx proxy enable --remote-sensitive-reads allow`; that is a daemon setting, so `access.wait_for_change` does not observe it.
 
 `health.ping` returns `accessSettings.settings` and an opaque `accessSettings.settingsRevision`. Active sessions also receive updated settings on their next ordinary response. A denied policy operation returns `ACCESS_DENIED` with `details.reason=policy_setting_disabled`, `details.setting`, `details.settingsRevision`, the current settings, and `dispatched:false`. This is not a request to re-enable window access. Do not retry repeatedly or bypass the setting through another method.
 
@@ -32,7 +32,7 @@ Use the daemon connection's `extensionId`, not `browserExtensionId`, which ident
 { "method": "page.get_state", "extensionId": "<connection ID from discovery>", "tabId": 123 }
 ```
 
-CLI calls accept the same connection selector. `--browser` and `--profile` map to `targetBrowser` and `targetProfile` when those names uniquely identify a connection:
+CLI calls accept the same connection selector. `--browser` and `--profile` map to `targetBrowser` and `targetProfile` when those names uniquely identify a connection. `profileLabel` is a generated `profile_...` value from `health.ping`, not the Chrome profile name:
 
 ```bash
 bbx call --extension '<connection ID from health.ping>' --tab 123 page.get_state '{}'

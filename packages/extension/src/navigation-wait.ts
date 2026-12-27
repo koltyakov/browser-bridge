@@ -1,4 +1,5 @@
 import { BridgeError, ERROR_CODES } from '../../../protocol/src/index.js';
+import { requestEndedError, requestLifetimes } from './background-request-lifetime.js';
 
 const MAX_REGEX_URL_LENGTH = 16_384;
 
@@ -48,6 +49,8 @@ export type NavigationWaiter = {
   timeoutId: ReturnType<typeof setTimeout> | null;
   signalsHeld: boolean;
   settled: boolean;
+  /** Stops listening for cancellation of the request that owns this wait. */
+  untrack: () => void;
   resolve: (value: {
     tab: chrome.tabs.Tab;
     elapsedMs: number;
@@ -105,7 +108,8 @@ access revocation and tab-removal events cannot pass an untracked waiter. */
   wait(
     tabId: number,
     windowId: number,
-    params: WaitParams
+    params: WaitParams,
+    requestId?: string
   ): Promise<{ tab: chrome.tabs.Tab; elapsedMs: number; observedNavigationKind: NavigationKind }> {
     return new Promise((resolve, reject) => {
       const waiter: NavigationWaiter = {
@@ -118,6 +122,7 @@ access revocation and tab-removal events cannot pass an untracked waiter. */
         timeoutId: null,
         signalsHeld: false,
         settled: false,
+        untrack: () => {},
         resolve,
         reject,
       };
@@ -125,6 +130,11 @@ access revocation and tab-removal events cannot pass an untracked waiter. */
       tabWaiters.add(waiter);
       this.waitersByTab.set(tabId, tabWaiters);
       waiter.timeoutId = setTimeout(() => void this._timeout(waiter), params.timeoutMs);
+      if (requestId)
+        waiter.untrack = requestLifetimes.track(requestId, () =>
+          this._reject(waiter, requestEndedError())
+        );
+      if (waiter.settled) return;
       void this._start(waiter);
     });
   }
@@ -363,6 +373,7 @@ access revocation and tab-removal events cannot pass an untracked waiter. */
     if (waiter.settled) return;
     waiter.settled = true;
     if (waiter.timeoutId) clearTimeout(waiter.timeoutId);
+    waiter.untrack();
     const waiters = this.waitersByTab.get(waiter.tabId);
     waiters?.delete(waiter);
     if (waiters?.size === 0) this.waitersByTab.delete(waiter.tabId);

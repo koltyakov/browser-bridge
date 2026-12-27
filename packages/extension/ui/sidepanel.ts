@@ -1,4 +1,4 @@
-import { copyCommand, icon as panelIcon, versionLabel } from './panel-controls.js';
+import { copyCommand, icon as panelIcon, renderCommand, versionLabel } from './panel-controls.js';
 import { createPanelActivity } from './panel-activity.js';
 import { createWildlife } from './panel-wildlife.js';
 import { renderExamples } from './panel-examples.js';
@@ -109,7 +109,7 @@ document.getElementById('setup-back')?.addEventListener('click', () => showRecov
 const nativeLoading = document.getElementById('native-loading') as HTMLElement;
 const setupInstallCmd = document.getElementById('setup-install-cmd') as HTMLElement;
 const setupNpmCmd = document.getElementById('setup-npm-cmd') as HTMLElement;
-setupNpmCmd.textContent = getNpmInstallCommand(manifest.version);
+renderCommand(setupNpmCmd, getNpmInstallCommand(manifest.version));
 const setupAgentPrompt = document.getElementById('setup-agent-prompt') as HTMLButtonElement;
 setupAgentPrompt.textContent =
   'Read https://raw.githubusercontent.com/koltyakov/browser-bridge/main/docs/troubleshooting-skill.md ' +
@@ -289,7 +289,7 @@ async function renderStandaloneInstall(): Promise<void> {
     const command = document.getElementById('setup-native-cmd') as HTMLElement;
     const hint = document.getElementById('setup-native-hint') as HTMLElement;
     const pathHint = document.getElementById('setup-native-path-hint') as HTMLElement;
-    command.textContent = view.command;
+    renderCommand(command, view.command);
     // The same platform-specific script repairs legacy hosts that cannot
     // update themselves. Re-render if a version snapshot arrived first.
     standaloneInstallCommand = view.command;
@@ -723,7 +723,7 @@ function renderState(state: UiSnapshot): void {
   renderHostVersion(state.nativeHostVersion);
   renderProxyStatus(state.daemonProxy);
   hideSetupContextMenu();
-  renderNativeStatus(state.nativeConnected, undefined, state.nativeUnstable === true);
+  renderNativeStatus(state.nativeConnected, state.nativeError, state.nativeUnstable === true);
   renderCurrentTab(state.currentTab);
   renderAgentStatus(state);
   renderSetupStatus(
@@ -1008,7 +1008,7 @@ function renderNativeStatus(
   nativeIndicator.setAttribute('aria-label', view.label);
 
   if (!connected) {
-    setupInstallCmd.textContent = view.installCommand;
+    renderCommand(setupInstallCmd, view.installCommand);
     agentTabRow.hidden = true;
     agentTabRow.open = false;
     syncAgentTabAgeTimer();
@@ -1042,7 +1042,7 @@ function renderNativeStatus(
       clearTimeout(nativeDiagnosticTimer);
       nativeDiagnosticTimer = null;
     }
-    showSidepanelDiagnostic(getUnstableConnectionDiagnostic());
+    showSidepanelDiagnostic(getUnstableConnectionDiagnostic(error ?? latestState?.nativeError));
     return;
   }
 

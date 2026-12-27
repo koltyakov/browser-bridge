@@ -51,6 +51,9 @@ type peer struct {
 	updateReadyAt         time.Time
 	updateVersion         string
 	updateApplySent       bool
+	// identityDue is set while an extension has registered but not described
+	// itself: who it is and whether it schedules mutations.
+	identityDue time.Time
 }
 
 type queuedMessage struct {
@@ -71,10 +74,12 @@ type pendingRequest struct {
 	prepared     time.Time
 	dispatched   time.Time
 	requestedTab int64
-	meta         object
-	params       object
-	visual       *visualBaseline
-	visualEpoch  uint64
+	// hazard marks an action that must not be repeated blindly.
+	hazard      bool
+	meta        object
+	params      object
+	visual      *visualBaseline
+	visualEpoch uint64
 	// unresponsive marks a health.ping the daemon answered itself because the
 	// routed extension stayed silent past healthResponseBudget.
 	unresponsive bool
@@ -478,7 +483,17 @@ func (d *daemon) serve(p *peer) {
 	}
 	if valid {
 		p.role, p.id, p.active = role, uniqueID(), time.Now().UnixMilli()
+		if role == "extension" {
+			p.identityDue = time.Now().Add(identityGrace)
+		}
 		d.identity(p, message)
+		// Queue the acknowledgement before another connection can route to this
+		// peer. A client closes the connection when any other frame comes first.
+		ack := object{"type": value("registered"), "role": value(role), "requestCancellation": value(true)}
+		if role == "agent" {
+			ack["clientId"] = message["clientId"]
+		}
+		p.send(ack)
 	}
 	d.mu.Unlock()
 	if !valid {
@@ -489,15 +504,12 @@ func (d *daemon) serve(p *peer) {
 		_ = writer.send(object{"type": value("registration_failed"), "error": value(object{"code": value("ACCESS_DENIED"), "message": value("Bridge daemon authentication or registration failed.")})})
 		return
 	}
-	ack := object{"type": value("registered"), "role": value(role), "requestCancellation": value(true)}
-	if role == "agent" {
-		ack["clientId"] = message["clientId"]
-	}
-	p.send(ack)
 	if p.role == "extension" {
 		d.mu.Lock()
 		d.windows()
 		d.mu.Unlock()
+		settled := time.AfterFunc(identityGrace, func() { d.settle(p) })
+		defer settled.Stop()
 	}
 	_ = p.conn.SetReadDeadline(time.Time{})
 	for {
@@ -687,7 +699,7 @@ func (d *daemon) handleEnvelope(p *peer, message, body object) {
 		for id, pending := range d.pending {
 			if pending.owner == p && pending.original == message.text("requestId") {
 				d.cancelBrowserRequest(id, pending)
-				d.finish(id, failure(pending.original, "TIMEOUT", "Request canceled. Inspect postconditions before retrying a mutation."))
+				d.finish(id, d.interrupted(id, pending, "TIMEOUT", "Request canceled."))
 				break
 			}
 		}
@@ -712,10 +724,13 @@ func (d *daemon) handleEnvelope(p *peer, message, body object) {
 		d.mutationReady(p, message)
 	case "extension.identity":
 		d.identity(p, message)
+		if describesBrowser(message) {
+			p.identityDue = time.Time{}
+		}
 		d.windows()
 		d.checkExtensionUpdates(time.Now())
 		d.lastExtensionAt = time.Now()
-		d.retryParked(p)
+		d.retryParked()
 	case "extension.update_ready":
 		d.requestExtensionReload(p, message.text("version"))
 	case "extension.update_cancel":
@@ -740,7 +755,7 @@ func (d *daemon) handleEnvelope(p *peer, message, body object) {
 		}
 		d.windows()
 		if p.access {
-			d.retryParked(p)
+			d.retryParked()
 		}
 	case "extension.window_action.request", "extension.window_action.result":
 		d.windowAction(p, message)
@@ -819,8 +834,9 @@ func (d *daemon) unresponsiveHealth(pending *pendingRequest, waited time.Duratio
 
 func (d *daemon) route(p *peer, request object) {
 	d.initServices()
-	parkedUntil := request.number(parkedUntilKey)
+	parkedUntil, acceptedAt := request.number(parkedUntilKey), request.number(parkedSinceKey)
 	delete(request, parkedUntilKey)
+	delete(request, parkedSinceKey)
 	id, method := request.text("id"), request.text("method")
 	params, err := optionalObject(request, "params")
 	if !validID(id) || method == "" || err != nil {
@@ -842,6 +858,11 @@ func (d *daemon) route(p *peer, request object) {
 			p.respond(response)
 			return
 		}
+	}
+	// Recorded bodies leave the browser machine just like sensitive.read ones.
+	if method == "session.start" && params.boolean("bodies") && d.refusesRemoteSensitiveReads(p) {
+		p.respond(remoteSensitiveReadDenied(id, "response_body"))
+		return
 	}
 	if err := validateMethodParams(method, params); err != nil {
 		p.respond(failure(id, "INVALID_REQUEST", err.Error()))
@@ -921,10 +942,17 @@ func (d *daemon) route(p *peer, request object) {
 		return
 	}
 	candidates := []*peer{}
+	browser, profile := meta.text("target_browser"), meta.text("target_profile")
+	waitingForName := false
 	for target := range d.peers {
-		if target.role != "extension" || (meta.text("target_extension") != "" && meta.text("target_extension") != target.id) ||
-			(meta.text("target_browser") != "" && meta.text("target_browser") != target.identity.text("browserName")) ||
-			(meta.text("target_profile") != "" && meta.text("target_profile") != target.identity.text("profileLabel")) {
+		if target.role != "extension" || (meta.text("target_extension") != "" && meta.text("target_extension") != target.id) {
+			continue
+		}
+		name, label := target.identity.text("browserName"), target.identity.text("profileLabel")
+		if (browser != "" && browser != name) || (profile != "" && profile != label) {
+			if target.settling() && (browser == "" || name == "" || browser == name) && (profile == "" || label == "" || profile == label) {
+				waitingForName = true
+			}
 			continue
 		}
 		candidates = append(candidates, target)
@@ -973,7 +1001,7 @@ func (d *daemon) route(p *peer, request object) {
 			}
 			// A browser that just disconnected usually comes back within
 			// seconds; wait for it rather than failing the agent's call.
-			if d.parkForReconnect(p, request, response, reason, parkedUntil) {
+			if d.parkForReconnect(p, request, response, reason, parkedUntil, acceptedAt) {
 				return
 			}
 			d.routingError(p, request, response, reason)
@@ -982,6 +1010,15 @@ func (d *daemon) route(p *peer, request object) {
 	}
 	if len(candidates) > 1 && method != "health.ping" {
 		d.routingError(p, request, failure(id, "TAB_MISMATCH", "Multiple browser profiles match. Select extensionId; tabId alone does not select a profile."), "ambiguous_browser_target")
+		return
+	}
+	// A second profile can still announce the same name. Do not select a
+	// browser by the order in which its identity lookup finished.
+	if waitingForName && method != "health.ping" && meta.text("target_extension") == "" {
+		response := failure(id, "TAB_MISMATCH", "Another browser is still identifying itself. Select extensionId to choose a profile.")
+		if !d.park(p, request, response, "ambiguous_browser_target", time.Now().UnixMilli(), acceptedAt) {
+			d.routingError(p, request, response, "ambiguous_browser_target")
+		}
 		return
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -1006,6 +1043,15 @@ func (d *daemon) route(p *peer, request object) {
 	// identifier without stealing or cancelling each other's response.
 	routedID := uniqueID()
 	target := candidates[0]
+	// Forwarded now, a mutation would skip the scheduler and could overlap
+	// other work on its tab.
+	if target.settling() && !target.identity.boolean("mutationScheduling") && stringIn(method, catalog.MutationMethods) {
+		response := failure(id, "EXTENSION_DISCONNECTED", "The browser is still reconnecting. Retry shortly.")
+		if !d.park(p, request, response, "extension_disconnected", parkedUntil, acceptedAt) {
+			d.routingError(p, request, response, "extension_disconnected")
+		}
+		return
+	}
 	if !target.updateReadyAt.IsZero() {
 		response := failure(id, "EXTENSION_DISCONNECTED", "This extension is applying a browser-store update. Reconnect after the update; browser actions are not replayed.")
 		errorDetails := response.object("error")
@@ -1020,9 +1066,14 @@ func (d *daemon) route(p *peer, request object) {
 	if method == "health.ping" {
 		timeout = min(timeout, healthResponseBudget)
 	}
+	timeout = remainingOperationTimeout(timeout, acceptedAt, time.Now())
+	if timeout <= 0 {
+		d.routingError(p, request, failure(id, "EXTENSION_DISCONNECTED", "The browser reconnected too late for this request."), "extension_disconnected")
+		return
+	}
 	meta["deadline_ms"] = value(time.Now().Add(timeout).UnixMilli())
 	request["id"], request["meta"] = value(routedID), value(meta)
-	pending := &pendingRequest{owner: p, target: target, original: id, method: method, baselineID: params.text("baselineId"), started: time.Now(), meta: meta}
+	pending := &pendingRequest{owner: p, target: target, original: id, method: method, baselineID: params.text("baselineId"), started: time.Now(), meta: meta, hazard: replayHazard(method, params)}
 	if method == "health.ping" {
 		pending.params = params
 	}
@@ -1055,7 +1106,7 @@ func (d *daemon) route(p *peer, request object) {
 				d.finish(routedID, success(id, d.unresponsiveHealth(pending, timeout)))
 				return
 			}
-			response := failure(id, "TIMEOUT", "Extension did not respond in time. Inspect postconditions before retrying a mutation.")
+			response := d.interrupted(routedID, pending, "TIMEOUT", "Extension did not respond in time.")
 			if d.queuedBehindCanceled(routedID) {
 				err := response.object("error")
 				err["message"] = value("Mutation stayed queued behind canceled work on this tab that the browser has not settled. The page may be unresponsive; navigation.reload can take over the tab.")
@@ -1090,6 +1141,24 @@ func (d *daemon) cancelBrowserRequest(id string, pending *pendingRequest) {
 	}
 }
 
+// interrupted reports a request that ended without an extension reply. A
+// scheduled mutation runs only after its grant, so one that never received it
+// certainly did not start and stays safe to retry.
+func (d *daemon) interrupted(id string, pending *pendingRequest, code, message string) object {
+	entry := d.scheduler.entries[id]
+	if entry == nil || !entry.granted.IsZero() {
+		if pending.hazard {
+			message += " Inspect postconditions before retrying a mutation."
+		}
+		return failure(pending.original, code, message)
+	}
+	response := failure(pending.original, code, message+" Nothing was dispatched.")
+	err := response.object("error")
+	err["details"] = value(object{"dispatched": value(false)})
+	response["error"] = value(err)
+	return response
+}
+
 func isProfileRoutingError(reason string) bool {
 	return reason == "browser_target_disconnected" || reason == "ambiguous_browser_target"
 }
@@ -1107,9 +1176,8 @@ func enabledProfiles(connected []object) []object {
 func (d *daemon) routingError(p *peer, request, response object, reason string) {
 	err := response.object("error")
 	connected := d.snapshot()
-	details := object{"reason": value(reason), "connectedExtensions": value(connected)}
+	details := object{"reason": value(reason), "connectedExtensions": value(connected), "dispatched": value(false)}
 	if isProfileRoutingError(reason) {
-		details["dispatched"] = value(false)
 		hint := "Use health.ping to find the intended extensionId in connectedExtensions."
 		if len(enabledProfiles(connected)) > 0 {
 			hint += " For responsive, enabled profiles, use MCP tabs.list to select extensionId and tabId together."
@@ -1149,7 +1217,7 @@ func (d *daemon) finish(id string, response object) {
 	meta["protocol_version"] = value(protocolVersion())
 	meta["timing"] = value(requestTiming(pending))
 	response["meta"] = value(meta)
-	protectResponseRecovery(response, pending.method)
+	protectResponseRecovery(response, pending.method, pending.hazard)
 	envelope := agentResponseEnvelope(response)
 	if pending.owner.role == "agent" && pending.target.identity.boolean("tokenEstimates") && !privateEstimate(pending.method) && pending.method != "tabs.list" {
 		pending.owner.rememberEstimate(id, pending.target.id)
@@ -1304,7 +1372,7 @@ func (d *daemon) disconnect(p *peer) {
 			d.cancelMutation(id)
 			p.pending--
 		} else if pending.target == p {
-			d.finish(id, failure(pending.original, "EXTENSION_DISCONNECTED", "The selected browser profile disconnected."))
+			d.finish(id, d.interrupted(id, pending, "EXTENSION_DISCONNECTED", "The selected browser profile disconnected."))
 		}
 	}
 	// Dropping an agent's requests can leave an extension with nothing in
@@ -1330,6 +1398,9 @@ func (d *daemon) disconnect(p *peer) {
 			}
 		}
 		d.windows()
+		if p.settling() {
+			d.retryParked()
+		}
 	}
 }
 
@@ -1367,7 +1438,7 @@ func (d *daemon) localResponse(p *peer, request, response object) {
 	meta := response.object("meta")
 	meta["method"] = request["method"]
 	response["meta"] = value(meta)
-	protectResponseRecovery(response, request.text("method"))
+	protectResponseRecovery(response, request.text("method"), replayHazard(request.text("method"), request.object("params")))
 	if request.text("method") != "session.journal_read" && request.text("method") != "session.journal_delete" {
 		d.recordOutcome(request.text("method"), request.object("meta"), response.boolean("ok"))
 	}
@@ -1474,9 +1545,17 @@ func (d *daemon) sensitiveReadPolicy(p *peer, id string, params object) object {
 		response["error"] = value(e)
 		return response
 	}
-	if !gatedSensitiveSource(source) || !d.remoteCapableAgent(p) || d.config.remoteSensitiveReads {
+	if !gatedSensitiveSource(source) || !d.refusesRemoteSensitiveReads(p) {
 		return nil
 	}
+	return remoteSensitiveReadDenied(id, source)
+}
+
+func (d *daemon) refusesRemoteSensitiveReads(p *peer) bool {
+	return d.remoteCapableAgent(p) && !d.config.remoteSensitiveReads
+}
+
+func remoteSensitiveReadDenied(id, source string) object {
 	response := failure(id, "ACCESS_DENIED", "Gated sensitive reads are refused over the remote proxy transport. On the browser machine, run `bbx proxy enable --remote-sensitive-reads allow` to allow them.")
 	e := response.object("error")
 	e["details"] = value(object{"reason": value("remote_sensitive_reads_disabled"), "source": value(source), "setting": value("proxy.remoteSensitiveReads"), "dispatched": value(false)})

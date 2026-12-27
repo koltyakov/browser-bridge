@@ -18,6 +18,8 @@ on:
       - 'scripts/build-native.mjs'
       - '.github/workflows/native.yml'
       - 'package*.json'
+  schedule:
+    - cron: '47 4 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -43,21 +45,9 @@ jobs:
           - os: windows-2025
             asset: bbx-windows-x64.exe
           # END GENERATED PLATFORMS
-        # Temporarily skip non-Ubuntu runners to conserve GitHub Actions minutes.
-        # Remove this exclusion list to restore cross-platform native tests.
-        exclude:
-          - platform:
-              os: macos-15
-              asset: bbx-darwin-arm64
-          - platform:
-              os: macos-15-intel
-              asset: bbx-darwin-x64
-          - platform:
-              os: windows-11-arm
-              asset: bbx-windows-arm64.exe
-          - platform:
-              os: windows-2025
-              asset: bbx-windows-x64.exe
+        # Pull requests test Linux only, to conserve GitHub Actions minutes. The
+        # weekly and manual runs test every platform that ships a binary.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"platform":{"os":"macos-15","asset":"bbx-darwin-arm64"}},{"platform":{"os":"macos-15-intel","asset":"bbx-darwin-x64"}},{"platform":{"os":"windows-11-arm","asset":"bbx-windows-arm64.exe"}},{"platform":{"os":"windows-2025","asset":"bbx-windows-x64.exe"}}]' || '[]') }}
     runs-on: ${{ matrix.platform.os }}
     steps:
       - uses: actions/checkout@v7

@@ -49,6 +49,11 @@ export function isRestrictedScriptingError(message: string): boolean {
   );
 }
 
+/** One frame went away during a call that covered several. */
+function isFrameRemovedError(error: unknown): boolean {
+  return /frame.*removed/iu.test(error instanceof Error ? error.message : String(error));
+}
+
 /** Chrome returns this when a tab is scriptable, but the current document does
 not have our content-script listener anymore, commonly during reloads or SPA
 document swaps between the preflight ping and the actual command. */
@@ -75,7 +80,8 @@ export function createContentScriptBridge(
   sendTabMessage: (
     tabId: number,
     message: Record<string, unknown>,
-    timeoutMs: number
+    timeoutMs: number,
+    signal?: AbortSignal
   ) => Promise<unknown>;
   sendFrameMessage: (
     tabId: number,
@@ -91,7 +97,13 @@ export function createContentScriptBridge(
   getFrameForRef: (tabId: number, elementRef: string) => Promise<number>;
   injectContentScriptsForWindow: (windowId: number) => Promise<void>;
   ensureContentScript: (tabId: number) => Promise<void>;
+  /** Frames to clean up. A page that is going away has none. */
   getCleanupFrames: (tabId: number) => Promise<Array<{ frameId: number }>>;
+  /** Frames patched through this worker, without asking the page. */
+  knownPatchFrames: (tabId: number) => Array<{ frameId: number }>;
+  /** Frames that hold patches. Throws when the page could not be read, because
+   * a missing frame would make its patches look gone. */
+  listPatchFrames: (tabId: number) => Promise<Array<{ frameId: number }>>;
   clearCleanupFrames: (tabId: number) => void;
   /** Forget a tab's frame list after navigation or a child frame load. */
   invalidateFrames: (tabId: number) => void;
@@ -392,8 +404,11 @@ emit navigation-kind events; the background re-reads the authoritative URL. */
    * pages, sandboxed frames), so discovery does not retry them every time. */
   const uninjectableFrames = new Map<number, Set<number>>();
   const FRAME_CACHE_TTL_MS = 3_000;
+  /** For one frame that answers at once unless it hangs. */
+  const FRAME_PROBE_TIMEOUT_MS = 1_000;
   const MAX_SCRIPTED_FRAMES = 12;
   const MAX_REMEMBERED_UNINJECTABLE_FRAMES = 256;
+  const PATCH_FRAME_ATTEMPTS = 3;
 
   /** Enumerate scriptable frames and their element-ref tags. Child frames are
 injected on demand so their DOM is reachable (including cross-origin
@@ -454,14 +469,11 @@ MAX_SCRIPTED_FRAMES; ref routing searches all of them. */
       [...frames].sort(
         (a, b) =>
           Number(b.frameId === 0) - Number(a.frameId === 0) ||
-          Number(b.tag !== null) - Number(a.tag !== null)
+          Number(b.tag !== null) - Number(a.tag !== null) ||
+          a.frameId - b.frameId
       );
-    // Another extension's frame (chrome-extension://) makes the whole
-    // allFrames read fail. Fall back to the frames known from the last
-    // discovery, read one at a time, and leave out the ones that fail.
-    const readKnownFrames = async (): Promise<Frame[]> => {
-      const known = frameCache.get(tabId)?.frames ?? [];
-      const ids = [0, ...known.map((frame) => frame.frameId).filter((id) => id !== 0)];
+    /** Read frames one at a time and leave out the ones that fail. */
+    const readFrames = async (ids: number[], timeoutMs: number): Promise<Frame[]> => {
       const results = await Promise.all(
         ids.map(async (frameId) => {
           try {
@@ -471,7 +483,7 @@ MAX_SCRIPTED_FRAMES; ref routing searches all of them. */
                 func: readFrameRefTag,
               }),
               'frame discovery',
-              FRAME_DISCOVERY_TIMEOUT_MS
+              timeoutMs
             );
             return { frameId, tag: typeof entry?.result === 'string' ? entry.result : null };
           } catch {
@@ -486,12 +498,22 @@ MAX_SCRIPTED_FRAMES; ref routing searches all of them. */
       frames = await read().catch(async (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         if (!/Cannot access a chrome-extension:\/\//i.test(message)) throw error;
-        return readKnownFrames();
+        // Another extension's frame makes the whole allFrames read fail. Fall
+        // back to the frames known from the last discovery.
+        const known = frameCache.get(tabId)?.frames ?? [];
+        return readFrames(
+          [...new Set([0, ...known.map(({ frameId }) => frameId)])],
+          FRAME_DISCOVERY_TIMEOUT_MS
+        );
       });
       const skipped = uninjectableFrames.get(tabId) ?? new Set<number>();
+      // Fan-out reads use the scriptable frames with the lowest IDs, so inject
+      // those first. A later discovery then only adds frames after them, and
+      // the selection stays the same between two pages of a read.
       const frameIds = frames
         .filter((frame) => frame.frameId !== 0 && frame.tag === null && !skipped.has(frame.frameId))
         .map((frame) => frame.frameId)
+        .sort((a, b) => a - b)
         .slice(0, MAX_SCRIPTED_FRAMES);
       if (frameIds.length) {
         await withScriptingDeadline(
@@ -502,11 +524,21 @@ MAX_SCRIPTED_FRAMES; ref routing searches all of them. */
           'frame content script injection',
           FRAME_DISCOVERY_TIMEOUT_MS
         ).catch(() => {});
-        frames = await read();
-        for (const frame of frames) {
-          if (!frameIds.includes(frame.frameId) || frame.tag !== null) continue;
+        // One frame that disappears or hangs fails the read of all of them.
+        // Then ask only the injected ones, and keep what is known of the rest:
+        // the top frame alone would look like a complete page.
+        let answered: Frame[];
+        try {
+          frames = answered = await read();
+        } catch {
+          answered = await readFrames(frameIds, FRAME_PROBE_TIMEOUT_MS);
+          const tags = new Map(answered.map(({ frameId, tag }) => [frameId, tag]));
+          frames = frames.map((frame) => ({ ...frame, tag: tags.get(frame.frameId) ?? frame.tag }));
+        }
+        for (const { frameId, tag } of answered) {
+          if (!frameIds.includes(frameId) || tag !== null) continue;
           if (skipped.size >= MAX_REMEMBERED_UNINJECTABLE_FRAMES) break;
-          skipped.add(frame.frameId);
+          skipped.add(frameId);
         }
         if (skipped.size) uninjectableFrames.set(tabId, skipped);
       }
@@ -584,32 +616,73 @@ renderer time in pages the agent may never touch. */
     );
   }
 
+  /** Frames known to hold patches, plus those found by reading every frame. */
+  async function readPatchFrames(
+    tabId: number,
+    timeoutMs: number
+  ): Promise<Array<{ frameId: number }>> {
+    // Content registries survive a worker restart. Read only a boolean in
+    // every existing frame so that old child patches are not missed, nor a
+    // touched frame displaced from the bounded discovery list.
+    const results = await withScriptingDeadline(
+      chromeObj.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        func: frameHasPatches,
+      }),
+      'patch discovery',
+      timeoutMs
+    );
+    const found = results.filter((entry) => entry.result === true).map((entry) => entry.frameId);
+    return [...new Set([...(patchFrames.get(tabId) ?? []), ...found])].map((frameId) => ({
+      frameId,
+    }));
+  }
+
+  function knownPatchFrames(tabId: number): Array<{ frameId: number }> {
+    return [...(patchFrames.get(tabId) ?? [])].map((frameId) => ({ frameId }));
+  }
+
+  async function listPatchFrames(tabId: number): Promise<Array<{ frameId: number }>> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await readPatchFrames(tabId, FRAME_DISCOVERY_TIMEOUT_MS);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // Chrome refuses the whole read. The worker's cache cannot account
+        // for content registries that survived a previous worker.
+        if (/Cannot access a chrome-extension:\/\//i.test(message))
+          throw new BridgeError(
+            ERROR_CODES.CONTENT_SCRIPT_UNAVAILABLE,
+            'Another extension prevented Chrome from checking all frames for patches.',
+            { reason: 'patch_discovery_incomplete', dispatched: false }
+          );
+        // A frame that went away during the read says nothing about the others.
+        if (attempt < PATCH_FRAME_ATTEMPTS && isFrameRemovedError(error)) continue;
+        throw error;
+      }
+    }
+  }
+
   return {
     sendTabMessage,
     sendFrameMessage,
     listFrames,
+    listPatchFrames,
+    knownPatchFrames,
     getFrameForRef,
     injectContentScriptsForWindow,
     ensureContentScript,
     getCleanupFrames: async (tabId) => {
-      const frames = new Set(patchFrames.get(tabId));
-      // Content registries survive a worker restart. Read only a boolean in
-      // every existing frame so restored cleanup cannot miss old child patches
-      // or a touched frame displaced from the bounded discovery list.
       try {
-        const results = await chromeObj.scripting.executeScript({
-          target: { tabId, allFrames: true },
-          func: frameHasPatches,
-        });
-        for (const result of results) if (result.result === true) frames.add(result.frameId);
+        return await readPatchFrames(tabId, SCRIPT_INJECTION_TIMEOUT_MS);
       } catch (error) {
         if (
           !isRestrictedScriptingError(String(error)) &&
           !/No tab|not found|frame.*removed/iu.test(String(error))
         )
           throw error;
+        return knownPatchFrames(tabId);
       }
-      return [...frames].map((frameId) => ({ frameId }));
     },
     clearCleanupFrames: (tabId) => {
       patchFrames.delete(tabId);

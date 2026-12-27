@@ -53,7 +53,49 @@ func daemonErrorRecovery(code string) object {
 	return catalog.ErrorRecovery[code]
 }
 
-func protectResponseRecovery(response object, method string) {
+// replayHazards change browser state without going through the mutation
+// scheduler, so catalog.MutationMethods does not list them.
+var replayHazards = []string{
+	"tabs.create", "tabs.close", "tabs.activate", "page.handle_dialog",
+	"download.start", "download.resource", "download.pause", "download.resume", "download.cancel",
+}
+
+// uncertainOutcomeCodes describe a lost or late reply, not a rejected request.
+// Their generic recovery suggests a retry, which would repeat an action that
+// already ran in the browser.
+var uncertainOutcomeCodes = []string{"TIMEOUT", "EXTENSION_DISCONNECTED", "INTERNAL_ERROR"}
+
+func replayHazard(method string, params object) bool {
+	if method == "page.get_console" || method == "page.get_network" {
+		// Clearing a buffer or switching capture discards evidence that a
+		// repeated call can no longer return.
+		return !batchSafe(method, params)
+	}
+	return stringIn(method, catalog.MutationMethods) || stringIn(method, replayHazards)
+}
+
+// neverDispatched reports the extension's own evidence that an action did not
+// reach the page.
+func neverDispatched(details object) bool {
+	return string(details["dispatched"]) == "false" || details.object("aftermath").text("dispatch") == "not_started"
+}
+
+// markUncertain says that an action may have run, unless the extension already
+// reported what it knows about the outcome.
+func markUncertain(err object) {
+	details := err.object("details")
+	if details == nil {
+		details = object{}
+	}
+	if details["outcomeUncertain"] == nil {
+		details["outcomeUncertain"] = value(true)
+		err["details"] = value(details)
+	}
+}
+
+// protectResponseRecovery replaces retry advice that could repeat an action.
+// hazard is the request's replayHazard.
+func protectResponseRecovery(response object, method string, hazard bool) {
 	if response.boolean("ok") {
 		return
 	}
@@ -62,7 +104,14 @@ func protectResponseRecovery(response object, method string) {
 		return
 	}
 	recovery := err.object("recovery")
+	details := err.object("details")
+	// The extension's own report outranks the code: a busy frame, for example,
+	// can stop an operation that other frames already carried out.
+	uncertain := (stringIn(err.text("code"), uncertainOutcomeCodes) || details.boolean("outcomeUncertain")) && !neverDispatched(details)
 	if method == "webmcp.execute_tool" {
+		if uncertain || err.text("code") == "WEBMCP_EXECUTION_UNCERTAIN" {
+			markUncertain(err)
+		}
 		recovery = object{"retry": value(false), "hint": value("WebMCP executions are never retried automatically. Inspect postconditions if dispatch may have started; never replay through DOM fallback.")}
 	} else if method == "input.perform" && string(err.object("details")["dispatched"]) != "false" {
 		result := object{"retry": value(false), "hint": value("Sequence steps may already have changed the page. Inspect partial progress and current state; do not replay input.perform automatically.")}
@@ -70,6 +119,9 @@ func protectResponseRecovery(response object, method string) {
 			result["alternativeMethod"] = alternative
 		}
 		recovery = result
+		if uncertain {
+			markUncertain(err)
+		}
 	} else if method == "sensitive.read" && recovery != nil {
 		const warning = "Sensitive reads are never retried automatically."
 		hint := strings.TrimSpace(recovery.text("hint"))
@@ -88,6 +140,13 @@ func protectResponseRecovery(response object, method string) {
 			result["alternativeMethod"] = v
 		}
 		recovery = result
+	} else if hazard && uncertain && recovery.boolean("retry") {
+		result := object{"retry": value(false), "hint": value("The action may already have run. Inspect the current page or tab state before another deliberate action; do not replay automatically.")}
+		if alternative := recovery["alternativeMethod"]; alternative != nil {
+			result["alternativeMethod"] = alternative
+		}
+		recovery = result
+		markUncertain(err)
 	} else {
 		return
 	}

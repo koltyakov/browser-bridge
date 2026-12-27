@@ -14,7 +14,7 @@ func TestPerformRecoveryNeverSuggestsReplayingDispatchedSequences(t *testing.T) 
 			"code": value("TIMEOUT"), "details": value(details),
 			"recovery": value(object{"retry": value(true), "hint": value("Retry once"), "alternativeMethod": value("page.handle_dialog")}),
 		})}
-		protectResponseRecovery(response, "input.perform")
+		protectResponseRecovery(response, "input.perform", true)
 		recovery := response.object("error").object("recovery")
 		if recovery.boolean("retry") || !strings.Contains(recovery.text("hint"), "do not replay") {
 			t.Fatalf("unsafe perform recovery: %s", value(response))
@@ -27,7 +27,7 @@ func TestPerformRecoveryNeverSuggestsReplayingDispatchedSequences(t *testing.T) 
 		"details":  value(object{"dispatched": value(false)}),
 		"recovery": value(object{"retry": value(true)}),
 	})}
-	protectResponseRecovery(response, "input.perform")
+	protectResponseRecovery(response, "input.perform", true)
 	if !response.object("error").object("recovery").boolean("retry") {
 		t.Fatal("an explicitly undispatched sequence lost its safe retry policy")
 	}
@@ -45,7 +45,7 @@ func TestSensitiveReadRecoveryWarningIsIdempotent(t *testing.T) {
 			}),
 		})}
 		for i := 0; i < 2; i++ {
-			protectResponseRecovery(response, "sensitive.read")
+			protectResponseRecovery(response, "sensitive.read", false)
 			recovery := response.object("error").object("recovery")
 			if strings.Count(recovery.text("hint"), warning) != 1 || recovery.boolean("retry") || recovery["retryAfterMs"] != nil {
 				t.Fatalf("repeated or unsafe sensitive recovery: %s", value(recovery))
@@ -419,5 +419,73 @@ func TestDaemonHealthWithoutExtensionAndInvalidDiagnostics(t *testing.T) {
 		if response.boolean("ok") || response.object("error").text("code") != "INVALID_REQUEST" {
 			t.Fatalf("invalid diagnostics accepted: %s", value(response))
 		}
+	}
+}
+
+func TestUncertainActionRecoveryNeverSuggestsRetry(t *testing.T) {
+	respond := func(code string, details object) object {
+		return object{"ok": value(false), "error": value(object{
+			"code": value(code), "details": value(details),
+			"recovery": value(object{"retry": value(true), "retryAfterMs": value(1000), "hint": value("Retry once")}),
+		})}
+	}
+	for _, action := range []struct {
+		method string
+		params object
+	}{
+		{"input.click", nil}, {"navigation.reload", nil}, {"patch.apply_dom", nil},
+		{"tabs.create", nil}, {"tabs.close", nil}, {"tabs.activate", nil},
+		{"page.handle_dialog", nil}, {"download.start", nil}, {"download.cancel", nil},
+		{"page.get_console", object{"clear": value(true)}},
+		{"page.get_network", object{"clear": value(true)}},
+		{"page.get_network", object{"source": value("cdp"), "capture": value("stop")}},
+	} {
+		method := action.method
+		for _, code := range uncertainOutcomeCodes {
+			response := respond(code, nil)
+			protectResponseRecovery(response, action.method, replayHazard(action.method, action.params))
+			err := response.object("error")
+			if recovery := err.object("recovery"); recovery.boolean("retry") || recovery["retryAfterMs"] != nil || !strings.Contains(recovery.text("hint"), "do not replay") {
+				t.Fatalf("%s %s suggests a replay: %s", method, code, value(response))
+			}
+			if !err.object("details").boolean("outcomeUncertain") {
+				t.Fatalf("%s %s does not report an uncertain outcome", method, code)
+			}
+		}
+		for name, response := range map[string]object{
+			"undispatched": respond("TIMEOUT", object{"dispatched": value(false)}),
+			"not started":  respond("TIMEOUT", object{"aftermath": value(object{"dispatch": value("not_started")})}),
+			"rejected":     respond("BRIDGE_BUSY", nil),
+		} {
+			protectResponseRecovery(response, action.method, replayHazard(action.method, action.params))
+			if !response.object("error").object("recovery").boolean("retry") {
+				t.Fatalf("%s %s lost its safe retry advice", name, method)
+			}
+		}
+	}
+	// Some frames kept their patches before another one turned out to be busy.
+	partial := respond("BRIDGE_BUSY", object{"committedFrames": value([]int{0, 9}), "outcomeUncertain": value(true)})
+	protectResponseRecovery(partial, "patch.commit_session_baseline", replayHazard("patch.commit_session_baseline", nil))
+	if recovery := partial.object("error").object("recovery"); recovery.boolean("retry") || recovery["retryAfterMs"] != nil {
+		t.Fatalf("a partly finished commit suggests a replay: %s", value(partial))
+	}
+	for method, params := range map[string]object{"page.get_state": nil, "page.get_console": {"clear": value(false)}} {
+		read := respond("TIMEOUT", nil)
+		protectResponseRecovery(read, method, replayHazard(method, params))
+		if err := read.object("error"); !err.object("recovery").boolean("retry") || err.object("details")["outcomeUncertain"] != nil {
+			t.Fatalf("a read lost its retry advice: %s", value(read))
+		}
+	}
+	for method, details := range map[string]object{"input.perform": {"completed": value(1)}, "webmcp.execute_tool": nil} {
+		response := respond("EXTENSION_DISCONNECTED", details)
+		protectResponseRecovery(response, method, true)
+		if err := response.object("error"); err.object("recovery").boolean("retry") || !err.object("details").boolean("outcomeUncertain") {
+			t.Fatalf("%s does not report an uncertain outcome: %s", method, value(response))
+		}
+	}
+	known := respond("INTERNAL_ERROR", object{"outcomeUncertain": value(false)})
+	protectResponseRecovery(known, "input.perform", true)
+	if string(known.object("error").object("details")["outcomeUncertain"]) != "false" {
+		t.Fatal("the daemon overruled the extension's own evidence")
 	}
 }

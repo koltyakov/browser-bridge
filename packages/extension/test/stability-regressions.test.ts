@@ -233,6 +233,29 @@ test('patch rollback visits child frames and restores patches in reverse order',
   assert.deepEqual(cleared, [7]);
 });
 
+test('known patches are rolled back when the page is too busy to be searched', async () => {
+  const rolledBack: string[] = [];
+  const cleared: number[] = [];
+  const answer = (frame: string, message: Record<string, unknown>) => {
+    if (message.method === 'patch.list') return [{ patchId: frame }];
+    if (message.method === 'patch.rollback') rolledBack.push(frame);
+    return {};
+  };
+  const cleanup = createTabCleanupController(createChromeFake() as unknown as typeof chrome, {
+    ...cleanupDependencies(),
+    listFrames: async () => {
+      throw new Error('Chrome did not finish patch discovery');
+    },
+    knownFrames: () => [{ frameId: 7 }],
+    clearFrames: (tabId) => cleared.push(tabId),
+    sendTabMessage: async (_tabId, message) => answer('top', message),
+    sendFrameMessage: async (_tabId, _frameId, message) => answer('child', message),
+  });
+  await assert.rejects(cleanup.rollbackAllPatchesForTab(1), /did not finish patch discovery/);
+  assert.deepEqual(rolledBack.sort(), ['child', 'top']);
+  assert.deepEqual(cleared, [], 'the frames stay known for another attempt');
+});
+
 test('patch cleanup retains touched frame IDs independently of frame enumeration and cache expiry', async () => {
   const chromeFake = createChromeFake({ tabs: { sendMessage: async () => ({ applied: true }) } });
   const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {

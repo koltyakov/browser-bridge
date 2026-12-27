@@ -147,7 +147,7 @@ For the full upgrade sequence, see [Migrate from v1 to v2](./migration-v1-to-v2.
 - Read lifecycle fields such as `armed`, `captureState`, `ownershipHeld`, `inflight`, `dropped`, and `abandoned` before assuming capture was complete.
 - Inflight requests are unfinished and absent from the HAR. `dropped` means retained evidence was lost to bounds; `abandoned` records unfinished activity discarded by lifecycle or bounds.
 - Always run `capture: "stop"` when finished. If debugger detaches or conflicts with DevTools, close the competing debugger and retry the start/reproduce/read/stop sequence.
-- CDP URLs redact credentials, fragments, and query values. Bodies, cookies, authorization values, and complete headers are intentionally unavailable.
+- CDP URLs redact credentials, fragments, and query values. Cookies, authorization values, and complete headers are intentionally unavailable. Capture and HAR output never include bodies; to read one, turn on **Allow reading response bodies**, start the capture with `bodies`, then use [`sensitive.read`](./api-reference.md#response-bodies).
 - HAR URLs retain hosts, paths, and query names. Unsupported byte sizes and timing phases are `-1`; redirects, failures, cache, and service-worker observations remain metadata only.
 - If an artifact expired, was deleted, or was requested from another client, rerun the capture/export. Handles last five minutes, are owner-scoped, and expose no browser-host path.
 

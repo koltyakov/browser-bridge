@@ -337,11 +337,14 @@ session, so network.intercept.list reflects reality. */
     if (method !== 'Fetch.requestPaused') return;
 
     const requestId = getPausedRequestId(params);
+    // One target for every reply, so a reply that lost its session cannot be
+    // repeated on the next one, where this paused request does not exist.
+    const target = { tabId };
     try {
       const p = getPausedRequest(params);
       const s = tabStates.get(tabId);
       if (!s || s.rules.size === 0) {
-        await deps.sendCommand({ tabId }, 'Fetch.continueRequest', { requestId: p.requestId });
+        await deps.sendCommand(target, 'Fetch.continueRequest', { requestId: p.requestId });
         return;
       }
 
@@ -358,15 +361,15 @@ session, so network.intercept.list reflects reality. */
         if (matchedRule?.headers) {
           continueParams.headers = mergeRequestHeaders(p.request.headers, matchedRule.headers);
         }
-        await deps.sendCommand({ tabId }, 'Fetch.continueRequest', continueParams);
+        await deps.sendCommand(target, 'Fetch.continueRequest', continueParams);
       } else if (matchedRule.action === 'block') {
-        await deps.sendCommand({ tabId }, 'Fetch.failRequest', {
+        await deps.sendCommand(target, 'Fetch.failRequest', {
           requestId: p.requestId,
           errorReason: 'BlockedByClient',
         });
       } else if (matchedRule.action === 'fulfill') {
         const body = matchedRule.body ?? '';
-        await deps.sendCommand({ tabId }, 'Fetch.fulfillRequest', {
+        await deps.sendCommand(target, 'Fetch.fulfillRequest', {
           requestId: p.requestId,
           responseCode: matchedRule.statusCode ?? 200,
           responseHeaders: Object.entries(
@@ -378,7 +381,7 @@ session, so network.intercept.list reflects reality. */
     } catch {
       if (!requestId) return;
       try {
-        await deps.sendCommand({ tabId }, 'Fetch.continueRequest', { requestId });
+        await deps.sendCommand(target, 'Fetch.continueRequest', { requestId });
       } catch {
         // The debugger may have detached while the request was paused.
       }

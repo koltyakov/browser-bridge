@@ -130,6 +130,28 @@ actions still use frame-owned refs or ordinary locator routing.
 | `cdp.get_box_model`                | Yes  | CDP        | cdp         | `cdp.box_model`      | DevTools-backed element geometry                                                           |
 | `cdp.get_computed_styles_for_node` | Yes  | CDP        | cdp         | `cdp.styles`         | DevTools-backed computed styles                                                            |
 | `cdp.dispatch_key_event`           | Yes  | CDP        | cdp         | `cdp.input`          | DevTools keyDown/keyUp without foreground focus                                            |
+| `input.set_files`                  | Yes  | Conditional | files       | `automation.input`   | Assign staged files, or browser-machine `paths` (CDP), to a file input                     |
+| `input.paste_image`                | Yes  | CDP        | files       | `automation.input`   | Paste a staged PNG with trusted input; overwrites the clipboard, never retried             |
+| `files.stage`                      | Yes  | -          | files       | `automation.input`   | Stage file bytes on the browser machine in ordered chunks; see [files](files.md)           |
+| `files.release`                    | Yes  | -          | files       | `automation.input`   | Release one staged file                                                                    |
+| `download.resource`                | Yes  | -          | files       | `network.read`       | Fetch a URL in the page context into a chunked artifact, up to 16 MiB                      |
+| `download.start`                   | Yes  | -          | files       | `automation.input`   | Start a browser-native download; returns a `downloadId`                                    |
+| `download.status`                  | Yes  | -          | files       | `network.read`       | Progress of one download started by Browser Bridge                                         |
+| `download.pause`                   | Yes  | -          | files       | `automation.input`   | Pause that download                                                                        |
+| `download.resume`                  | Yes  | -          | files       | `automation.input`   | Resume that download                                                                       |
+| `download.cancel`                  | Yes  | -          | files       | `automation.input`   | Cancel that download                                                                       |
+| `download.release`                 | Yes  | -          | files       | `automation.input`   | Release a finished download handle; the file stays                                         |
+| `emulation.apply`                  | Yes  | CDP        | emulation   | `viewport.control`   | Emulate device, network, CPU, locale, timezone, or geolocation; see [emulation](emulation.md) |
+| `emulation.status`                 | Yes  | -          | emulation   | `page.read`          | Applied emulation settings and pending cleanup                                             |
+| `emulation.reset`                  | Yes  | CDP        | emulation   | `viewport.control`   | Remove the emulation settings this tool applied                                            |
+| `session.start`                    | Yes  | Conditional | session     | `automation.input`   | Start a bounded recording; `bodies` needs the response-body setting; see [recording](recording.md) |
+| `session.status`                   | Yes  | -          | session     | `page.read`          | Recorder health, counters, and gaps                                                        |
+| `session.read`                     | Yes  | -          | session     | `page.read`          | Page through recorded events with `cursor`; `waitMs` waits for new ones                    |
+| `session.stop`                     | Yes  | Conditional | session     | `automation.input`   | Stop and drain a recording; evidence stays for five minutes                                |
+| `session.export`                   | Yes  | Conditional | session     | `automation.input`   | Stop, then export JSON or HTML as an artifact                                              |
+| `session.release`                  | Yes  | Conditional | session     | `automation.input`   | Stop and discard a recording                                                               |
+| `session.journal_read`             | No   | daemon     | session     | `-`                  | Read a durable recording journal by its secret `journalId`                                 |
+| `session.journal_delete`           | No   | daemon     | session     | `-`                  | Delete a durable recording journal                                                         |
 | `webmcp.list_tools` | Yes | - | webmcp | `page.read` | Bounded top-document website tool summaries; optional query/pagination |
 | `webmcp.get_tool` | Yes | - | webmcp | `page.read` | Complete atomic schema by document/session-bound toolRef |
 | `webmcp.execute_tool` | Yes | - | webmcp | `automation.input` | Exact-argument extension approval; never batched or automatically retried |

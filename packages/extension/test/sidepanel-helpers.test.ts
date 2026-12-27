@@ -18,12 +18,14 @@ import {
   getSetupStatusView,
   getSkillSetupCellState,
   getStandaloneInstallView,
+  getUnstableConnectionDiagnostic,
   getVersionDifference,
   getVersionMismatchView,
   normalizeSidepanelToggleError,
   shouldPollSetupStatus,
   needsAgentSetup,
   syncSetupStatusPolling,
+  tokenizeCommand,
 } from '../src/sidepanel-helpers.js';
 
 type SetupStatus = NonNullable<Parameters<typeof getSetupStatusView>[0]>;
@@ -61,6 +63,7 @@ test('standalone setup selects the GitHub installer without a version argument a
     ['linux', 'arm64', 'Linux arm64 · Run in Terminal'],
     ['linux', 'x86-64', 'Linux x64 · Run in Terminal'],
     ['win', 'x86-64', 'Windows x64 · Run in PowerShell'],
+    ['win', 'arm64', 'Windows arm64 · Run in PowerShell'],
   ]) {
     const view = getStandaloneInstallView('2.3.4', { os, arch }, runtimeId);
     assert.ok(view);
@@ -79,10 +82,90 @@ test('standalone setup selects the GitHub installer without a version argument a
   }
 });
 
+test('command highlighting marks each part and never changes the command', () => {
+  const id = 'a'.repeat(32);
+  const published = 'jjjkmmcdkpcgamlopogicbnnhdgebhie';
+  const url = 'https://raw.githubusercontent.com/koltyakov/browser-bridge/main/scripts/install';
+  const install = (os: string, runtimeId: string) =>
+    getStandaloneInstallView('2.3.4', { os, arch: 'arm64' }, runtimeId)?.command ?? '';
+  for (const [command, expected] of [
+    [
+      install('mac', id),
+      [
+        ['curl', 'command'],
+        ['-fsSL', 'option'],
+        [`${url}.sh`, 'string'],
+        ['|', 'operator'],
+        ['BBX_EXTENSION_ID=', 'variable'],
+        [id, 'string'],
+        ['sh', 'command'],
+      ],
+    ],
+    [
+      install('win', published),
+      [
+        ['irm', 'command'],
+        [`${url}.ps1`, 'string'],
+        ['|', 'operator'],
+        ['iex', 'command'],
+      ],
+    ],
+    [
+      install('win', id),
+      [
+        ['&', 'operator'],
+        ['(', 'operator'],
+        ['[scriptblock]::Create', 'command'],
+        ['(', 'operator'],
+        ['(', 'operator'],
+        ['irm', 'command'],
+        [`'${url}.ps1'`, 'string'],
+        [')', 'operator'],
+        [')', 'operator'],
+        [')', 'operator'],
+        ['-ExtensionId', 'option'],
+        [`'${id}'`, 'string'],
+      ],
+    ],
+    [
+      getNpmInstallCommand('2.3.4'),
+      [
+        ['npm', 'command'],
+        ['install', null],
+        ['-g', 'option'],
+        ['@browserbridge/bbx@2.3', 'string'],
+      ],
+    ],
+    [
+      'bbx proxy disable',
+      [
+        ['bbx', 'command'],
+        ['proxy', null],
+        ['disable', null],
+      ],
+    ],
+  ] as const) {
+    const tokens = tokenizeCommand(command);
+    assert.equal(tokens.map(({ text }) => text).join(''), command);
+    assert.deepEqual(
+      tokens.filter(({ text }) => text.trim()).map(({ text, kind }) => [text, kind]),
+      expected
+    );
+  }
+  // Nothing may be lost, also in input the panel does not produce.
+  for (const command of ['', ' ', "it's", 'A= b "c', "x  --y='z' && (q; r)\n"])
+    assert.equal(
+      tokenizeCommand(command)
+        .map(({ text }) => text)
+        .join(''),
+      command
+    );
+});
+
 test('standalone setup falls back to links for unsupported or invalid inputs', () => {
   const id = 'b'.repeat(32);
   for (const platform of [
-    { os: 'win', arch: 'arm64' },
+    { os: 'win', arch: 'x86-32' },
     { os: 'linux', arch: 'x86-32' },
     { os: 'cros', arch: 'x86-64' },
   ]) {
@@ -1114,4 +1197,20 @@ test('getMcpSetupCellState offers reinstall for a stale MCP entry', () => {
     ).kind,
     'badge'
   );
+});
+
+test('the unstable connection notice names the error the native host reported', () => {
+  assert.equal(
+    getUnstableConnectionDiagnostic('The native host could not register: Token rejected.'),
+    'Connection to the local host keeps failing. Last error: The native host could not register: Token rejected. Run `bbx doctor` in a terminal for fix steps.'
+  );
+  for (const uninformative of [
+    undefined,
+    null,
+    ' ',
+    'Native host has exited.',
+    'Native host disconnected.',
+  ]) {
+    assert.match(getUnstableConnectionDiagnostic(uninformative), /restarting repeatedly/);
+  }
 });

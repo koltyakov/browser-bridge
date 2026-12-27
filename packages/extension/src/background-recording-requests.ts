@@ -1,4 +1,5 @@
 import { createSuccess } from '../../../protocol/src/index.js';
+import { requestLifetimes } from './background-request-lifetime.js';
 import { renderRecording } from './recording-export.js';
 import {
   resolveDataRequestScope,
@@ -15,17 +16,25 @@ export function createRecordingRequestHandler(
       'begin'
     >;
     storeByteArtifact: StoreByteArtifact;
+    /** Throws unless the user allows response bodies to be read. */
+    assertBodyReadsAllowed: () => void;
   }
 ) {
   return async (
     request: BridgeRequest
   ): Promise<import('../../../protocol/src/types.js').BridgeResponse> => {
-    const { target, owner, assertAccess } = await resolveDataRequestScope(request, deps);
+    const { target, owner, assertAccess, assertLastingAccess } = await resolveDataRequestScope(
+      request,
+      deps
+    );
     const p = request.params;
     const id = String(p.sessionId);
     let result;
     switch (request.method) {
       case 'session.start': {
+        // Deny before creating a journal or touching the page, like a CDP
+        // capture that asks to buffer bodies.
+        if (p.bodies === true) deps.assertBodyReadsAllowed();
         const journal = p.durable === true ? await deps.journals.begin(request.id) : undefined;
         await assertAccess();
         result = await deps.recordings.start(
@@ -43,9 +52,12 @@ export function createRecordingRequestHandler(
             replay: p.replay === true,
           },
           assertAccess,
-          journal
+          journal,
+          assertLastingAccess
         );
-        break;
+        // start() checked access last. A failure after this point would leave a
+        // recording running that the caller has no ID for.
+        return createSuccess(request.id, result, { method: request.method });
       }
       case 'session.status':
         result = await deps.recordings.status(target.tabId, owner, id);
@@ -57,7 +69,8 @@ export function createRecordingRequestHandler(
           id,
           Number(p.cursor),
           Number(p.limit),
-          Number(p.waitMs)
+          Number(p.waitMs),
+          (wake) => requestLifetimes.track(request.id, wake)
         );
         break;
       case 'session.stop':

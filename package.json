@@ -1,6 +1,6 @@
 {
   "name": "@browserbridge/bbx",
-  "version": "2.9.0",
+  "version": "2.9.1",
   "private": false,
   "keywords": [
     "agent-tools",
@@ -53,26 +53,29 @@
     "postinstall": "node packages/npm/bin/postinstall.js"
   },
   "devDependencies": {
-    "@babel/parser": "^8.1.8",
+    "@babel/parser": "^8.1.9",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/chrome": "^0.3.10",
     "@types/node": "^26.6.12",
-    "ajv": "^8.20.0",
+    "ajv": "^8.21.0",
     "ajv-formats": "^3.0.1",
     "c8": "^12.0.0",
     "esbuild": "^0.28.2",
     "har-schema": "^2.0.0",
     "linkedom": "^0.18.15",
-    "oxfmt": "^0.83.0",
-    "oxlint": "^1.98.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
   },
   "overrides": {
     "c8": {
-      "glob": "^15.0.8",
-      "minimatch": "^11.0.17"
+      "glob": "^15.0.16",
+      "minimatch": "^11.0.28"
+    },
+    "linkedom": {
+      "htmlparser2": "^11.0.0"
     }
   },
   "engines": {

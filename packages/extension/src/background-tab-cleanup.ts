@@ -12,6 +12,8 @@ export type TabCleanupControllerDeps = {
     timeoutMs: number
   ) => Promise<unknown>;
   listFrames?: (tabId: number) => Promise<Array<{ frameId: number }>>;
+  /** Frames to clean up when listing them fails. */
+  knownFrames?: (tabId: number) => Array<{ frameId: number }>;
   clearFrames?: (tabId: number) => void;
   sendFrameMessage?: (
     tabId: number,
@@ -109,12 +111,13 @@ export function createTabCleanupController(
       if (!(await shouldContinue())) return;
       await deps.ensureContentScript(tabId);
       if (!(await shouldContinue())) return;
-      const frames = [
-        { frameId: 0 },
-        ...(deps.listFrames ? await deps.listFrames(tabId) : []).filter(
-          (frame) => frame.frameId !== 0
-        ),
-      ];
+      // A page too busy to be searched must not keep the patches we know of.
+      let unlisted: { reason: unknown } | null = null;
+      const childFrames = await Promise.resolve(deps.listFrames?.(tabId) ?? []).catch((reason) => {
+        unlisted = { reason };
+        return deps.knownFrames?.(tabId) ?? [];
+      });
+      const frames = [{ frameId: 0 }, ...childFrames.filter((frame) => frame.frameId !== 0)];
       const results = await Promise.allSettled(
         frames.map(async ({ frameId }) => {
           if (!(await shouldContinue())) return;
@@ -157,10 +160,10 @@ export function createTabCleanupController(
           }
         })
       );
-      const errors = results.filter(
-        (result): result is PromiseRejectedResult =>
-          result.status === 'rejected' && !deps.isRecoverableInstrumentationError(result.reason)
-      );
+      const errors = [
+        ...results.filter((result) => result.status === 'rejected'),
+        ...(unlisted ? [unlisted as { reason: unknown }] : []),
+      ].filter(({ reason }) => !deps.isRecoverableInstrumentationError(reason));
       if (errors.length === 1) throw errors[0].reason;
       if (errors.length)
         throw new AggregateError(

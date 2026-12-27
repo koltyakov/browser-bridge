@@ -325,3 +325,46 @@ test('a canceled evaluation discards only its own session before a queued reques
     finish();
   }
 });
+
+test('handlePageEvaluate returns values JSON cannot carry as marked text', async () => {
+  for (const [type, unserializableValue] of [
+    ['number', 'NaN'],
+    ['number', '-Infinity'],
+    ['number', '-0'],
+    ['bigint', '9007199254740993n'],
+  ]) {
+    const response = await handlePageEvaluate(
+      makeRequest('page.evaluate', { id: 'req-eval-literal', params: { expression: 'value' } }),
+      createDependencies({ sendCommand: async () => ({ result: { type, unserializableValue } }) })
+    );
+    assert.equal(response.ok, true);
+    assert.deepEqual(response.result, { value: unserializableValue, type, unserializable: true });
+  }
+  const empty = await handlePageEvaluate(
+    makeRequest('page.evaluate', { id: 'req-eval-null', params: { expression: 'null' } }),
+    createDependencies({ sendCommand: async () => ({ result: { type: 'object', value: null } }) })
+  );
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.result, { value: null, type: 'object' });
+});
+
+test('handlePageEvaluate explains how to await instead of using top-level await', async () => {
+  const fail = async (description: string) =>
+    handlePageEvaluate(
+      makeRequest('page.evaluate', { id: 'req-eval-await', params: { expression: 'await x' } }),
+      createDependencies({
+        sendCommand: async () => ({
+          result: { type: 'object' },
+          exceptionDetails: { text: 'Uncaught', exception: { description } },
+        }),
+      })
+    );
+  const hinted = await fail(
+    'SyntaxError: await is only valid in async functions and the top level bodies of modules'
+  );
+  assert.equal(hinted.ok, false);
+  assert.match(String((hinted.error.details as { hint?: string }).hint), /awaitPromise: true/);
+  const plain = await fail('ReferenceError: x is not defined');
+  assert.equal(plain.ok, false);
+  assert.equal((plain.error.details as { hint?: string }).hint, undefined);
+});

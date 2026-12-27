@@ -112,11 +112,6 @@
             "description": "Remote destination ID; omit for local.",
             "type": "string"
           },
-          "intent": {
-            "description": "Reported operation family shown in the access prompt (defaults to general).",
-            "type": "string",
-            "enum": ["inspect", "interact", "capture", "navigate", "debugger", "general"]
-          },
           "extensionId": {
             "description": "Browser connection ID from health.ping or tabs.list; changes on reconnect.",
             "type": "string",
@@ -431,7 +426,7 @@
     {
       "name": "browser_styles_layout",
       "title": "Browser Styles And Layout",
-      "description": "Read computed styles, matched CSS rules, box model, or hit-test a viewport point. Reuse elementRef from prior queries. For DOM structure, use browser_dom.",
+      "description": "Read computed styles, classes with inline style (matched_rules; no stylesheet rules), box model, or hit-test a viewport point. Reuse elementRef from prior queries. For DOM structure, use browser_dom.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1509,7 +1504,7 @@
     {
       "name": "browser_intercept",
       "title": "Browser Network Intercept",
-      "description": "Manage CDP Fetch request interception rules: add (block, fulfill, or continue matching requests), list, remove, or clear. Debugger-backed; rules persist until removed or cleared.",
+      "description": "Manage CDP Fetch request interception rules: add (block, fulfill, or continue matching requests), list, remove, or clear. Debugger-backed. Rules last until removed or cleared, and expire 10 minutes after the last add.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1535,7 +1530,7 @@
             "enum": ["quick", "normal", "deep"]
           },
           "urlPattern": {
-            "description": "URL substring to match (required for add)",
+            "description": "Case-sensitive glob for the whole URL: * is any run, ? at most one character. Match a substring with *text*. Required for add.",
             "type": "string",
             "minLength": 1,
             "maxLength": 2048
@@ -1796,6 +1791,11 @@
           "destinationId": {
             "description": "Remote destination ID; omit for local.",
             "type": "string"
+          },
+          "intent": {
+            "description": "Reported operation family shown in the access prompt (defaults to general).",
+            "type": "string",
+            "enum": ["inspect", "interact", "capture", "navigate", "debugger", "general"]
           },
           "extensionId": {
             "description": "Browser connection ID from health.ping or tabs.list; changes on reconnect.",

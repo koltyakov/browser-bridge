@@ -203,6 +203,9 @@ export function createChromeFake(overrides: ChromeFakeOverrides = {}): ChromeFak
       onClicked: createChromeEvent(),
     },
     alarms: {
+      async get() {
+        return undefined;
+      },
       async create() {},
       async clear() {
         return true;

@@ -132,6 +132,7 @@ export async function emitUiStateForPort(
     state: {
       nativeConnected: Boolean(state.nativePort),
       nativeUnstable: state.nativeUnstable === true,
+      ...(state.nativeError ? { nativeError: state.nativeError } : {}),
       nativeHostVersion: state.nativeHostVersion,
       ...(state.nativeUpdateSupported === true ? { nativeUpdateSupported: true } : {}),
       ...(state.nativeUpdateFailed === true ? { nativeUpdateFailed: true } : {}),

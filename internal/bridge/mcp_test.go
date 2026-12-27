@@ -697,8 +697,11 @@ func TestMCPDataModeForAgentScripts(t *testing.T) {
 		return r
 	})
 	peer := mcpTestStart(t, c)
+	id := 0
 	call := func(method string, params object) object {
-		peer.send(t, mcpTestCall(1, "browser_call", object{"method": value(method), "params": value(params), "tabId": value(7), "resultMode": value("data")}, true))
+		// The server may still hold the last ID when its reply arrives.
+		id++
+		peer.send(t, mcpTestCall(id, "browser_call", object{"method": value(method), "params": value(params), "tabId": value(7), "resultMode": value("data")}, true))
 		return peer.read(t).object("result").object("structuredContent")
 	}
 	result := call("dom.query", object{"selector": value("form")})

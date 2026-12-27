@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { createRequest } from '../../../protocol/src/index.js';
+import { requestLifetimes } from '../src/background-request-lifetime.js';
 import { NavigationWaitCoordinator } from '../src/navigation-wait.js';
 import type { NormalizedWaitForLoadStateParams } from '../../../protocol/src/types.js';
 
@@ -309,4 +311,25 @@ test('URL wait survives an unscriptable intermediate page and resolves on the ne
   const result = await pending;
   assert.equal(result.tab.url, 'https://app.test/home');
   assert.equal(getTabs, readsBeforeUpdate, 'the updated tab from the event is used directly');
+});
+
+test('canceling a request ends its URL wait and releases the waiter', async () => {
+  const waits = new NavigationWaitCoordinator({
+    getTab: async () =>
+      tab({ id: 7, windowId: 2, status: 'complete', url: 'https://example.com/start' }),
+  });
+  const finish = requestLifetimes.begin(
+    createRequest({ id: 'url-wait', method: 'page.get_state' })
+  );
+  try {
+    const pending = waits.wait(7, 2, params({ timeoutMs: 60_000 }), 'url-wait');
+    await waitFor(() => waits.waitersByTab.has(7));
+    requestLifetimes.cancel('url-wait');
+    await assert.rejects(pending, /canceled or expired/);
+    assert.equal(waits.waitersByTab.size, 0);
+    await assert.rejects(waits.wait(7, 2, params(), 'url-wait'), /canceled or expired/);
+    assert.equal(waits.waitersByTab.size, 0);
+  } finally {
+    finish();
+  }
 });

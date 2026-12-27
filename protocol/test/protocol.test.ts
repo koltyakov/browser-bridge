@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   BUDGET_PRESETS,
@@ -2236,5 +2237,15 @@ test('validateBridgeRequest rejects invalid CDP node id params', () => {
         return true;
       }
     );
+  }
+});
+
+test('both method references list every bridge method exactly once', () => {
+  for (const doc of ['skills/browser-bridge/references/protocol.md', 'docs/api-reference.md']) {
+    const text = readFileSync(new URL(`../../${doc}`, import.meta.url), 'utf8');
+    for (const method of BRIDGE_METHODS) {
+      const rows = text.split('\n').filter((line) => line.startsWith(`| \`${method}\``));
+      assert.equal(rows.length, 1, `${doc} has ${rows.length} rows for ${method}`);
+    }
   }
 });

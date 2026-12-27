@@ -23,6 +23,9 @@
   --stroke: #e8e3de;
   --cmd-bg: rgba(128, 112, 100, 0.07);
   --cmd-bg-hover: rgba(128, 112, 100, 0.12);
+  --code-command: #315fb2;
+  --code-option: #7a46a3;
+  --code-string: #10766d;
   --mcp-v1-bg: rgba(168, 137, 88, 0.14);
   --mcp-v1-fg: #77613d;
   --mcp-v2-bg: rgba(75, 138, 110, 0.14);
@@ -99,6 +102,9 @@ html[data-windowed="true"] {
     --stroke: #35383e;
     --cmd-bg: rgba(206, 215, 236, 0.075);
     --cmd-bg-hover: rgba(206, 215, 236, 0.13);
+    --code-command: #94baff;
+    --code-option: #cfabff;
+    --code-string: #69d1bd;
     --selected-tab: #393d45;
     --mcp-v1-bg: rgba(197, 166, 110, 0.16);
     --mcp-v1-fg: #c5a66e;
@@ -1708,6 +1714,26 @@ button:hover {
 .setup-cmd.copied::after {
   content: '✓';
   color: #2d8a57;
+}
+
+.code-command {
+  color: var(--code-command);
+}
+
+.code-option {
+  color: var(--code-option);
+}
+
+.code-string {
+  color: var(--code-string);
+}
+
+.code-variable {
+  color: var(--warning);
+}
+
+.code-operator {
+  color: var(--muted);
 }
 
 .setup-link {

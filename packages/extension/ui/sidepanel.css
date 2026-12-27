@@ -495,7 +495,7 @@ body {
   font: inherit;
   overflow-wrap: anywhere;
 }
-.copy-step span:first-child {
+.copy-step > span:first-child {
   display: grid;
   place-items: center;
   width: 17px;

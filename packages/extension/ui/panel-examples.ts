@@ -1,4 +1,4 @@
-import { copyCommand } from './panel-controls.js';
+import { copyText } from './panel-controls.js';
 
 const examples = [
   {
@@ -85,7 +85,7 @@ export function renderExamples(section: HTMLElement): void {
   const list = document.createElement('div');
   list.className = 'example-list';
   for (const { art, title, prompt } of examples) {
-    const button = copyCommand(prompt);
+    const button = copyText(prompt);
     button.classList.add('example-cmd');
     button.title = 'Copy prompt';
     button.setAttribute('aria-label', `Copy prompt: ${title}`);

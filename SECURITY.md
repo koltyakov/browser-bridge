@@ -87,9 +87,15 @@ Out of scope:
 - `sensitive.read` response bodies additionally require the user's
   `allowResponseBodyReads` setting (default off) and a CDP capture on the same
   tab that opted in with `bodies`. Reads are limited to that capture's recorded
-  requests, capped at 256 KiB inline, and never written to logs, HAR, recordings,
-  or artifacts. Over the remote proxy the daemon refuses them unless the browser
+  requests, capped at 256 KiB inline, and never written to logs, HAR, or
+  artifacts. Over the remote proxy the daemon refuses them unless the browser
   machine sets `--remote-sensitive-reads allow`.
+- Activity recordings that ask for response bodies (`session.start` with
+  `bodies`) need the same setting and get the same remote refusal. Turning the
+  setting off during a recording stops further body collection. Recorded bodies
+  are part of the exported evidence and, with `durable`, of the private journal.
+  WebSocket and server-sent event payloads (`messages`) are a separate recording
+  option that this setting does not cover.
 - IndexedDB records require `allowIndexedDBReads` (default off) and follow the same remote refusal. IndexedDB is read in the owning frame's document,
   opening only existing databases without a version and closing on
   `versionchange`, so BBX never creates, upgrades, or blocks a database.

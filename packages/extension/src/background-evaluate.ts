@@ -101,12 +101,15 @@ export async function handlePageEvaluate(
   }
 }
 
+const TOP_LEVEL_AWAIT_HINT =
+  'Expressions cannot use top-level await. Drop it and pass awaitPromise: true, or wrap the code in (async () => { ... })().';
+
 /** Slack over the expression timeout for CDP round trips and serialization. */
 const EVALUATE_GRACE_MS = 2_000;
 
 function toEvaluateResponse(request: BridgeRequest, result: unknown): BridgeResponse {
   const cdpResult = result as {
-    result?: { type?: string; value?: unknown };
+    result?: { type?: string; value?: unknown; unserializableValue?: string };
     exceptionDetails?: { text?: string; exception?: { description?: string } };
   };
   if (cdpResult.exceptionDetails) {
@@ -114,21 +117,25 @@ function toEvaluateResponse(request: BridgeRequest, result: unknown): BridgeResp
       cdpResult.exceptionDetails.exception?.description ||
       cdpResult.exceptionDetails.text ||
       'Evaluation failed.';
+    const hint = /^SyntaxError: await is only valid/u.test(errText) ? TOP_LEVEL_AWAIT_HINT : null;
     // A page exception is the expression's outcome, not a bridge fault.
     return createFailure(
       request.id,
       ERROR_CODES.EVALUATION_FAILED,
       errText.slice(0, 2000),
-      { exception: errText.slice(0, 2000) },
+      { exception: errText.slice(0, 2000), ...(hint ? { hint } : {}) },
       { method: request.method }
     );
   }
+  const type = cdpResult.result?.type ?? 'undefined';
+  // JSON has no NaN, Infinity, -0 or BigInt. Chrome sends their source text
+  // apart from `value`; null would be indistinguishable from a real null.
+  const literal = cdpResult.result?.unserializableValue;
   return createSuccess(
     request.id,
-    {
-      value: cdpResult.result?.value ?? null,
-      type: cdpResult.result?.type ?? 'undefined',
-    },
+    typeof literal === 'string'
+      ? { value: literal, type, unserializable: true }
+      : { value: cdpResult.result?.value ?? null, type },
     { method: request.method }
   );
 }

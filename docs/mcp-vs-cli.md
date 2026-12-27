@@ -82,8 +82,8 @@ Short version:
 | Page text           | `browser_page` (text)          | `bbx page-text [budget]`            | Equivalent        |
 | Network requests    | `browser_page` (network)       | `bbx network [limit]`               | Fetch/XHR shortcut; raw calls expose CDP lifecycle |
 | HAR 1.2 export      | `browser_page` (har)           | `bbx har [options] [outPath]`       | Requires an already armed CDP capture; export does not change capture state |
-| Request intercept add | `browser_intercept` (add)    | `bbx intercept add <pattern> [--block] [--status N] [--body s]` | CDP Fetch rules; block/fulfill/continue |
-| Request intercept list/remove/clear | `browser_intercept` (list/remove/clear) | `bbx intercept <list|remove|clear>` | Rules persist until removed or cleared |
+| Request intercept add | `browser_intercept` (add)    | `bbx intercept add <pattern> [--block] [--status N] [--respond <body>]` | CDP Fetch rules; block/fulfill/continue |
+| Request intercept list/remove/clear | `browser_intercept` (list/remove/clear) | `bbx intercept <list|remove|clear>` | Rules last until removed or cleared, at most 10 minutes after the last add |
 | Raw Chrome/CDP counters | `browser_page` (performance)   | `bbx perf`                          | Point sample; names/units vary; no BBX navigation window or LCP/CLS/INP measurement |
 
 ### Navigation
@@ -151,8 +151,8 @@ Short version:
 
 Every enabled MCP tool ships its full JSON schema to the agent on `tools/list`, and that
 payload stays in context for the whole connection. Browser Bridge uses a compact six-tool
-surface at about **5.2 KB (~1.4k schema tokens)** instead of exposing all typed schemas at
-roughly **35.6 KB (~9.6k tokens)**.
+surface at about **7.5 KB (~1.8k schema tokens)** instead of exposing all 21 typed schemas at
+roughly **50 KB (~12k tokens)**.
 
 Legacy MCP clients receive `browser_call`, `browser_batch`, `browser_status`, `browser_health`,
 `browser_access`, and `browser_toolset`. The other 15 typed tools remain registered but disabled.

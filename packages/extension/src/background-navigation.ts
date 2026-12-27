@@ -28,7 +28,11 @@ export type HandleNavigationRequestDependencies = {
   reloadTab: (tabId: number) => Promise<void>;
   goBack: (tabId: number) => Promise<void>;
   goForward: (tabId: number) => Promise<void>;
-  waitForTabComplete: (tabId: number, timeoutMs: number) => Promise<chrome.tabs.Tab>;
+  waitForTabComplete: (
+    tabId: number,
+    timeoutMs: number,
+    options?: { requestId?: string }
+  ) => Promise<chrome.tabs.Tab>;
   getTab: (tabId: number) => Promise<chrome.tabs.Tab>;
   emitUiState: () => Promise<void>;
 };
@@ -40,7 +44,8 @@ export async function handleNavigationRequest(
   dependencies: HandleNavigationRequestDependencies
 ): Promise<BridgeResponse> {
   const assertGrant = dependencies.captureAccess?.() ?? (() => {});
-  const assertActive = requestLifetimes.guard(request.id);
+  // A sequence step can expire before the request that carries it.
+  const assertActive = requestLifetimes.guard(request.id, request.meta?.deadline_ms);
   const assertAccess = () => {
     assertActive();
     assertGrant();
@@ -63,8 +68,19 @@ export async function handleNavigationRequest(
     await dependencies.goForward(target.tabId);
   }
 
+  // The browser call has no time limit of its own. Its turn on the tab lasts
+  // until it settles, but a result after the deadline is not a success.
+  assertAccess();
+
+  // A sequence step's deadline is usually earlier than its own timeout, so an
+  // uncapped load wait could outlast the whole sequence budget.
+  const deadline = request.meta?.deadline_ms;
+  const timeoutMs =
+    typeof deadline === 'number' && Number.isFinite(deadline)
+      ? Math.min(action.timeoutMs, Math.max(1, Math.floor(deadline - Date.now())))
+      : action.timeoutMs;
   const tab = action.waitForLoad
-    ? await dependencies.waitForTabComplete(target.tabId, action.timeoutMs)
+    ? await dependencies.waitForTabComplete(target.tabId, timeoutMs, { requestId: request.id })
     : await dependencies.getTab(target.tabId);
   assertAccess();
   await dependencies.emitUiState();

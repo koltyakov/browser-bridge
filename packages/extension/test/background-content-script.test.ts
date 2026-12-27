@@ -680,12 +680,12 @@ test('frame discovery ranks answered frames first and routes refs past the fan-o
     [0, 'top0'],
     [19, 'kid9'],
   ]);
-  let injected: number[] = [];
+  const injected: number[] = [];
   const chromeFake = createChromeFake({
     scripting: {
       executeScript: async (config: { target: { frameIds?: number[] }; files?: string[] }) => {
         if (config.files) {
-          injected = config.target.frameIds ?? [];
+          injected.push(config.target.frameIds?.length ?? 0);
           return [];
         }
         return frames.map((frameId) => ({ frameId, result: tagged.get(frameId) ?? null }));
@@ -702,7 +702,7 @@ test('frame discovery ranks answered frames first and routes refs past the fan-o
     listed.slice(0, 2).map((frame) => frame.frameId),
     [0, 19]
   );
-  assert.equal(injected.length, 12, 'injection is bounded');
+  assert.deepEqual(injected, [12], 'injection is bounded');
   assert.equal(await bridge.getFrameForRef(3, 'el_kid9_1'), 19);
 });
 
@@ -774,4 +774,140 @@ test('another extension frame does not hide the known child frames', async () =>
     again.map((frame) => frame.frameId),
     [0, 4]
   );
+});
+
+test('repeated discovery keeps the same frames on a page with many of them', async () => {
+  // Chrome lists the lowest frame ID last.
+  const order = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 1];
+  const tagged = new Set([0]);
+  const chromeFake = createChromeFake({
+    scripting: {
+      executeScript: async (config: { target: { frameIds?: number[] }; files?: string[] }) => {
+        if (config.files) {
+          for (const frameId of config.target.frameIds ?? []) tagged.add(frameId);
+          return [];
+        }
+        return order.map((frameId) => ({
+          frameId,
+          result: tagged.has(frameId) ? `t${frameId}` : null,
+        }));
+      },
+    },
+  });
+  const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+    contentScriptTimeoutMs: 100,
+    isRestrictedAutomationUrl: () => false,
+  });
+  const ids = async () =>
+    (await bridge.listFrames(3, { refresh: true })).map((frame) => frame.frameId);
+  const first = await ids();
+  assert.deepEqual(first, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(await ids(), first);
+});
+
+test('patch discovery reports what it cannot read instead of an empty page', async () => {
+  const outcomes: Array<Error | Array<{ frameId: number; result: boolean }>> = [];
+  const chromeFake = createChromeFake({
+    tabs: { sendMessage: async () => ({ applied: true }) },
+    scripting: {
+      executeScript: async () => {
+        const outcome = outcomes.length > 1 ? outcomes.shift() : outcomes[0];
+        if (outcome instanceof Error) throw outcome;
+        return outcome;
+      },
+    },
+  });
+  const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+    contentScriptTimeoutMs: 100,
+    isRestrictedAutomationUrl: () => false,
+  });
+  const removed = new Error('Frame with ID 9 was removed.');
+  outcomes.push(removed, [{ frameId: 7, result: true }]);
+  assert.deepEqual(await bridge.listPatchFrames(1), [{ frameId: 7 }], 'read again');
+
+  outcomes.splice(0, outcomes.length, removed);
+  await assert.rejects(bridge.listPatchFrames(1), /was removed/);
+  assert.deepEqual(await bridge.getCleanupFrames(1), [], 'cleanup stays best effort');
+
+  // Another extension's frame blocks the read every time.
+  await bridge.sendFrameMessage(1, 7, { type: 'bridge.execute', method: 'patch.apply_dom' }, 100);
+  outcomes.splice(
+    0,
+    outcomes.length,
+    new Error('Cannot access a chrome-extension:// URL of different extension')
+  );
+  await assert.rejects(bridge.listPatchFrames(1), { code: 'CONTENT_SCRIPT_UNAVAILABLE' });
+  assert.deepEqual(bridge.knownPatchFrames(1), [{ frameId: 7 }]);
+});
+
+test('patch discovery that never answers ends', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const chromeFake = createChromeFake({
+    scripting: { executeScript: () => new Promise(() => {}) },
+  });
+  const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+    contentScriptTimeoutMs: 100,
+    isRestrictedAutomationUrl: () => false,
+  });
+  const lost = [bridge.listPatchFrames(1), bridge.getCleanupFrames(1)].map((frames) =>
+    assert.rejects(frames, { code: 'TIMEOUT' })
+  );
+  t.mock.timers.tick(10_000);
+  await Promise.all(lost);
+});
+
+test('patch discovery propagates site access errors', async () => {
+  const chromeFake = createChromeFake({
+    scripting: {
+      executeScript: async () => {
+        throw new Error('Cannot access contents of url "https://policy.example/".');
+      },
+    },
+  });
+  const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+    contentScriptTimeoutMs: 100,
+    isRestrictedAutomationUrl: () => false,
+  });
+  await assert.rejects(bridge.listPatchFrames(1), /Cannot access contents/);
+});
+
+test('a failed read after injection does not hide or reorder the frames that work', async () => {
+  // Frame 1 answers late in one case and cannot be scripted in the other.
+  // Frames 2 to 12 already run the content script.
+  for (const scriptable of [true, false]) {
+    const ids = Array.from({ length: 13 }, (_, index) => index);
+    const tagged = new Set(ids.filter((id) => id !== 1));
+    let failures = 0;
+    const chromeFake = createChromeFake({
+      scripting: {
+        executeScript: async (config: { target: { frameIds?: number[] }; files?: string[] }) => {
+          if (config.files) {
+            assert.deepEqual(config.target.frameIds, [1]);
+            if (scriptable) tagged.add(1);
+            failures = 1;
+            return [];
+          }
+          if (failures > 0 && !config.target.frameIds) {
+            failures -= 1;
+            throw new Error('Frame with ID 40 was removed.');
+          }
+          return (config.target.frameIds ?? ids).map((frameId) => ({
+            frameId,
+            result: tagged.has(frameId) ? 'tag0' : null,
+          }));
+        },
+      },
+    });
+    const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+      contentScriptTimeoutMs: 100,
+      isRestrictedAutomationUrl: () => false,
+    });
+    const expected = scriptable ? ids.slice(0, 12) : ids.filter((id) => id !== 1);
+    for (const page of ['first', 'second'])
+      assert.deepEqual(
+        (await bridge.listFrames(3, { refresh: true })).map(({ frameId }) => frameId),
+        expected,
+        `scriptable: ${scriptable}, ${page} page`
+      );
+  }
 });

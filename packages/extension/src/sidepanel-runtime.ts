@@ -22,6 +22,7 @@ export type DaemonProxyStatus = {
 export type UiSnapshot = {
   nativeConnected: boolean;
   nativeUnstable?: boolean;
+  nativeError?: string;
   nativeHostVersion: string | null;
   nativeUpdateSupported?: boolean;
   nativeUpdateFailed?: boolean;

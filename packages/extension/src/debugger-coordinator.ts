@@ -14,6 +14,9 @@ export type DebuggerRunOptions = {
 /** Backstop for any lane task: longer than the longest request lifetime, so
 only a command that will never settle reaches it. */
 export const DEFAULT_LANE_TIMEOUT_MS = 125_000;
+/** Opening a session and enabling a domain are local commands that normally
+answer at once. */
+export const DEFAULT_INITIALIZE_TIMEOUT_MS = 10_000;
 
 /** Chrome rejects sendCommand unless this extension owns the attachment.
  * Use a non-mutating Page read, not a V8 command restricted to trusted clients.
@@ -64,15 +67,19 @@ export type DialogEventState = {
 
 export type CleanupBarrier = { count: number; discardPromise: Promise<void> | null };
 
+/** A command waiting for its reply, which Chrome may drop with the session. */
+type DetachWaiter = {
+  target: chrome.debugger.Debuggee;
+  owner: boolean;
+  interrupt: () => void;
+};
+
 /**
  * Serialize Chrome debugger sessions per tab so concurrent bridge requests do
  * not race on `chrome.debugger.attach`.
  */
 export class TabDebuggerCoordinator {
-  private readonly detachWaiters = new Map<
-    number,
-    Set<{ target: chrome.debugger.Debuggee; interrupt: () => void }>
-  >();
+  private readonly detachWaiters = new Map<number, Set<DetachWaiter>>();
   private readonly detachedTargets = new WeakSet<object>();
   private readonly abandonedTargets = new WeakSet<object>();
   declare attach: DebuggerAttach;
@@ -91,7 +98,9 @@ export class TabDebuggerCoordinator {
   declare attachingByTab: Map<number, Promise<void>>;
   declare holdsByTab: Map<number, number>;
   declare burstTimers: Map<number, ReturnType<typeof setTimeout>>;
-  declare attachedTabs: Set<number>;
+  /** The open session of each attached tab. A new attachment gets a new object,
+   * so work started on an earlier session can tell that it is gone. */
+  declare attachedTabs: Map<number, object>;
   declare burstRetainedTabs: Set<number>;
   declare dialogsByTab: Map<number, TrackedDialog>;
   declare dialogWaitersByTab: Map<number, Set<DialogWaiter>>;
@@ -102,6 +111,7 @@ export class TabDebuggerCoordinator {
   declare nextDialogGeneration: number;
   declare recentReason: { reason: DebuggerReason; at: number } | null;
   declare laneTimeoutMs: number;
+  declare initializeTimeoutMs: number;
   declare onSessionDiscarded: (tabId: number) => void;
   declare releaseLingerMs: number;
 
@@ -114,6 +124,7 @@ export class TabDebuggerCoordinator {
     recordReattach = () => {},
     ownsAttachment = async () => false,
     laneTimeoutMs = DEFAULT_LANE_TIMEOUT_MS,
+    initializeTimeoutMs = DEFAULT_INITIALIZE_TIMEOUT_MS,
     onSessionDiscarded = () => {},
     releaseLingerMs = 0,
   }: {
@@ -127,6 +138,8 @@ export class TabDebuggerCoordinator {
      * getTargets attached flag, which includes other debuggers. */
     ownsAttachment?: (target: DebuggerTarget) => Promise<boolean>;
     laneTimeoutMs?: number;
+    /** Bound for the commands that prepare a new session, before any task. */
+    initializeTimeoutMs?: number;
     /** Reconcile CDP owners (capture, emulation, interception, recordings)
      * after the bridge itself discards a session; Chrome sends no onDetach. */
     onSessionDiscarded?: (tabId: number) => void;
@@ -135,6 +148,7 @@ export class TabDebuggerCoordinator {
     releaseLingerMs?: number;
   }) {
     this.laneTimeoutMs = laneTimeoutMs;
+    this.initializeTimeoutMs = initializeTimeoutMs;
     this.releaseLingerMs = releaseLingerMs;
     this.onSessionDiscarded = onSessionDiscarded;
     this.attach = attach;
@@ -163,7 +177,7 @@ export class TabDebuggerCoordinator {
 
     this.burstTimers = new Map();
 
-    this.attachedTabs = new Set();
+    this.attachedTabs = new Map();
 
     this.burstRetainedTabs = new Set();
 
@@ -228,7 +242,7 @@ have finished. */
     return this.runExclusive(tabId, async () => {
       await this._waitForDialogLane(tabId);
       this._assertCancellationGeneration(tabId, generation);
-      const target = { tabId };
+      let target: DebuggerTarget = { tabId };
       const held = (this.holdsByTab.get(tabId) ?? 0) > 0;
       const hasBurst = this._consumeBurstTimer(tabId);
       const alreadyAttached = this.attachedTabs.has(tabId);
@@ -261,6 +275,9 @@ have finished. */
           this.markDetached(tabId, 'debugger_detached');
           detached = true;
           if (options.retryDetached === true) {
+            // The lost session keeps its target, so whatever is still running
+            // on it cannot act on, or fence, the new one.
+            target = { tabId };
             try {
               try {
                 await this._attach(target, generation);
@@ -291,9 +308,10 @@ have finished. */
 
       // The abandoned command still occupies the session. Discard it before
       // releasing the turn, so no later request can be using the session.
-      if (isLaneTimeoutError(taskError) || this.abandonedTargets.has(target)) {
+      // A session that never initialized was already discarded by _attach.
+      if ((taskStarted && isLaneTimeoutError(taskError)) || this.abandonedTargets.has(target)) {
         detached = true;
-        await this._discardAbandoned(target);
+        await this._discardAbandoned(target, taskError);
       }
 
       // Schedule a burst-idle detach instead of detaching immediately.
@@ -420,10 +438,15 @@ Otherwise attachment and Page initialization stay on the normal path. */
       hadBurst = this._consumeBurstTimer(tabId);
       this.dialogOwnersByTab.set(tabId, generation);
       ownsSession = true;
-      const result = await this._runTrackedTask(target, generation, () => task(target));
+      const result = await raceLaneTimeout(
+        this._runTrackedTask(target, generation, () => task(target)),
+        this.laneTimeoutMs
+      );
       this._assertCancellationGeneration(tabId, generation);
       return result;
     } catch (error) {
+      // Fence only this dialog command. The session belongs to the normal lane.
+      if (isLaneTimeoutError(error)) this._interruptCommands(tabId, target);
       if (!this._isCancellationGenerationCurrent(tabId, generation)) {
         throw createDebuggerCanceledError();
       }
@@ -453,8 +476,10 @@ Otherwise attachment and Page initialization stay on the normal path. */
     }
   }
 
-  /** Forget a debugger session that Chrome detached outside this coordinator. */
+  /** Forget a debugger session that ended. Commands still waiting on it are
+   * interrupted, so none of them can outlive it and act on the next one. */
   markDetached(tabId: number, reason: DebuggerReason | null = null): void {
+    this._interruptCommands(tabId);
     const existing = this.burstTimers.get(tabId);
     if (existing) clearTimeout(existing);
     this.burstTimers.delete(tabId);
@@ -475,8 +500,15 @@ Otherwise attachment and Page initialization stay on the normal path. */
     if (this.pendingByTab.has(tabId) || this.pendingDialogsByTab.has(tabId)) {
       this.cancellationGenerationsByTab.set(tabId, this._getCancellationGeneration(tabId) + 1);
     }
-    this._interruptCommands(tabId);
     this.markDetached(tabId, normalizeDetachReason(reason));
+  }
+
+  /** Reject the commands of persistent owners. Access cleanup lets running
+   * tasks unwind, but nothing waits for owners, and a late failure must not
+   * make them act on the next session. */
+  private _interruptOwners(tabId: number): void {
+    for (const waiter of [...(this.detachWaiters.get(tabId) ?? [])])
+      if (waiter.owner) waiter.interrupt();
   }
 
   /** Reject pending commands. Without a target, every command of the tab is
@@ -500,21 +532,68 @@ Otherwise attachment and Page initialization stay on the normal path. */
     this.abandonedTargets.add(target);
   }
 
-  /** Discard the session of an abandoned or timed-out lane task. Runs within
-   * that task's turn, so it cannot reach a later request's commands. Unlike
-   * access cleanup it keeps the cancellation generation: queued work stays
-   * valid and the fenced target keeps stale continuations out. */
-  private async _discardAbandoned(target: DebuggerTarget): Promise<void> {
+  /** Discard the session of an abandoned or timed-out command. Every command
+   * still using that session is interrupted, because its reply is lost too.
+   * Unlike access cleanup it keeps the cancellation generation: queued work
+   * stays valid and the fenced targets keep stale continuations out. Does
+   * nothing when the session is already gone, so owners hear about it once. */
+  private async _discardAbandoned(target: DebuggerTarget, cause?: unknown): Promise<void> {
     const { tabId } = target;
     this.abandonedTargets.delete(target);
     this._interruptCommands(tabId, target);
-    const wasAttached = this.attachedTabs.has(tabId);
+    if (!this.attachedTabs.has(tabId)) return;
     this.markDetached(tabId);
-    if (wasAttached) await this.detach({ tabId }).catch(() => {});
+    // Chrome handles these calls in order, so a session attached after this
+    // line is not the one being closed.
+    const closing = this._closeSession(tabId);
+    if (isLaneTimeoutError(cause)) reportSessionDiscarded(cause as BridgeError);
     try {
       this.onSessionDiscarded(tabId);
     } catch {
       // Owner reconciliation is best effort; the session is already gone.
+    }
+    await closing.catch(() => {});
+  }
+
+  /** Detach without waiting forever for Chrome to confirm it. */
+  private _closeSession(tabId: number): Promise<void> {
+    return raceLaneTimeout(
+      Promise.resolve(this.detach({ tabId })).then(() => {}),
+      this.initializeTimeoutMs,
+      { stage: 'debugger_detach' }
+    );
+  }
+
+  /** Wait for a command that answers at once unless its reply is lost. An open
+   * dialog also delays the answer, so keep waiting while one is showing. */
+  private _raceSetupTimeout<T>(
+    tabId: number,
+    promise: Promise<T>,
+    details: Record<string, unknown>
+  ): Promise<T> {
+    return raceLaneTimeout(promise, this.initializeTimeoutMs, details, () =>
+      this.dialogsByTab.has(tabId)
+    );
+  }
+
+  /** Run one command for an owner that keeps the session across requests, such
+   * as network capture or emulation. It runs outside the tab's turn, so without
+   * a limit one lost reply would block that owner forever. */
+  async runOwnerCommand<T>(target: DebuggerTarget, command: () => Promise<T>): Promise<T> {
+    const session = this.attachedTabs.get(target.tabId);
+    try {
+      return await this._raceSetupTimeout(target.tabId, this.untilDetached(target, command, true), {
+        stage: 'debugger_owner',
+        outcomeUncertain: true,
+      });
+    } catch (error) {
+      if (isLaneTimeoutError(error)) {
+        // Only the session that lost the reply is broken. A later one is fine.
+        if (session && this.attachedTabs.get(target.tabId) === session)
+          await this._discardAbandoned(target, error);
+        else this._interruptCommands(target.tabId, target);
+      }
+      throw error;
     }
   }
 
@@ -523,20 +602,20 @@ Otherwise attachment and Page initialization stay on the normal path. */
    * must not issue a command on the replacement session. */
   async untilDetached<T>(
     target: chrome.debugger.Debuggee,
-    operation: () => Promise<T>
+    operation: () => Promise<T>,
+    owner = false
   ): Promise<T> {
     const { tabId } = target;
     if (tabId === undefined) throw new Error('Expected a tab debugger target.');
     if (this.detachedTargets.has(target)) throw createDebuggerCanceledError();
-    const waiters =
-      this.detachWaiters.get(tabId) ??
-      new Set<{ target: chrome.debugger.Debuggee; interrupt: () => void }>();
+    const waiters = this.detachWaiters.get(tabId) ?? new Set<DetachWaiter>();
     this.detachWaiters.set(tabId, waiters);
-    let waiter!: { target: chrome.debugger.Debuggee; interrupt: () => void };
+    let waiter!: DetachWaiter;
     try {
       return await new Promise<T>((resolve, reject) => {
         waiter = {
           target,
+          owner,
           interrupt: () => {
             this.detachedTargets.add(target);
             reject(createDebuggerCanceledError());
@@ -702,16 +781,18 @@ This is intentionally safe if Chrome already detached the target. */
     this.dialogOwnersByTab.delete(tabId);
     this.clearDialogState(tabId);
 
+    this._interruptOwners(tabId);
+
     const wasAttached = this.attachedTabs.delete(tabId);
     const attaching = this.attachingByTab.get(tabId);
     if (wasAttached) {
-      await this.detach({ tabId }).catch(() => {});
+      await this._closeSession(tabId).catch(() => {});
     } else if (attaching) {
       const attached = await attaching.then(
         () => true,
         () => false
       );
-      if (attached) await this.detach({ tabId }).catch(() => {});
+      if (attached) await this._closeSession(tabId).catch(() => {});
     }
   }
 
@@ -773,9 +854,24 @@ discarded the session and reconciled its domain-specific owners. */
     target: DebuggerTarget,
     generation = this._getCancellationGeneration(target.tabId)
   ): Promise<void> {
-    const attaching = this.untilDetached(target, async () => {
+    const { tabId } = target;
+    const openSession = async () => {
+      await this.attach(target, this.protocolVersion);
+      if (!this.detachedTargets.has(target)) return;
+      // Chrome answered after this attempt was given up. A later attempt may
+      // take the session over; if it fails too, nobody else will close it.
+      let later = this.attachingByTab.get(tabId);
+      while (later) {
+        await later.catch(() => {});
+        const next = this.attachingByTab.get(tabId);
+        later = next === later ? undefined : next;
+      }
+      if (!this.attachedTabs.has(tabId)) await this._closeSession(tabId).catch(() => {});
+      throw createDebuggerCanceledError();
+    };
+    const attachment = this.untilDetached(target, async () => {
       try {
-        await this.attach(target, this.protocolVersion);
+        await openSession();
       } catch (error) {
         if (classifyDebuggerFailure(error) !== 'debugger_conflict') throw error;
         this._assertCancellationGeneration(target.tabId, generation);
@@ -793,13 +889,16 @@ discarded the session and reconciled its domain-specific owners. */
         await this.detach(target);
         this._assertCancellationGeneration(target.tabId, generation);
         this.assertTaskActive(target);
-        await this.attach(target, this.protocolVersion);
+        await openSession();
       }
     });
+    const attaching = this._raceSetupTimeout(tabId, attachment, { stage: 'debugger_attach' });
     this.attachingByTab.set(target.tabId, attaching);
     try {
       await attaching;
     } catch (error) {
+      // Fence the attempt, so a late reply cannot continue it.
+      if (isLaneTimeoutError(error)) this._interruptCommands(tabId, target);
       const reason = classifyDebuggerFailure(error);
       if (reason) {
         this.recentReason = { reason, at: Date.now() };
@@ -813,18 +912,29 @@ discarded the session and reconciled its domain-specific owners. */
     if (!this._isCancellationGenerationCurrent(target.tabId, generation)) {
       throw createDebuggerCanceledError();
     }
-    this.attachedTabs.add(target.tabId);
+    const session = {};
+    this.attachedTabs.set(target.tabId, session);
     try {
-      await this._runTrackedTask(target, generation, () => this.initialize(target));
+      // The lane timeout starts with the task. A lost initialization reply
+      // would otherwise hold the tab's turn forever.
+      await this._raceSetupTimeout(
+        tabId,
+        this._runTrackedTask(target, generation, () => this.initialize(target)),
+        { stage: 'debugger_initialize' }
+      );
       await this._waitForDialogLane(target.tabId);
       this._assertCancellationGeneration(target.tabId, generation);
     } catch (error) {
+      const timedOut = isLaneTimeoutError(error);
+      if (timedOut) await this._discardAbandoned(target, error);
       if (!this._isCancellationGenerationCurrent(target.tabId, generation)) {
         this.attachedTabs.delete(target.tabId);
         throw createDebuggerCanceledError();
       }
+      if (timedOut) throw error;
+      const open = this.attachedTabs.get(target.tabId) === session;
       this.markDetached(target.tabId, classifyDebuggerFailure(error));
-      await this.detach(target).catch(() => {});
+      if (open) await this._closeSession(target.tabId).catch(() => {});
       throw error;
     }
   }
@@ -878,13 +988,10 @@ the usual idle window until it detaches; a read must not shorten it. */
             this._resetBurstTimer(tabId, target);
             return;
           }
-          try {
-            await this.detach(target);
-          } catch {
-            // Already detached or tab closed.
-          } finally {
-            this.markDetached(tabId);
-          }
+          if (!this.attachedTabs.has(tabId)) return;
+          this.markDetached(tabId);
+          // Already detached or tab closed.
+          await this._closeSession(tabId).catch(() => {});
         });
       },
       this.burstRetainedTabs.has(tabId) ? this.burstIdleMs : this.releaseLingerMs
@@ -983,20 +1090,23 @@ tab. Nested holds are reference-counted. */
             await this._attach(target, generation);
             attached = true;
           }
-          await this._runTrackedTask(target, generation, () => initialize(target));
+          await raceLaneTimeout(
+            this._runTrackedTask(target, generation, () => initialize(target)),
+            this.laneTimeoutMs
+          );
           await this._waitForDialogLane(tabId);
           this._assertCancellationGeneration(tabId, generation);
         } catch (error) {
+          // No owner holds the session yet, so nothing else depends on it.
+          if (isLaneTimeoutError(error)) await this._discardAbandoned(target, error);
           if (!this._isCancellationGenerationCurrent(tabId, generation)) {
             throw createDebuggerCanceledError();
           }
-          if (attached && this._isCancellationGenerationCurrent(tabId, generation)) {
-            await this.detach(target).catch(() => {});
+          if (!this.attachedTabs.has(tabId)) throw error;
+          if (attached) {
             this.markDetached(tabId);
-          } else if (
-            this.attachedTabs.has(tabId) &&
-            this._isCancellationGenerationCurrent(tabId, generation)
-          ) {
+            await this._closeSession(tabId).catch(() => {});
+          } else {
             this._resetBurstTimer(tabId, target);
           }
           throw error;
@@ -1030,17 +1140,22 @@ tab. Nested holds are reference-counted. */
       this.holdsByTab.delete(tabId);
       let cleanupError = null;
       try {
-        await this._runTrackedTask(target, generation, () => cleanup(target));
+        await raceLaneTimeout(
+          this._runTrackedTask(target, generation, () => cleanup(target)),
+          this.laneTimeoutMs
+        );
       } catch (error) {
+        // The detach below discards the session; stop waiting for its reply.
+        if (isLaneTimeoutError(error)) this._interruptCommands(tabId, target);
         cleanupError = error;
       }
       await this._waitForDialogLane(tabId);
       this._assertCancellationGeneration(tabId, generation);
-      try {
-        await this.detach(target);
-      } finally {
+      if (this.attachedTabs.has(tabId)) {
         this.markDetached(tabId);
+        await this._closeSession(tabId);
       }
+      if (isLaneTimeoutError(cleanupError)) reportSessionDiscarded(cleanupError as BridgeError);
       if (cleanupError) {
         throw cleanupError;
       }
@@ -1095,26 +1210,44 @@ function isLaneTimeoutError(error: unknown): boolean {
 /** Bound one lane task. A task that never settles (a never-resolving
 awaitPromise evaluate, a hung renderer) would otherwise block every later
 debugger-backed call on the tab. */
-function raceLaneTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+function raceLaneTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  details: Record<string, unknown> = { stage: 'debugger_lane', outcomeUncertain: true },
+  /** Something other than a lost reply explains the delay, so wait longer. */
+  isBlocked: () => boolean = () => false
+): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(
-        Object.assign(
-          new BridgeError(
-            ERROR_CODES.TIMEOUT,
-            `The debugger command did not finish within ${Math.round(timeoutMs)} ms. The tab's debugger session was discarded so later requests start fresh; inspect the page before retrying.`,
-            { stage: 'debugger_lane', sessionDiscarded: true, outcomeUncertain: true }
-          ),
-          { [LANE_TIMEOUT]: true }
-        )
-      );
-    }, timeoutMs);
-    (timer as { unref?: () => void }).unref?.();
+    const arm = () => {
+      timer = setTimeout(() => {
+        if (isBlocked()) return arm();
+        reject(
+          Object.assign(
+            new BridgeError(
+              ERROR_CODES.TIMEOUT,
+              `The debugger command did not finish within ${Math.round(timeoutMs)} ms. Inspect the page before retrying.`,
+              { ...details }
+            ),
+            { [LANE_TIMEOUT]: true }
+          )
+        );
+      }, timeoutMs);
+      (timer as { unref?: () => void }).unref?.();
+    };
+    arm();
   });
   promise.catch(() => {});
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Tell the caller of a timed-out command that its session was closed too. */
+function reportSessionDiscarded(error: BridgeError): void {
+  const details = error.details as Record<string, unknown>;
+  if (details.sessionDiscarded) return;
+  details.sessionDiscarded = true;
+  error.message += " The tab's debugger session was discarded, so later requests start fresh.";
 }
 
 const LOST_COMMAND_REPLY =

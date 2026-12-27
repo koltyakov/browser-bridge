@@ -290,11 +290,27 @@ function getDaemonProxyStatus(
   };
 }
 
-/** Extract a native-host bootstrap failure sent before the daemon socket is
-available. New hosts send `host.bridge_response`; older hosts sent the raw
-`agent.response`, so accept both while users upgrade CLI/npm separately from
-the extension. */
-function getNativeBootstrapErrorMessage(message: unknown): string | null {
+type NativeHostFailure = { stage: 'startup' | 'relay'; message: string };
+
+/** Failures the native host reports about itself before it exits, by response
+ * ID. Startup failures arrive before any request can; a relay failure ends a
+ * working connection. */
+const NATIVE_HOST_FAILURES: Record<string, NativeHostFailure> = {
+  native_bootstrap: {
+    stage: 'startup',
+    message: 'Native host could not start the bridge daemon.',
+  },
+  native_register: {
+    stage: 'startup',
+    message: 'Native host could not register with the bridge daemon.',
+  },
+  native_relay: { stage: 'relay', message: 'Native host stopped relaying.' },
+};
+
+/** Extract a failure the native host reports about itself. New hosts send
+`host.bridge_response`; older hosts sent the raw `agent.response`, so accept
+both while users upgrade CLI/npm separately from the extension. */
+function getNativeHostFailure(message: unknown): NativeHostFailure | null {
   if (!message || typeof message !== 'object') {
     return null;
   }
@@ -308,17 +324,18 @@ function getNativeBootstrapErrorMessage(message: unknown): string | null {
   }
 
   const response = responseContainer as Record<string, unknown>;
-  if (response.id !== 'native_bootstrap' || response.ok !== false) {
+  if (
+    typeof response.id !== 'string' ||
+    !Object.hasOwn(NATIVE_HOST_FAILURES, response.id) ||
+    response.ok !== false
+  ) {
     return null;
   }
+  const failure = NATIVE_HOST_FAILURES[response.id];
   const error = response.error;
-  if (!error || typeof error !== 'object') {
-    return 'Native host could not start the bridge daemon.';
-  }
-  const messageValue = (error as Record<string, unknown>).message;
-  return typeof messageValue === 'string' && messageValue.trim()
-    ? messageValue
-    : 'Native host could not start the bridge daemon.';
+  const detail =
+    error && typeof error === 'object' ? (error as Record<string, unknown>).message : null;
+  return typeof detail === 'string' && detail.trim() ? { ...failure, message: detail } : failure;
 }
 
 export function createNativeConnectionController(
@@ -465,6 +482,7 @@ when it has recovered without requiring another connect/disconnect event. */
       return;
     }
     state.nativeUnstable = false;
+    if (state.nativePort) state.nativeError = null;
     nativeReconnectDelay = NATIVE_RECONNECT_BASE_MS;
     state.nativeReconnectAttempts = 0;
     deps.broadcastUi({
@@ -500,6 +518,8 @@ when it has recovered without requiring another connect/disconnect event. */
     const registrationMissing =
       /native messaging host not found|native messaging host is forbidden/i.test(errorMessage);
     nativeRegistrationMissing = registrationMissing;
+    // A missing registration is the normal state before setup, not a failure.
+    state.nativeError = registrationMissing ? null : errorMessage;
     if (!registrationMissing) {
       state.nativeDisconnectTimes = recordNativeDisconnect(
         state.nativeDisconnectTimes,
@@ -598,6 +618,7 @@ when it has recovered without requiring another connect/disconnect event. */
         );
         if (!state.nativeUnstable) {
           clearNativeUnstableTimer();
+          state.nativeError = null;
           nativeReconnectDelay = NATIVE_RECONNECT_BASE_MS;
           state.nativeReconnectAttempts = 0;
         } else {
@@ -631,18 +652,25 @@ when it has recovered without requiring another connect/disconnect event. */
         }
       }, 500);
       let bootstrapFailed = false;
+      let relayError: string | null = null;
       candidatePort.onMessage.addListener(
         createNativePortMessageListener({
           handleHostStatusMessage: (message) => {
-            const bootstrapError = getNativeBootstrapErrorMessage(message);
-            if (bootstrapError) {
+            const failure = getNativeHostFailure(message);
+            if (failure?.stage === 'relay') {
+              // The port disconnects next. Let that single path clean up and
+              // reconnect, with the reason Chrome does not provide.
+              relayError = failure.message;
+              return true;
+            }
+            if (failure) {
               bootstrapFailed = true;
               settleReconnect('failure');
               clearTimeout(stabilityTimer);
               if (state.pendingNativePort === candidatePort) {
                 state.pendingNativePort = null;
               }
-              scheduleNativeReconnect(bootstrapError, {
+              scheduleNativeReconnect(failure.message, {
                 method: 'native.bootstrap',
                 summaryPrefix: 'Native host startup failed',
                 updateDisconnectedUi: state.nativePort === candidatePort || !state.nativePort,
@@ -658,15 +686,20 @@ when it has recovered without requiring another connect/disconnect event. */
       );
       candidatePort.onDisconnect.addListener(() => {
         clearTimeout(stabilityTimer);
+        // Requests run on the pending port too, so losing it inside the
+        // stability window must cancel them just like losing a stable port.
+        const ownedConnection =
+          state.nativePort === candidatePort || state.pendingNativePort === candidatePort;
         if (state.pendingNativePort === candidatePort) {
           state.pendingNativePort = null;
         }
+        const lastError = chromeObj.runtime.lastError?.message;
         if (bootstrapFailed) {
           return;
         }
         settleReconnect('failure');
-        if (state.nativePort === candidatePort) deps.handleDestinationDisconnect?.();
-        const disconnectError = chromeObj.runtime.lastError?.message ?? 'Native host disconnected.';
+        if (ownedConnection) deps.handleDestinationDisconnect?.();
+        const disconnectError = relayError ?? lastError ?? 'Native host disconnected.';
         scheduleNativeReconnect(disconnectError, {
           method: 'native.disconnect',
           summaryPrefix: 'Native host disconnected',
@@ -674,10 +707,16 @@ when it has recovered without requiring another connect/disconnect event. */
           afterStableConnection: state.nativePort === candidatePort,
         });
       });
-      // Requests can finish on the pending port before the 500 ms stability
-      // check or the asynchronous browser and profile lookups complete.
+      // Requests can arrive and finish on the pending port before the 500 ms
+      // stability check or the asynchronous browser and profile lookups
+      // complete. Announce what does not depend on those lookups now: without
+      // mutationScheduling the daemon forwards mutations out of turn.
       try {
-        candidatePort.postMessage({ type: 'host.identity', tokenEstimates: true });
+        candidatePort.postMessage({
+          type: 'host.identity',
+          mutationScheduling: true,
+          tokenEstimates: true,
+        });
       } catch {
         // A disconnected port is handled by onDisconnect above.
       }

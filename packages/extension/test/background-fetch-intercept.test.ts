@@ -853,3 +853,32 @@ test('overlapping interception rules preserve path case and escaped wildcards', 
   );
   await interceptor.clearAllRules(1);
 });
+
+test('a reply that lost its session is not repeated on the next one', async () => {
+  const requested: string[] = [];
+  const filters = new Map<number, FetchEventHandler>();
+  const coordinator = new TabDebuggerCoordinator({
+    attach: async () => {},
+    detach: async () => {},
+  });
+  const interceptor = createFetchInterceptor({
+    acquireDebugger: (tabId, init) => coordinator.acquire(tabId, init),
+    releaseDebugger: (tabId) => coordinator.release(tabId),
+    assertDebuggerAvailable: (tabId) => coordinator.assertCanStart(tabId),
+    sendCommand: (target, method) =>
+      coordinator.runOwnerCommand(target, () => {
+        requested.push(method);
+        return method === 'Fetch.continueRequest' ? new Promise(() => {}) : Promise.resolve({});
+      }),
+    addEventFilter: (tabId, handler) => filters.set(tabId, handler),
+    removeEventFilter: (tabId) => filters.delete(tabId),
+  });
+  await interceptor.addRule(5, { urlPattern: '*', action: 'continue' });
+  filters.get(5)?.('Fetch.requestPaused', {
+    requestId: 'old',
+    request: { url: 'https://example.com/', headers: {} },
+  });
+  await interceptor.clearAllRules(5);
+  await coordinator.run(5, () => new Promise((resolve) => setTimeout(resolve, 5)));
+  assert.deepEqual(requested, ['Fetch.enable', 'Fetch.continueRequest', 'Fetch.disable']);
+});

@@ -20,6 +20,8 @@ import {
 import { requestLifetimes } from './background-request-lifetime.js';
 import { collectIndexedDbFrames } from './background-indexeddb.js';
 import { waitAcrossFrames } from './background-frame-wait.js';
+import { commitTabPatches, findPatchFrame, listTabPatches } from './background-frame-patches.js';
+import { mergePageText } from './background-frame-text.js';
 import { createInputAftermath, inputAftermathError } from './input-aftermath.js';
 import {
   isOutlineComparison,
@@ -90,6 +92,8 @@ export type TabBoundRequestDependencies = {
       timeoutMs: number,
       signal?: AbortSignal
     ) => Promise<unknown>;
+    /** Frames that hold reversible patches. */
+    listPatchFrames?: (tabId: number) => Promise<Array<{ frameId: number }>>;
   };
   chooseInputExecutionMode?: (
     tabId: number,
@@ -281,7 +285,20 @@ export async function handleTabBoundRequest(
       }
     );
   }
-  const frameId = await resolveContentFrame(request.method, payload, target.tabId, dependencies);
+  // Later patch operations carry only a patch ID, not the element ref that
+  // routed the original patch to its frame.
+  const patchFrames = dependencies.frames && {
+    frames: dependencies.frames,
+    tabId: target.tabId,
+    timeoutMs: dependencies.contentScriptTimeoutMs,
+    requestId: request.id,
+    deadlineMs: request.meta?.deadline_ms,
+    assertActive: assertAccess,
+  };
+  const frameId =
+    request.method === 'patch.rollback' && patchFrames
+      ? await findPatchFrame(payload.patchId, patchFrames)
+      : await resolveContentFrame(request.method, payload, target.tabId, dependencies);
   const frameSearchMs = performance.now() - frameSearchStarted;
   assertAccess();
   if (frameId !== 0 && payload.executionMode === 'cdp') {
@@ -357,10 +374,16 @@ export async function handleTabBoundRequest(
     if (request.method.startsWith('input.')) dispatchSent = true;
     let response: unknown;
     try {
-      response =
-        frameId !== 0 && dependencies.frames
-          ? await dependencies.frames.sendFrameMessage(target.tabId, frameId, message, timeoutMs)
-          : await dependencies.sendTabMessage(target.tabId, message, timeoutMs);
+      if (request.method === 'patch.commit_session_baseline' && patchFrames) {
+        response = await commitTabPatches(patchFrames, () =>
+          dependencies.sendTabMessage(target.tabId, message, timeoutMs)
+        );
+      } else {
+        response =
+          frameId !== 0 && dependencies.frames
+            ? await dependencies.frames.sendFrameMessage(target.tabId, frameId, message, timeoutMs)
+            : await dependencies.sendTabMessage(target.tabId, message, timeoutMs);
+      }
     } finally {
       if (tracking && activityChannel !== null) {
         void dependencies.activitySignals
@@ -387,6 +410,8 @@ export async function handleTabBoundRequest(
     ) {
       // Per frame, never merged: each frame reports its own origin's storage.
       response = await collectIndexedDbFrames(message, response, target.tabId, dependencies.frames);
+    } else if (request.method === 'patch.list' && patchFrames) {
+      response = await listTabPatches(response, patchFrames);
     } else if (frameId === 0 && FAN_OUT_METHODS.has(request.method) && dependencies.frames) {
       response = await mergeChildFrameResults(
         request.method,
@@ -621,49 +646,6 @@ const LATE_FRAME_RECHECK_MS = 300;
 
 const PAGE_TEXT_MAX_BUDGET = 100_000;
 
-/** Window of merged top-frame and child-frame text at an offset. The top
-frame already returned its own window; child sections follow the top
-frame's full text in the merged stream. */
-function mergeOffsetPageText(
-  top: Record<string, unknown>,
-  usable: Array<{ frameId: number; result: Record<string, unknown> }>,
-  offset: number,
-  budget: number,
-  metadata: { sourceTruncated: boolean; frameMetadata: Record<string, unknown> }
-): Record<string, unknown> {
-  const topLength = Number(top.length ?? 0);
-  const topValue = typeof top.value === 'string' ? top.value.replace(/…$/, '') : '';
-  const frameText = usable
-    .filter((entry) => typeof entry.result.value === 'string' && entry.result.value)
-    .map((entry) => `[frame ${entry.frameId}]\n${String(entry.result.value)}`)
-    .join('\n');
-  const totalLength = topLength + (frameText ? 1 + frameText.length : 0);
-  const room = budget - topValue.length;
-  const frameStart = Math.max(0, offset - topLength - 1);
-  const framePart =
-    room > 0 && frameText && offset + topValue.length >= topLength
-      ? frameText.slice(frameStart, frameStart + room)
-      : '';
-  const value = (topValue && framePart ? `${topValue}\n${framePart}` : topValue || framePart).slice(
-    0,
-    budget
-  );
-  const end = Math.min(totalLength, offset + value.length);
-  const rest: Record<string, unknown> = { ...top };
-  delete rest.nextOffset;
-  return {
-    ...rest,
-    value,
-    length: totalLength,
-    offset,
-    omitted: Math.max(0, totalLength - end),
-    truncated: metadata.sourceTruncated || end < totalLength,
-    ...(end < totalLength ? { nextOffset: end } : {}),
-    frames: usable.length,
-    ...metadata.frameMetadata,
-  };
-}
-
 /** A frame's search result can join a tab-wide merge only with the metadata
 the merge aggregates; content scripts emit scope and completeness together. */
 function hasOutlineSearchMetadata(result: Record<string, unknown>): boolean {
@@ -702,6 +684,9 @@ async function mergeChildFrameResults(
   // full top outline needs full child outlines.
   const deltaMode = isOutline && typeof params.since === 'string' && isOutlineComparison(top);
   const childFrames = (await frames.listFrames(tabId)).filter((frame) => frame.frameId !== 0);
+  // Chrome reports child frames in no fixed order, and an offset into the
+  // merged text only holds while every read joins them the same way.
+  if (isPageText) childFrames.sort((a, b) => a.frameId - b.frameId);
   if (!childFrames.length && !(deltaMode && outline?.plan.base?.frames.some((id) => id !== 0)))
     return topResponse;
   // An offset addresses the merged text, so child frames read from their
@@ -756,31 +741,31 @@ async function mergeChildFrameResults(
     usable.reduce((total, entry) => total + Number(entry.result.scanned ?? 0), 0);
   const sourceTruncated =
     incomplete || top.truncated === true || usable.some((entry) => entry.result.truncated === true);
-  if (isPageText && textOffset > 0) {
-    return mergeOffsetPageText(top, usable, textOffset, Number(params.textBudget) || 8000, {
-      sourceTruncated,
-      frameMetadata,
-    });
-  }
   if (isPageText) {
-    const budget = Number(params.textBudget) || 8000;
-    const sections = usable
-      .filter((entry) => typeof entry.result.value === 'string' && entry.result.value)
-      .map((entry) => `[frame ${entry.frameId}]\n${String(entry.result.value)}`);
-    const combined = [top.value, ...sections].filter(Boolean).join('\n');
-    const sourceOmitted =
-      Number(top.omitted ?? 0) +
-      usable.reduce((total, entry) => total + Number(entry.result.omitted ?? 0), 0);
-    const omitted = sourceOmitted + Math.max(0, combined.length - budget);
-    return {
-      ...top,
-      value: combined.slice(0, budget),
-      length: combined.length + sourceOmitted,
-      omitted,
-      truncated: sourceTruncated || omitted > 0,
-      frames: usable.length,
-      ...frameMetadata,
-    };
+    return mergePageText({
+      top,
+      children: usable,
+      offset: textOffset,
+      budget: Number(params.textBudget) || 8000,
+      incompleteFrames,
+      readFrame: async (frameId, offset, length) => {
+        try {
+          const result = await frames.sendFrameMessage(
+            tabId,
+            frameId,
+            // One more than needed: a cut read spends its last character on
+            // the ellipsis.
+            { ...message, params: { ...params, offset, textBudget: length + 1 } },
+            FRAME_PROBE_TIMEOUT_MS
+          );
+          return result && typeof result === 'object' && !('error' in result)
+            ? (result as Record<string, unknown>)
+            : null;
+        } catch {
+          return null;
+        }
+      },
+    });
   }
   if (isOutline) {
     const maxNodes = Number(params.maxNodes) || 150;

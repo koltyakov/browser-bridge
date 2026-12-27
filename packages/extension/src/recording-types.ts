@@ -77,6 +77,9 @@ export interface RecordingDependencies {
   startNetwork: (tabId: number) => Promise<unknown>;
   stopNetwork: (tabId: number) => Promise<unknown>;
   send: (tabId: number, method: string, params: Record<string, unknown>) => Promise<unknown>;
+  /** Whether the user currently allows response bodies to be read. Checked for
+   * every body, because the setting can be turned off while recording. */
+  bodyReadsAllowed: () => boolean;
   childTabs?: (tabId: number) => Promise<Array<{ id: number; openerTabId?: number }>>;
   assertTab?: (tabId: number) => Promise<void>;
   acquireReplay?: (tabId: number) => Promise<void>;

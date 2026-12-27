@@ -366,3 +366,28 @@ func TestMCPTabSearchExplicitRawRouteRemainsUnpaged(t *testing.T) {
 		t.Fatalf("raw route was paged: %s", value(result))
 	}
 }
+
+func TestMCPTabSearchSingleProfileReadsOnlyTheRequestedPage(t *testing.T) {
+	cfg, requests := tabSearchDaemon(t, []string{"only"}, func(_ string, params object) object {
+		return tabSearchResponse(params, 250, true)
+	})
+	result := tabSearchPage(t, tabSearchSession(t, cfg), object{"query": value("https"), "offset": value(120), "limit": value(7)})
+	rows, page := tabSearchRecords(t, result, "tabs"), result.object("pagination")
+	if len(rows) != 7 || rows[0].number("tabId") != 121 || rows[0].text("extensionId") != "only" || page.number("offset") != 120 || page.number("nextOffset") != 127 || page.number("totalCount") != 250 || page.number("omittedCount") != 243 {
+		t.Fatalf("wrong page: %s", value(result))
+	}
+	calls := []tabWindow{}
+	for len(requests) > 0 {
+		if request := <-requests; request.text("method") == "tabs.list" {
+			p := request.object("params")
+			calls = append(calls, tabWindow{int(p.number("offset")), int(p.number("limit"))})
+		}
+	}
+	if !slices.Equal(calls, []tabWindow{{120, 7}}) {
+		t.Fatalf("read earlier pages again: %v", calls)
+	}
+	past := tabSearchPage(t, tabSearchSession(t, cfg), object{"query": value("https"), "offset": value(300), "limit": value(7)})
+	if len(tabSearchRecords(t, past, "tabs")) != 0 || string(past.object("pagination")["nextOffset"]) != "null" {
+		t.Fatalf("wrong page past the end: %s", value(past))
+	}
+}

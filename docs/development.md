@@ -60,6 +60,13 @@ Setup filesystem work is serialized separately from daemon routing and admitted 
 
 Windows ARM64 runs the Go tests without `-race`, which Go does not support on that target. Other supported platforms retain race detection.
 
+Pull requests and pushes test on Linux only. The CI and Native CLI workflows also run on macOS and Windows every Monday and when started by hand. Start both before a release:
+
+```sh
+gh workflow run ci.yml
+gh workflow run native.yml
+```
+
 Targets run serially even with `make -j`: tests and packaging share output directories. Release checks build all native assets after tests and before npm packing.
 
 The Go tokenizer loads the checked-in vocabulary on first use and runs offline.

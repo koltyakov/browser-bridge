@@ -465,6 +465,17 @@ test('sidepanel UI smoke test flips the action label between enable and disable 
       document.getElementById('setup-npm-cmd')?.textContent,
       'npm install -g @browserbridge/bbx@1.8'
     );
+    const colored = (id: string) =>
+      [...document.querySelectorAll(`#${id} span`)].map((token) => [
+        token.className,
+        token.textContent,
+      ]);
+    assert.deepEqual(colored('setup-npm-cmd'), [
+      ['code-command', 'npm'],
+      ['code-option', '-g'],
+      ['code-string', '@browserbridge/bbx@1.8'],
+    ]);
+    assert.deepEqual(colored('setup-agent-prompt'), [], 'a prompt is not a command');
     const standaloneCommand = document.getElementById('setup-native-cmd');
     assert.equal(standaloneCommand?.hidden, false);
     assert.ok(standaloneCommand?.textContent?.includes('/main/scripts/install.sh'));
@@ -806,6 +817,7 @@ test('inline views retain navigation and inspect selected activity without chang
       assert.ok(illustration);
       illustration.click();
       assert.equal(copied, prompt.querySelector('code')?.textContent);
+      assert.equal(prompt.querySelector('code span'), null, 'a prompt is not a command');
       assert.match(copied, /BBX|Browser Bridge/);
       assert.doesNotMatch(copied, /CLI|MCP/);
     }
@@ -1644,6 +1656,7 @@ test('sidepanel UI shows the global host CLI and harness version', async (t) => 
       [...mismatchCommands.querySelectorAll('button code')].map((node) => node.textContent),
       ['bbx update', 'bbx restart']
     );
+    assert.equal(mismatchCommands.querySelectorAll('code .code-command').length, 2);
     assert.doesNotMatch(mismatchMessage.textContent ?? '', /bbx update/);
     dismissMismatch.click();
     portPair.left.dispatchMessage(
@@ -2643,6 +2656,7 @@ test('sidepanel UI handles setup matrix actions, context menus, diagnostics, and
       error: 'daemon crashed',
     });
     assert.equal(setupInstallCmd.textContent, 'bbx install');
+    assert.equal(setupInstallCmd.querySelector('.code-command')?.textContent, 'bbx');
     assert.equal(
       setupInstallCmd.hidden,
       false,

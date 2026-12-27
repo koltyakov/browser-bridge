@@ -45,7 +45,7 @@ func TestMCPConfirmedResponsesKeepRecoveryAndProgress(t *testing.T) {
 			err := response.object("error")
 			err["details"] = value(object{"completed": value(1), "total": value(2)})
 			response["error"] = value(err)
-			protectResponseRecovery(response, method)
+			protectResponseRecovery(response, method, true)
 		}
 		result := mcpResponse(response, method, nil)
 		assertJSONEqual(t, value(toolResult(result, nil)), value(result))

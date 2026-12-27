@@ -60,7 +60,7 @@ Chrome extension, and TCP agents cannot invoke setup mutation such as
 `setup.install`, including through a loopback SSH tunnel.
 
 Gated sensitive reads (`sensitive.read` with `source` of `"response_body"`
-or `"indexeddb"`) are refused for TCP agents while proxy mode is on,
+or `"indexeddb"`, and `session.start` with `bodies: true`) are refused for TCP agents while proxy mode is on,
 because the daemon cannot tell an SSH tunnel from a plaintext LAN client. The
 refusal is `ACCESS_DENIED` with `details.reason:
 "remote_sensitive_reads_disabled"`; local and session storage reads and

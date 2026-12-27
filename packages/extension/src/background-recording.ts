@@ -290,7 +290,10 @@ export function createRecordingController(
     owner: string,
     options: import('./recording-types.js').RecordingOptions,
     assertAccess: () => Promise<void>,
-    journal?: RecordingState['journal']
+    journal?: RecordingState['journal'],
+    /** Checks access for as long as the recording runs. `assertAccess` belongs
+     * to the starting request and fails once that request's deadline passes. */
+    assertLastingAccess: () => Promise<void> = assertAccess
   ) {
     if (findSession(tabId) || sessions.size >= 2)
       throw new BridgeError(
@@ -330,7 +333,9 @@ export function createRecordingController(
       queue: [],
       waiters: new Set(),
       poll: null,
-      assertAccess,
+      // Collection can begin before the start request is answered, and a round
+      // that is still running then must not fail with that request's check.
+      assertAccess: assertLastingAccess,
       children: new Map(),
       journal,
       journalPending: Promise.resolve(),
@@ -391,6 +396,11 @@ export function createRecordingController(
       schedule(state);
       await state.journalPending;
       if (state.journalError) throw new Error(state.journalError);
+      await assertAccess();
+      // A short recording may have reached its time limit already. It is still
+      // a complete recording that can be exported.
+      if (sessions.get(tabId) !== state || (state.reason !== null && state.reason !== 'duration'))
+        throw new Error('Recording cancelled during startup.');
       started();
       return summary(state);
     } catch (error) {
@@ -488,7 +498,9 @@ export function createRecordingController(
     id: string,
     cursor: number,
     limit: number,
-    waitMs: number
+    waitMs: number,
+    /** Wake the read when its request ends, so it frees its place at once. */
+    onRequestEnd: (wake: () => void) => () => void = () => () => {}
   ) {
     const state = owned(tabId, owner, id);
     if (cursor > state.next)
@@ -503,13 +515,16 @@ export function createRecordingController(
           'At most four pending reads per recording.'
         );
       await new Promise((resolve) => {
+        let untrack = () => {};
         const done = () => {
           clearTimeout(timer);
           state.waiters.delete(done);
+          untrack();
           resolve(undefined);
         };
         const timer = setTimeout(done, waitMs);
         state.waiters.add(done);
+        untrack = onRequestEnd(done);
       });
     }
     owned(tabId, owner, id);
@@ -572,7 +587,10 @@ export function createRecordingController(
     const state = findSession(tabId);
     if (!state) return;
     try {
-      await stopState(state, 'revoked');
+      const stopping = stopState(state, 'revoked');
+      // Also when it was stopping for another reason: nothing of it remains.
+      state.reason = 'revoked';
+      await stopping;
     } finally {
       if (sessions.get(state.tabId) === state) sessions.delete(state.tabId);
       clearTimeout(state.expiry);
@@ -603,10 +621,19 @@ export function createRecordingController(
       if (!job) break;
       const task = (async () => {
         try {
+          if (!deps.bodyReadsAllowed()) {
+            job.event.bodyError = 'body_reads_disabled';
+            return;
+          }
           const raw = await timedBodyRead(() =>
             deps.send(job.tabId, 'Network.getResponseBody', { requestId: job.requestId })
           );
           if (sessions.get(state.tabId) !== state || state.reason === 'revoked') return;
+          // The user may have turned the setting off while Chrome was reading.
+          if (!deps.bodyReadsAllowed()) {
+            job.event.bodyError = 'body_reads_disabled';
+            return;
+          }
           if (!raw || typeof raw !== 'object' || !('body' in raw) || typeof raw.body !== 'string')
             throw new Error('Body unavailable');
           const base64 = 'base64Encoded' in raw && raw.base64Encoded === true;

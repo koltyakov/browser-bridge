@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createBackgroundInputController } from '../src/background-input.js';
+import { createContentScriptBridge } from '../src/background-content-script.js';
+import { requestLifetimes } from '../src/background-request-lifetime.js';
+import { TabDebuggerCoordinator } from '../src/debugger-coordinator.js';
+import { createChromeFake } from '../../../tests/_helpers/chromeFake.ts';
 import { executeInputPerform } from '../src/background-perform.js';
 import {
   createRequest,
@@ -161,6 +165,92 @@ function createController(
 }
 
 const tab = { tabId: 17, windowId: 3, title: 'Input', url: 'https://example.test' };
+
+for (const detach of [true, false]) {
+  test(`${detach ? 'debugger detach' : 'sequence cancellation'} cancels pending native focus`, async (t) => {
+    const deadline = Date.now() + 10_000;
+    const params = {
+      target: { selector: '#name' },
+      timeoutMs: 15_000,
+      ...(detach ? { text: 'x' } : { key: 'Enter' }),
+    };
+    const parent = createRequest({
+      id: crypto.randomUUID(),
+      method: detach ? 'input.type' : 'input.perform',
+      params: detach ? params : { steps: [{ method: 'input.press_key', params }] },
+      meta: { deadline_ms: deadline },
+    });
+    const request = detach
+      ? parent
+      : {
+          ...parent,
+          id: `${parent.id}#0`,
+          method: 'input.press_key' as const,
+          params,
+        };
+    const finish = requestLifetimes.begin(parent);
+    const endStep = detach ? () => {} : requestLifetimes.beginStep(request.id);
+    let reply!: (value: unknown) => void;
+    const pending = new Promise((resolve) => {
+      reply = resolve;
+    });
+    t.after(() => {
+      reply({});
+      endStep();
+      finish();
+    });
+    const messages: Record<string, unknown>[] = [];
+    const chromeFake = createChromeFake({
+      tabs: {
+        sendMessage: async (_tabId: number, message: Record<string, unknown>) => {
+          messages.push(message);
+          return message.method === 'input.resolve_native' ? pending : {};
+        },
+      },
+    });
+    const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+      contentScriptTimeoutMs: 5000,
+      isRestrictedAutomationUrl: () => false,
+    });
+    const coordinator = new TabDebuggerCoordinator({
+      attach: async () => {},
+      detach: async () => {},
+    });
+    const commands: string[] = [];
+    const controller = createBackgroundInputController({
+      getTab: async () => ({ active: true }),
+      runWithDebugger: (id, operation) => coordinator.runGuarded(id, operation),
+      sendTabMessage: (id, message, timeout = 5000, signal) =>
+        bridge.sendTabMessage(id, message, timeout, signal),
+      sendCommand: async (_, method) => commands.push(method),
+      contentScriptTimeoutMs: 5000,
+    });
+    const running = controller.handleNativeInput(request, tab, params);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(messages[0]?.method, 'input.resolve_native');
+    assert.equal(messages[0].requestId, request.id);
+    assert.equal(messages[0].deadlineMs, deadline);
+    if (detach) coordinator.handleDetach(tab.tabId, 'canceled_by_user');
+    else {
+      requestLifetimes.cancel(parent.id);
+      reply({ elementRef: 'el_target' });
+    }
+    await assert.rejects(running, (error: BridgeError) => {
+      assert.equal(error.code, detach ? 'REQUEST_CANCELED' : 'TIMEOUT');
+      const details = error.details as {
+        outcomeUncertain: boolean;
+        aftermath: { dispatch: string };
+      };
+      assert.equal(details.outcomeUncertain, true);
+      assert.equal(details.aftermath.dispatch, 'uncertain');
+      return true;
+    });
+    reply({ elementRef: 'el_target' });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(messages.slice(1), [{ type: 'bridge.cancel', requestId: request.id }]);
+    assert.deepEqual(commands, []);
+  });
+}
 
 test('native pointer input rejects inactive tabs before dispatch instead of claiming a click', async () => {
   const { controller, commands, messages } = createController({ active: false });
@@ -737,7 +827,10 @@ test('CDP text insertion revalidates exact focus immediately before insertText',
     (error: unknown) =>
       error instanceof Error &&
       'code' in error &&
-      (error as { code?: unknown }).code === 'INPUT_FOCUS_CHANGED'
+      (error as { code?: unknown }).code === 'INPUT_FOCUS_CHANGED' &&
+      // The page saw a focus change, so this is not proof that nothing happened.
+      (error as unknown as { details: { aftermath: { dispatch: string } } }).details.aftermath
+        .dispatch === 'uncertain'
   );
   assert.equal(
     messages.filter((message) => message.method === 'input.revalidate_native').length,

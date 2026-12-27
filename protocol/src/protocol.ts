@@ -2631,7 +2631,9 @@ export function normalizePageTextParams(params: PageTextParams = {}): Normalized
   optionalParamType(params.offset, 'offset', 'number');
   return {
     textBudget: clampInt(params.textBudget, 100, 100_000, DEFAULT_PAGE_TEXT_BUDGET),
-    offset: clampInt(params.offset, 0, 10_000_000, 0),
+    // Merged frame text can exceed any single document, so do not cap an
+    // offset below a nextOffset the extension may return.
+    offset: clampInt(params.offset, 0, Number.MAX_SAFE_INTEGER, 0),
   };
 }
 
