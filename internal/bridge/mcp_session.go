@@ -70,8 +70,9 @@ func mcpInitializeResult(revision string) object {
 
 func mcpDiscoverResult() object {
 	capabilities := object{
-		"tools":      value(object{"listChanged": value(true)}),
-		"resources":  value(object{}),
+		"tools": value(object{"listChanged": value(true)}),
+		// Clients also refresh skill metadata on resource list changes.
+		"resources":  value(object{"listChanged": value(true)}),
 		"extensions": value(object{mcpSkillsExtension: value(object{})}),
 	}
 	return object{"supportedVersions": value([]string{modernVersion}), "capabilities": value(capabilities), "instructions": value(catalog.Instructions)}

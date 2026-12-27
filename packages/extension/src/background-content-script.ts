@@ -92,7 +92,7 @@ export function createContentScriptBridge(
   ) => Promise<unknown>;
   listFrames: (
     tabId: number,
-    options?: { refresh?: boolean }
+    options?: { refresh?: boolean; keepCached?: boolean }
   ) => Promise<Array<{ frameId: number; tag: string | null }>>;
   getFrameForRef: (tabId: number, elementRef: string) => Promise<number>;
   injectContentScriptsForWindow: (windowId: number) => Promise<void>;
@@ -297,6 +297,7 @@ emit navigation-kind events; the background re-reads the authoritative URL. */
     signal?: AbortSignal
   ): Promise<unknown> {
     const executable = message.type === 'bridge.execute';
+    const startedAt = Date.now();
     const requestId =
       typeof message.requestId === 'string'
         ? message.requestId
@@ -304,11 +305,13 @@ emit navigation-kind events; the background re-reads the authoritative URL. */
           ? crypto.randomUUID()
           : '';
     const deadlineMs = Math.min(
-      Date.now() + timeoutMs,
+      startedAt + timeoutMs,
       typeof message.deadlineMs === 'number' && Number.isFinite(message.deadlineMs)
         ? message.deadlineMs
         : Infinity
     );
+    // The request's own deadline can end the wait before `timeoutMs` does.
+    const waitMs = Math.max(0, Math.round(deadlineMs - startedAt));
     const payload = executable ? { ...message, requestId, deadlineMs } : message;
     const method = String(
       message.method ?? ''
@@ -342,7 +345,7 @@ emit navigation-kind events; the background re-reads the authoritative URL. */
           reject(
             new BridgeError(
               ERROR_CODES.TIMEOUT,
-              `Timed out waiting for ${frameId === 0 ? 'content script response' : `frame ${frameId}`} after ${timeoutMs}ms.`,
+              `Timed out waiting for ${frameId === 0 ? 'content script response' : `frame ${frameId}`} after ${waitMs}ms.`,
               { outcomeUncertain: awaitSettlement }
             )
           );
@@ -406,15 +409,58 @@ emit navigation-kind events; the background re-reads the authoritative URL. */
   const FRAME_CACHE_TTL_MS = 3_000;
   /** For one frame that answers at once unless it hangs. */
   const FRAME_PROBE_TIMEOUT_MS = 1_000;
+  /** A removed frame fails a ping at once, so only a busy one uses this up. */
+  const FRAME_LIVENESS_TIMEOUT_MS = 250;
   const MAX_SCRIPTED_FRAMES = 12;
   const MAX_REMEMBERED_UNINJECTABLE_FRAMES = 256;
   const PATCH_FRAME_ATTEMPTS = 3;
 
   /** Enumerate scriptable frames and their element-ref tags. Child frames are
 injected on demand so their DOM is reachable (including cross-origin
-frames, which `<all_urls>` host access permits). */
-  function listFrames(tabId: number, options: { refresh?: boolean } = {}): Promise<Frame[]> {
-    return listAllFrames(tabId, options).then((frames) => frames.slice(0, MAX_SCRIPTED_FRAMES));
+frames, which `<all_urls>` host access permits).
+
+A new frame has no content script that could announce it, so a page that
+replaces its iframes leaves the cached list pointing at removed ones. The list
+is read again when one of its frames is gone. `keepCached` skips that check for
+a read that continues an earlier one and needs the same frames. */
+  async function listFrames(
+    tabId: number,
+    options: { refresh?: boolean; keepCached?: boolean } = {}
+  ): Promise<Frame[]> {
+    const cached = frameCache.get(tabId);
+    let frames = await listAllFrames(tabId, options);
+    if (
+      !options.keepCached &&
+      frames === cached?.frames &&
+      (await hasRemovedFrame(tabId, frames.slice(0, MAX_SCRIPTED_FRAMES)))
+    )
+      frames = await listAllFrames(tabId, { refresh: true });
+    return frames.slice(0, MAX_SCRIPTED_FRAMES);
+  }
+
+  /** Whether a child frame that ran the content script no longer does. A frame
+that is only slow still exists: its reads fail and are reported as incomplete. */
+  async function hasRemovedFrame(tabId: number, frames: Frame[]): Promise<boolean> {
+    const removed = await Promise.all(
+      frames
+        .filter((frame) => frame.frameId !== 0 && frame.tag !== null)
+        .map(({ frameId }) =>
+          sendMessageWithTimeout(
+            tabId,
+            frameId,
+            { type: 'bridge.ping' },
+            FRAME_LIVENESS_TIMEOUT_MS
+          ).then(
+            () => false,
+            (error: unknown) =>
+              isMissingContentScriptReceiverError(error) ||
+              isFrameRemovedError(error) ||
+              (error instanceof BridgeError &&
+                error.code === ERROR_CODES.CONTENT_SCRIPT_UNAVAILABLE)
+          )
+        )
+    );
+    return removed.includes(true);
   }
 
   /** Every frame Chrome reported, ranked: the top frame, frames whose content

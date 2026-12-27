@@ -431,6 +431,10 @@ test(
       await client.callTool({ name: 'browser_health', arguments: {} });
 
       assert.equal(client.getProtocolEra(), 'modern');
+      assert.deepEqual(client.getServerCapabilities()?.resources, { listChanged: true });
+      const subscription = await client.listen({ resourcesListChanged: true });
+      assert.deepEqual(subscription.honoredFilter, { resourcesListChanged: true });
+      await subscription.close();
       assert.equal(bridgeServer.requests.length, 1);
       assert.equal(bridgeServer.requests[0].meta.source, 'mcp');
       assert.equal(bridgeServer.requests[0].meta.mcp_era, 'modern');

@@ -911,3 +911,108 @@ test('a failed read after injection does not hide or reorder the frames that wor
       );
   }
 });
+
+/** A tab whose child frames can be replaced. Removed frames refuse messages. */
+function createFrameTab() {
+  const live = new Map<number, string | null>([
+    [0, 'top0'],
+    [3, 'old3'],
+  ]);
+  const busy = new Set<number>();
+  const counts = { reads: 0 };
+  const chromeFake = createChromeFake({
+    tabs: {
+      sendMessage: async (_tabId: number, _message: unknown, options: { frameId: number }) => {
+        if (busy.has(options.frameId)) return new Promise(() => {});
+        if (!live.get(options.frameId))
+          throw new Error('Could not establish connection. Receiving end does not exist.');
+        return { ok: true };
+      },
+    },
+    scripting: {
+      executeScript: async (config: { target: { frameIds?: number[] }; files?: string[] }) => {
+        if (config.files) {
+          for (const frameId of config.target.frameIds ?? []) live.set(frameId, `new${frameId}`);
+          return [];
+        }
+        counts.reads += 1;
+        return [...live].map(([frameId, result]) => ({ frameId, result }));
+      },
+    },
+  });
+  const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+    contentScriptTimeoutMs: 100,
+    isRestrictedAutomationUrl: () => false,
+  });
+  return { bridge, live, busy, counts };
+}
+
+test('replaced child frames are found at once instead of after the cache expires', async () => {
+  const { bridge, live, counts } = createFrameTab();
+  await bridge.listFrames(8);
+  await bridge.listFrames(8);
+  assert.equal(counts.reads, 1, 'an unchanged page keeps using the cached list');
+
+  live.delete(3);
+  live.set(9, null);
+  assert.deepEqual(
+    (await bridge.listFrames(8, { keepCached: true })).map(({ frameId }) => frameId),
+    [0, 3],
+    'a continued read keeps its frames'
+  );
+  assert.deepEqual(await bridge.listFrames(8), [
+    { frameId: 0, tag: 'top0' },
+    { frameId: 9, tag: 'new9' },
+  ]);
+  const reads = counts.reads;
+  await bridge.listFrames(8);
+  assert.equal(counts.reads, reads, 'the new list is cached again');
+});
+
+test('a busy child frame stays listed, so its reads are reported as incomplete', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { bridge, busy, counts } = createFrameTab();
+  await bridge.listFrames(8);
+  busy.add(3);
+  const listed = bridge.listFrames(8);
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  t.mock.timers.tick(250);
+  assert.deepEqual(
+    (await listed).map(({ frameId }) => frameId),
+    [0, 3]
+  );
+  assert.equal(counts.reads, 1);
+});
+
+for (const [frameId, waiter] of [
+  [0, 'content script response'],
+  [7, 'frame 7'],
+] as const) {
+  test(`a timeout in frame ${frameId} names the wait that ended, not the longer configured one`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const chromeFake = createChromeFake({
+      tabs: { sendMessage: () => new Promise(() => {}) },
+    });
+    const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+      contentScriptTimeoutMs: 100,
+      isRestrictedAutomationUrl: () => false,
+    });
+    for (const [deadlineMs, waited] of [
+      [1_001_500, 1_500],
+      [undefined, 7_500],
+    ] as const) {
+      const rejected = assert.rejects(
+        bridge.sendFrameMessage(
+          8,
+          frameId,
+          { type: 'bridge.execute', method: 'page.get_text', params: {}, deadlineMs },
+          7_500
+        ),
+        { code: ERROR_CODES.TIMEOUT, message: `Timed out waiting for ${waiter} after ${waited}ms.` }
+      );
+      t.mock.timers.tick(waited);
+      await rejected;
+      t.mock.timers.setTime(1_000_000);
+    }
+  });
+}

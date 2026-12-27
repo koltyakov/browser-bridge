@@ -192,17 +192,10 @@ function createActivityBadge(label: string, className: string): HTMLElement {
 
 function renderActivitySummary(
   activitySummaryTokens: HTMLElement,
-  coverage: HTMLElement,
   entries: ActionLogEntry[]
 ): void {
   const totalTokens = totalTextTokens(entries);
   const images = totalImageTokens(entries);
-  const eligible = entries.filter(
-    (item) => item.source && !item.sensitiveAccess && canReportEstimates(item.method)
-  );
-  const reported = eligible.filter((item) => item.estimatedTextTokens !== undefined).length;
-  coverage.hidden = reported === eligible.length;
-  coverage.textContent = `Text estimates available for ${reported} of ${eligible.length} eligible calls`;
   if (totalTokens <= 0) {
     activitySummaryTokens.hidden = true;
     activitySummaryTokens.textContent = '';
@@ -572,7 +565,6 @@ export function createPanelActivity(
   const bars = document.getElementById('activity-histogram-bars')!;
   const range = document.getElementById('activity-histogram-range')!;
   const total = document.getElementById('activity-summary-tokens')!;
-  const coverage = document.getElementById('activity-estimate-coverage')!;
   const clear = document.querySelector<HTMLButtonElement>('#activity-clear')!;
   const bins = document.querySelector<HTMLInputElement>('#interval')!;
   const filters = document.querySelector<HTMLElement>('.filters')!;
@@ -868,7 +860,7 @@ export function createPanelActivity(
     }
     entries = state.actionLog;
     for (const id of expanded) if (!entries.some((row) => row.id === id)) expanded.delete(id);
-    renderActivitySummary(total, coverage, entries);
+    renderActivitySummary(total, entries);
     updateChart();
     const added = changed
       ? 0

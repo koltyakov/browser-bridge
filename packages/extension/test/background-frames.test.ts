@@ -711,3 +711,31 @@ test('failed child reads are reported as incomplete rather than silently complet
   assert.equal(result.truncated, true);
   assert.deepEqual(result.incompleteFrames, [7]);
 });
+
+test('only the first page of tab text looks for replaced frames; later pages report them', async () => {
+  const { dependencies } = createDependencies(true, (frameId, method) =>
+    method !== 'page.get_text'
+      ? undefined
+      : frameId === 7
+        ? { error: { code: 'CONTENT_SCRIPT_UNAVAILABLE' } }
+        : { value: '', length: 40, truncated: false }
+  );
+  const listed: unknown[] = [];
+  const { listFrames } = dependencies.frames;
+  Object.assign(dependencies.frames, {
+    listFrames: (_tabId: number, options: unknown) => {
+      listed.push(options);
+      return listFrames();
+    },
+  });
+  await handleTabBoundRequest(request('page.get_text', {}), dependencies as never);
+  const later = await handleTabBoundRequest(
+    request('page.get_text', { offset: 40 }),
+    dependencies as never
+  );
+  assert.deepEqual(listed, [{}, { keepCached: true }]);
+  assert.equal(later.ok, true);
+  const result = later.result as { truncated: boolean; incompleteFrames: number[] };
+  assert.equal(result.truncated, true);
+  assert.deepEqual(result.incompleteFrames, [7]);
+});

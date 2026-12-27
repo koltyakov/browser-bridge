@@ -6,8 +6,10 @@ const mcpSubscriptionIDKey = "io.modelcontextprotocol/subscriptionId"
 
 // The SDK's stdio router holds listen requests open. Acknowledgment is a
 // notification, client cancellation is silent, and graceful server shutdown
-// completes each remaining request. Browser Bridge advertises tools changes
-// only; modern tools are fixed, so there are no subsequent change events.
+// completes each remaining request. Browser Bridge honors tools and resources
+// list changes. Both lists are fixed for the life of the process, so there are
+// no subsequent change events. An update replaces the process instead, and a
+// client that listens again uses the acknowledged types to refresh its lists.
 type mcpSubscriptions map[string]json.RawMessage
 
 func (subscriptions mcpSubscriptions) listen(id json.RawMessage, params object) object {
@@ -36,8 +38,10 @@ func (subscriptions mcpSubscriptions) listen(id json.RawMessage, params object) 
 		return rpcError(id, -32602, "Invalid params: 'notifications' is required and must be a valid SubscriptionFilter")
 	}
 	honored := object{}
-	if filter.boolean("toolsListChanged") {
-		honored["toolsListChanged"] = value(true)
+	for _, key := range []string{"toolsListChanged", "resourcesListChanged"} {
+		if filter.boolean(key) {
+			honored[key] = value(true)
+		}
 	}
 	subscriptions[string(id)] = id
 	return object{"jsonrpc": value("2.0"), "method": value("notifications/subscriptions/acknowledged"), "params": value(object{"notifications": value(honored), "_meta": value(object{mcpSubscriptionIDKey: id})})}

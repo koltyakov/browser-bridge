@@ -82,7 +82,7 @@ export type TabBoundRequestDependencies = {
   frames?: {
     listFrames: (
       tabId: number,
-      options?: { refresh?: boolean }
+      options?: { refresh?: boolean; keepCached?: boolean }
     ) => Promise<Array<{ frameId: number; tag: string | null }>>;
     getFrameForRef: (tabId: number, elementRef: string) => Promise<number>;
     sendFrameMessage: (
@@ -683,15 +683,19 @@ async function mergeChildFrameResults(
   // Children compare with the same base only while the top frame does; a
   // full top outline needs full child outlines.
   const deltaMode = isOutline && typeof params.since === 'string' && isOutlineComparison(top);
-  const childFrames = (await frames.listFrames(tabId)).filter((frame) => frame.frameId !== 0);
+  // An offset addresses the merged text, so child frames read from their
+  // start, far enough to fill the window after the top frame's text.
+  const textOffset = isPageText ? Math.max(0, Number(params.offset) || 0) : 0;
+  // A later page keeps the frames of the earlier one. A frame removed in between
+  // is reported as incomplete; dropping it would shift the text unnoticed.
+  const childFrames = (
+    await frames.listFrames(tabId, textOffset > 0 ? { keepCached: true } : {})
+  ).filter((frame) => frame.frameId !== 0);
   // Chrome reports child frames in no fixed order, and an offset into the
   // merged text only holds while every read joins them the same way.
   if (isPageText) childFrames.sort((a, b) => a.frameId - b.frameId);
   if (!childFrames.length && !(deltaMode && outline?.plan.base?.frames.some((id) => id !== 0)))
     return topResponse;
-  // An offset addresses the merged text, so child frames read from their
-  // start, far enough to fill the window after the top frame's text.
-  const textOffset = isPageText ? Math.max(0, Number(params.offset) || 0) : 0;
   const fullOutlineParams = { ...params };
   delete fullOutlineParams.since;
   const childMessage =

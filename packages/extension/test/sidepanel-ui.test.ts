@@ -2280,10 +2280,6 @@ test('sidepanel UI renders activity summaries, histogram families, and repeat wa
       ])
     );
     assert.equal(summaryTokens.textContent, '≈37 text tok');
-    assert.match(
-      document.getElementById('activity-estimate-coverage')?.textContent ?? '',
-      /1 of 2/
-    );
     assert.match(actionLog.textContent ?? '', /Text estimate unavailable/);
     assert.match(actionLog.textContent ?? '', /7n · cdp/);
     assert.match(actionLog.textContent ?? '', /Excluded for privacy/);

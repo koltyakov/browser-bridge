@@ -1,10 +1,20 @@
-import test from 'node:test';
+import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
   TabDebuggerCoordinator,
   probeOwnedDebuggerAttachment,
 } from '../src/debugger-coordinator.js';
+
+// The coordinator's timers are unreferenced. While a test waits for one of them
+// to fire, Node 22 sees an idle event loop and cancels the rest of the file.
+// Bounded, so a test that really hangs is still reported.
+let keepAlive: ReturnType<typeof setTimeout>;
+beforeEach(() => {
+  keepAlive = setTimeout(() => {}, 5_000);
+});
+// Not clearTimeout: tests that mock timers still have it mocked here.
+afterEach(() => void keepAlive.unref());
 
 function nextTick(): Promise<void> {
   return new Promise((resolve) => {

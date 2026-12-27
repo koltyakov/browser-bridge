@@ -705,10 +705,6 @@ body {
 #activity-summary-tokens {
   font-size: 11px;
 }
-#activity-estimate-coverage {
-  font-size: 11px;
-  margin: 0 2px 6px;
-}
 .filters {
   display: flex;
   gap: 4px;
@@ -735,16 +731,18 @@ body {
 .no-match:hover {
   border-color: var(--muted);
 }
+.filters button:nth-child(2) {
+  --tone: var(--danger);
+  color: var(--tone);
+}
+.filters button:nth-child(4) {
+  --tone: var(--violet);
+  color: var(--tone);
+}
 .filters button[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
-  color: var(--accent-strong);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--panel));
-}
-.filters button:nth-child(2):not([aria-pressed='true']) {
-  color: var(--danger);
-}
-.filters button:nth-child(4):not([aria-pressed='true']) {
-  color: var(--violet);
+  background: color-mix(in srgb, var(--tone, var(--ink)) 8%, var(--panel));
+  color: var(--tone, var(--ink));
+  border-color: color-mix(in srgb, var(--tone, var(--ink)) 40%, var(--panel));
 }
 #action-log:has(.activity-card) {
   --row-padding: 10px;
@@ -781,7 +779,6 @@ body {
   inset: 0;
   pointer-events: none;
   background: linear-gradient(to right, color-mix(in srgb, var(--arrival) 18%, transparent), transparent);
-  border-left: 3px solid var(--arrival);
   transform-origin: left;
   opacity: 0;
 }
