@@ -796,6 +796,32 @@ test('disable and release failures preserve retryable ownership without false st
   assert.equal(releaseAttempts, 2);
 });
 
+test('stopping a capture whose debugger session is gone succeeds and frees the tab', async () => {
+  let attached = true;
+  let releases = 0;
+  const capture = createCdpNetworkCapture({
+    async acquireDebugger() {},
+    async releaseDebugger() {
+      releases += 1;
+    },
+    async sendCommand() {
+      if (!attached) throw new Error('Debugger is not attached to the tab with id: 1.');
+      return {};
+    },
+  });
+  await capture.start(1);
+  emitRequest(capture, 'unfinished', 'Fetch', 1);
+  attached = false;
+  const stopped = await capture.stop(1);
+  assert.equal(stopped.ownershipHeld, false);
+  assert.equal(stopped.abandoned, 1);
+  assert.equal(releases, 0, 'there is no session left to release');
+  assert.equal((await capture.read(1)).armed, false);
+  attached = true;
+  assert.equal((await capture.start(1)).armed, true);
+  await capture.stop(1);
+});
+
 test('CDP Network and Fetch interception release their own domains without fighting holds', async () => {
   const events: string[] = [];
   const coordinator = new TabDebuggerCoordinator({

@@ -282,9 +282,15 @@ export function createCdpNetworkCapture(deps: {
       try {
         await deps.sendCommand({ tabId }, 'Network.disable', {});
       } catch (error) {
-        state.status = 'armed';
-        resetTtl(tabId, state, ttlRetryMs);
-        throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/not attached|no target with given id/iu.test(message)) {
+          state.status = 'armed';
+          resetTtl(tabId, state, ttlRetryMs);
+          throw error;
+        }
+        // The session is gone and took the capture along. Access cleanup closes
+        // it first, so that a page behind a dialog cannot hold it up.
+        state.ownsDebugger = false;
       }
       state.networkEnabled = false;
       state.status = 'stop_failed';

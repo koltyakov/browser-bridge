@@ -786,9 +786,14 @@ test('background state clearEnabledWindowIfGone clears missing windows and sends
   await loaded.chrome.storage.session.set({ enabledWindow: state.enabledWindow });
 
   assert.equal(await loaded.module.clearEnabledWindowIfGone(), true);
+  const accessUpdates = () =>
+    nativeMessages.filter(
+      (message) => (message as { type?: string }).type === 'host.access_update'
+    );
+  await waitForCondition(() => accessUpdates().length > 0);
   assert.equal(state.enabledWindow, null);
   assert.equal(loaded.chrome.storage.session.snapshot().enabledWindow, undefined);
-  assert.deepEqual(nativeMessages.at(-1), {
+  assert.deepEqual(accessUpdates().at(-1), {
     type: 'host.access_update',
     accessEnabled: false,
     accessSettings: getAccessSettingsSnapshot(loaded.module.getStateForTest()),
@@ -1370,7 +1375,10 @@ test('background state clears enabled access and updates the action when the ena
     title: 'Browser Bridge',
   });
   assert.deepEqual(badgeTextCalls.at(-1), { tabId: 52, text: '' });
-  assert.deepEqual(nativeMessages.at(-1), {
+  const accessUpdates = nativeMessages.filter(
+    (message) => (message as { type?: string }).type === 'host.access_update'
+  );
+  assert.deepEqual(accessUpdates.at(-1), {
     type: 'host.access_update',
     accessEnabled: false,
     accessSettings: getAccessSettingsSnapshot(loaded.module.getStateForTest()),

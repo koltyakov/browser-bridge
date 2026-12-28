@@ -1,4 +1,5 @@
 import { getMainWorldInstrumentationKey } from './background-main-world-instrumentation.js';
+import { withScriptingDeadline } from './background-scripting.js';
 import { sanitizeIncidentalUrl } from '../../../protocol/src/index.js';
 
 export type NetworkInstrumentationRecord = {
@@ -58,25 +59,44 @@ export type ChromeWithScripting = {
   };
 };
 
+type Grant = import('./background-access.js').EnabledWindowState;
+
 /** Inject the network interceptor into the page's main world. Patches
 fetch and XMLHttpRequest to capture request/response metadata. */
 export async function ensureNetworkInterceptor(
   tabId: number,
-  chromeObj: ChromeWithScripting
+  chromeObj: ChromeWithScripting,
+  grant?: Grant | null
 ): Promise<void> {
+  if (grant === null) return;
   const instrumentationKey = await getMainWorldInstrumentationKey(chromeObj);
-  await chromeObj.scripting.executeScript({
+  const injection = chromeObj.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
     func: (
       recordKey: string = '__bbx_instrumentation_test',
-      captureEpoch: string = 'test_epoch'
+      captureEpoch: string = 'test_epoch',
+      current?: number
     ) => {
       const page = globalThis as Record<string, unknown>;
       const root =
         page[recordKey] && typeof page[recordKey] === 'object'
           ? (page[recordKey] as Record<string, unknown>)
           : (page[recordKey] = {});
+      // Like the console script, never carry output over from another grant.
+      const foreign =
+        current !== undefined && !(Array.isArray(root.owners) && root.owners.includes(current));
+      if (foreign) {
+        root.owners = [current];
+        const messages = root.console as
+          | import('./background-console.js').ConsoleInstrumentationRecord
+          | undefined;
+        if (Array.isArray(messages?.buffer)) {
+          messages.buffer.length = 0;
+          messages.dropped = 0;
+          globalThis.__bb_console_dropped = 0;
+        }
+      }
       const existing = root.network;
       if (existing && typeof existing === 'object') {
         const record = existing as NetworkInstrumentationRecord;
@@ -94,7 +114,7 @@ export async function ensureNetworkInterceptor(
           if (!Number.isSafeInteger(record.evictedThrough))
             record.evictedThrough = record.nextSequence - 1;
           if (!Number.isSafeInteger(record.completed)) record.completed = 0;
-          if (!record.enabled) {
+          if (!record.enabled || foreign) {
             record.buffer.length = 0;
             record.dropped = 0;
             record.generation += 1;
@@ -262,8 +282,11 @@ export async function ensureNetworkInterceptor(
       XMLHttpRequest.prototype.send = record.wrappedSend;
       record.enabled = true;
     },
-    args: [instrumentationKey, crypto.randomUUID()],
+    args: grant
+      ? [instrumentationKey, crypto.randomUUID(), grant.enabledAt]
+      : [instrumentationKey, crypto.randomUUID()],
   });
+  await withScriptingDeadline(injection, 'network capture setup');
 }
 
 /** Stop fetch/XHR collection, clear buffered data, and restore owned wrappers. */
@@ -272,7 +295,7 @@ export async function disableNetworkInterceptor(
   chromeObj: ChromeWithScripting
 ): Promise<void> {
   const instrumentationKey = await getMainWorldInstrumentationKey(chromeObj);
-  await chromeObj.scripting.executeScript({
+  const injection = chromeObj.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
     func: (_shouldClear: boolean, recordKey: string = '__bbx_instrumentation_test') => {
@@ -301,6 +324,7 @@ export async function disableNetworkInterceptor(
     },
     args: [true, instrumentationKey],
   });
+  await withScriptingDeadline(injection, 'network capture cleanup');
 }
 
 /** Read and optionally clear the network buffer from the page's main world. */
@@ -309,7 +333,8 @@ export async function readNetworkBuffer(
   clear: boolean,
   chromeObj: ChromeWithScripting,
   includeCursor = false,
-  after: NetworkReadAfter | null = null
+  after: NetworkReadAfter | null = null,
+  grant?: Grant | null
 ): Promise<{
   entries: Array<{
     method: string;
@@ -326,21 +351,25 @@ export async function readNetworkBuffer(
   integrity: 'untrusted';
   cursor?: NetworkCaptureCursor;
 }> {
+  if (grant === null)
+    return { entries: [], dropped: 0, provenance: 'page_main_world', integrity: 'untrusted' };
   const instrumentationKey = await getMainWorldInstrumentationKey(chromeObj);
-  const results = await chromeObj.scripting.executeScript({
+  const injection = chromeObj.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
     func: (
       shouldClear: boolean,
       recordKey: string,
       withCursor: boolean,
-      readAfter?: NetworkReadAfter
+      readAfter?: NetworkReadAfter | null,
+      current?: number
     ) => {
-      const root = (globalThis as Record<string, unknown>)[recordKey];
-      const record =
-        root && typeof root === 'object'
-          ? (root as { network?: NetworkInstrumentationRecord }).network
-          : null;
+      const root = (globalThis as Record<string, unknown>)[recordKey] as
+        | { owners?: unknown; network?: NetworkInstrumentationRecord }
+        | undefined;
+      const record = root && typeof root === 'object' ? root.network : null;
+      if (current !== undefined && !(Array.isArray(root?.owners) && root.owners.includes(current)))
+        return { entries: [], dropped: 0 };
       const buf = Array.isArray(record?.buffer)
         ? record.buffer
         : Array.isArray(globalThis.__bb_network_buffer)
@@ -394,10 +423,13 @@ export async function readNetworkBuffer(
       };
     },
     // Ordinary reads keep their original argument list.
-    args: after
-      ? [clear, instrumentationKey, includeCursor, after]
-      : [clear, instrumentationKey, includeCursor],
+    args: grant
+      ? [clear, instrumentationKey, includeCursor, after, grant.enabledAt]
+      : after
+        ? [clear, instrumentationKey, includeCursor, after]
+        : [clear, instrumentationKey, includeCursor],
   });
+  const results = await withScriptingDeadline(injection, 'the network read');
   const result = (
     results?.[0] as
       | {

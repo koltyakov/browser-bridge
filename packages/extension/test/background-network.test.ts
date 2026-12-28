@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  disableConsoleInterceptor,
+  ensureConsoleInterceptor,
+  readConsoleBuffer,
+} from '../src/background-console.js';
+import {
   disableNetworkInterceptor,
   ensureNetworkInterceptor,
   readNetworkBuffer,
@@ -737,6 +742,109 @@ test('disableNetworkInterceptor restores hooks and drops in-flight disabled-peri
     assert.strictEqual(mutableGlobal.fetch, pageReplacement);
   } finally {
     restoreGlobalDescriptors(snapshot);
+  }
+});
+
+test('neither the network nor the console log of a page passes from one grant to the next', async (t) => {
+  const snapshot = snapshotGlobalDescriptors();
+  const listeners = ['addEventListener', 'removeEventListener'] as const;
+  const kept = listeners.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+  t.mock.method(console, 'log', () => {});
+  Object.defineProperty(globalThis, 'XMLHttpRequest', {
+    configurable: true,
+    writable: true,
+    value: FakeXMLHttpRequest,
+  });
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    writable: true,
+    value: async () => ({ status: 200, headers: createHeaders(null) }),
+  });
+  for (const name of listeners)
+    Object.defineProperty(globalThis, name, { configurable: true, value: () => {} });
+  const chrome = {
+    scripting: {
+      async executeScript(details: NetworkInjection) {
+        return [{ result: details.func?.(...(details.args ?? [])) }];
+      },
+    },
+  };
+  const tabId = 47;
+  const grant = (enabledAt: number) => ({ windowId: 7, title: 'Example', enabledAt });
+  type Grant = ReturnType<typeof grant>;
+  const visit = async (name: string) => {
+    console.log(name);
+    await (globalThis as unknown as InstalledNetworkGlobal).fetch(`https://example.com/${name}`);
+  };
+  const read = async (owner: Grant) => {
+    const messages = await readConsoleBuffer(tabId, false, chrome, owner);
+    const requests = await readNetworkBuffer(tabId, false, chrome, true, null, owner);
+    return {
+      console: messages.entries.map((entry) => entry.args[0]),
+      network: requests.entries.map((entry) => entry.url.replace(/.*\//u, '')),
+      cursor: requests.cursor,
+    };
+  };
+  const start = {
+    console: (owner: Grant) => ensureConsoleInterceptor(tabId, chrome, { grant: owner }),
+    network: (owner: Grant) => ensureNetworkInterceptor(tabId, chrome, owner),
+  };
+  try {
+    let time = 0;
+    let last = grant(++time);
+    for (const order of [
+      ['console', 'network'],
+      ['network', 'console'],
+    ] as const) {
+      for (const script of order) await start[script](last);
+      await visit('allowed');
+      const before = await read(last);
+      assert.equal(before.console.at(-1), 'allowed');
+      assert.equal(before.network.at(-1), 'allowed');
+
+      // Access ends, but Chrome refuses both stops, so the page records on.
+      await visit('outside');
+      const next = grant(++time);
+      const unprepared = await read(next);
+      assert.deepEqual([unprepared.console, unprepared.network], [[], []]);
+      for (const script of order) await start[script](next);
+      const empty = await read(next);
+      assert.deepEqual([empty.console, empty.network], [[], []], String(order));
+      assert.notEqual(empty.cursor?.generation, before.cursor?.generation);
+      await visit('new');
+      for (const script of order) await start[script](next);
+      const after = await read(next);
+      assert.deepEqual([after.console, after.network], [['new'], ['new']], String(order));
+
+      // Renewal keeps both logs, whether it succeeds or not.
+      const renewed = grant(++time);
+      await ensureConsoleInterceptor(tabId, chrome, { grant: renewed, renewing: next });
+      await visit('renewed');
+      for (const owner of [next, renewed]) {
+        for (const script of order) await start[script](owner);
+        const logs = await read(owner);
+        assert.deepEqual(logs.console, ['new', 'renewed']);
+        assert.deepEqual(logs.network, ['new', 'renewed']);
+      }
+      last = renewed;
+    }
+    // Without access nothing is started or read.
+    const scripts = t.mock.method(chrome.scripting, 'executeScript');
+    await ensureNetworkInterceptor(tabId, chrome, null);
+    await ensureConsoleInterceptor(tabId, chrome, { grant: null });
+    assert.deepEqual((await readNetworkBuffer(tabId, false, chrome, true, null, null)).entries, []);
+    assert.deepEqual((await readConsoleBuffer(tabId, false, chrome, null)).entries, []);
+    assert.equal(scripts.mock.callCount(), 0);
+    scripts.mock.restore();
+    await disableNetworkInterceptor(tabId, chrome);
+    await disableConsoleInterceptor(tabId, chrome);
+  } finally {
+    restoreGlobalDescriptors(snapshot);
+    listeners.forEach((name, index) => {
+      const descriptor = kept[index];
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    });
   }
 });
 

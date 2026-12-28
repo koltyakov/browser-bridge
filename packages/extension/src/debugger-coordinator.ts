@@ -65,7 +65,7 @@ export type DialogEventState = {
   lastOpenedDialogId: string | null;
 };
 
-export type CleanupBarrier = { count: number; discardPromise: Promise<void> | null };
+export type CleanupBarrier = { count: number; discardPromise: Promise<boolean> | null };
 
 /** A command waiting for its reply, which Chrome may drop with the session. */
 type DetachWaiter = {
@@ -770,8 +770,11 @@ This only observes state; callers must still identity-check before acting. */
 
   /** Drop all coordinator state and detach one tab during tab/window/access
 cleanup without waiting behind a debugger command blocked by a dialog.
-This is intentionally safe if Chrome already detached the target. */
-  async discard(tabId: number): Promise<void> {
+This is intentionally safe if Chrome already detached the target.
+
+Resolves to whether a session was closed for certain. Without that, one may
+still be open and its owners have to release what they hold themselves. */
+  async discard(tabId: number): Promise<boolean> {
     this.cancellationGenerationsByTab.set(tabId, this._getCancellationGeneration(tabId) + 1);
     const timer = this.burstTimers.get(tabId);
     if (timer) clearTimeout(timer);
@@ -785,14 +788,20 @@ This is intentionally safe if Chrome already detached the target. */
 
     const wasAttached = this.attachedTabs.delete(tabId);
     const attaching = this.attachingByTab.get(tabId);
-    if (wasAttached) {
-      await this._closeSession(tabId).catch(() => {});
-    } else if (attaching) {
-      const attached = await attaching.then(
-        () => true,
-        () => false
-      );
-      if (attached) await this._closeSession(tabId).catch(() => {});
+    const attached =
+      wasAttached ||
+      (attaching &&
+        (await attaching.then(
+          () => true,
+          () => false
+        )));
+    if (!attached) return false;
+    try {
+      await this._closeSession(tabId);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return /not attached|no (?:tab|target) with (?:given )?id/iu.test(message);
     }
   }
 
@@ -836,14 +845,12 @@ discarded the session and reconciled its domain-specific owners. */
     return release;
   }
 
-  async commitCleanup(tabId: number): Promise<void> {
+  /** Resolves like `discard`. */
+  async commitCleanup(tabId: number): Promise<boolean> {
     const barrier = this.cleanupBarriersByTab.get(tabId);
-    if (!barrier) {
-      await this.discard(tabId);
-      return;
-    }
+    if (!barrier) return this.discard(tabId);
     barrier.discardPromise ??= this.discard(tabId);
-    await barrier.discardPromise;
+    return barrier.discardPromise;
   }
 
   assertCanStart(tabId: number): void {

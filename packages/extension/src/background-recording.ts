@@ -6,6 +6,7 @@ import {
   sanitizeIncidentalValue,
 } from '../../../protocol/src/index.js';
 import { correlateReplayEvents } from '../../../protocol/src/replay.js';
+import { PAGE_RESPONSE_GRACE_MS } from './background-scripting.js';
 
 export type RecordingState = import('./recording-types.js').RecordingState;
 export type RecordingEvent = import('./recording-types.js').RecordingEvent;
@@ -34,6 +35,25 @@ export function createRecordingController(
 
   function wake(state: RecordingState) {
     for (const callback of [...state.waiters]) callback();
+  }
+
+  /** Run the recorder script. A sleeping or hung page may never answer, and a
+revocation cannot wait for that. Giving up ends only the wait: Chrome runs the
+scripts it holds in order, so a stop still follows every start sent before it. */
+  function runInPage(
+    state: RecordingState,
+    tabId: number,
+    action: 'start' | 'drain' | 'status' | 'stop',
+    durationMs?: number
+  ) {
+    const { signal } = state.pageWaits;
+    const call = deps.page(tabId, action, state.id, durationMs);
+    return new Promise<Awaited<typeof call>>((resolve, reject) => {
+      const giveUp = () => reject(new Error('The page did not answer before access ended.'));
+      if (signal.aborted) giveUp();
+      else signal.addEventListener('abort', giveUp, { once: true });
+      void call.then(resolve, reject).finally(() => signal.removeEventListener('abort', giveUp));
+    });
   }
 
   function summary(state: RecordingState) {
@@ -178,7 +198,7 @@ export function createRecordingController(
       const visible = new Set(tabs.map((tab) => tab.id));
       for (const [id, child] of state.children) {
         if (visible.has(id)) continue;
-        await deps.page(id, 'stop', state.id).catch(() => {});
+        await runInPage(state, id, 'stop').catch(() => {});
         if (child.networkOwned) await deps.stopNetwork(id).catch(() => {});
         state.children.delete(id);
         append(state, { type: 'tab-left', tabId: id });
@@ -206,13 +226,13 @@ export function createRecordingController(
         await deps.assertTab?.(id);
         if (!state.active) return;
         if (state.options.activity) {
-          const result = await deps.page(id, 'drain', state.id);
+          const result = await runInPage(state, id, 'drain');
           if (result.missing || !result.active)
             child.epoch = (
-              await deps.page(
+              await runInPage(
+                state,
                 id,
                 'start',
-                state.id,
                 state.options.durationMs - (Date.now() - state.startedAt)
               )
             ).epoch;
@@ -221,15 +241,15 @@ export function createRecordingController(
       }
     }
     if (state.options.activity) {
-      const result = await deps.page(state.tabId, 'drain', state.id);
+      const result = await runInPage(state, state.tabId, 'drain');
       await state.assertAccess();
       if (!state.active) return;
       if (result.missing || !result.active) {
         gap(state, 'recorder_missing_or_navigation');
-        const started = await deps.page(
+        const started = await runInPage(
+          state,
           state.tabId,
           'start',
-          state.id,
           state.options.durationMs - (Date.now() - state.startedAt)
         );
         state.epoch = started.epoch;
@@ -342,6 +362,7 @@ export function createRecordingController(
       journalBytes: 0,
       journalError: null,
       replayOwned: false,
+      pageWaits: new AbortController(),
     };
     sessions.set(tabId, state);
     try {
@@ -365,7 +386,7 @@ export function createRecordingController(
       if (sessions.get(tabId) !== state || state.reason !== null)
         throw new Error('Recording cancelled during startup.');
       if (options.activity)
-        state.epoch = (await deps.page(tabId, 'start', state.id, options.durationMs)).epoch;
+        state.epoch = (await runInPage(state, tabId, 'start', options.durationMs)).epoch;
       await assertAccess();
       if (sessions.get(tabId) !== state || state.reason !== null)
         throw new Error('Recording cancelled during startup.');
@@ -406,7 +427,8 @@ export function createRecordingController(
     } catch (error) {
       started();
       await stopState(state, 'start_failed').catch(() => {});
-      sessions.delete(tabId);
+      // Access may have ended meanwhile and a newer recording taken the tab.
+      if (sessions.get(tabId) === state) sessions.delete(tabId);
       throw error;
     }
   }
@@ -434,14 +456,14 @@ export function createRecordingController(
       }
       for (const [id] of state.children) {
         try {
-          if (state.options.activity) ingest(state, await deps.page(id, 'stop', state.id), id);
+          if (state.options.activity) ingest(state, await runInPage(state, id, 'stop'), id);
         } catch {
           gap(state, 'child_activity_unavailable');
         }
       }
       if (state.options.activity) {
         try {
-          ingest(state, await deps.page(state.tabId, 'stop', state.id));
+          ingest(state, await runInPage(state, state.tabId, 'stop'));
         } catch {
           gap(state, 'final_activity_unavailable');
         }
@@ -482,7 +504,7 @@ export function createRecordingController(
     await state.assertAccess();
     const live =
       state.active && state.options.activity
-        ? await deps.page(tabId, 'status', id).catch(() => null)
+        ? await runInPage(state, tabId, 'status').catch(() => null)
         : null;
     return {
       ...summary(state),
@@ -583,15 +605,20 @@ export function createRecordingController(
     };
   }
 
-  async function clear(tabId: number) {
+  /** Drops the recording the tab has now, once `ready` settles. A newer one that
+   * starts in the meantime is left alone. */
+  async function clear(tabId: number, ready?: Promise<void>) {
     const state = findSession(tabId);
     if (!state) return;
+    if (ready) await ready;
+    const giveUp = setTimeout(() => state.pageWaits.abort(), PAGE_RESPONSE_GRACE_MS);
     try {
       const stopping = stopState(state, 'revoked');
       // Also when it was stopping for another reason: nothing of it remains.
       state.reason = 'revoked';
       await stopping;
     } finally {
+      clearTimeout(giveUp);
       if (sessions.get(state.tabId) === state) sessions.delete(state.tabId);
       clearTimeout(state.expiry);
       state.events.length = 0;

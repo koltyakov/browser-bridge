@@ -7,6 +7,7 @@ import {
 } from '../../../protocol/src/index.js';
 import { runWebMcpInDocument } from './webmcp-document.js';
 import { requestLifetimes } from './background-request-lifetime.js';
+import { settlesWithin } from './background-scripting.js';
 
 export type WebMcpDependencies = {
   resolveRequestTarget: (
@@ -72,7 +73,7 @@ export function createWebMcpController(
     for (const pending of approvals.values()) if (pending.tabId === tabId) pending.finish(false);
     if (!touched.has(tabId)) return;
     touched.delete(tabId);
-    await run(tabId, 'clear', normalizeWebMcpParams(), '').catch(() => {});
+    await settlesWithin(run(tabId, 'clear', normalizeWebMcpParams(), ''));
   }
 
   function approve(

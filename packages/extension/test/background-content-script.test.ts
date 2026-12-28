@@ -674,6 +674,103 @@ test('a hung content-script injection times out and clears the shared check', as
   assert.equal(injections, 2, 'a later request retries instead of joining the hung injection');
 });
 
+test('a queued patch rollback restores newest first and survives a refused frame', async () => {
+  const targets: unknown[] = [];
+  const restored: string[] = [];
+  Reflect.set(globalThis, '__BBX_CONTENT_PATCH__', {
+    listPatches: () => [{ patchId: 'first' }, { patchId: 'broken' }, { patchId: 'last' }],
+    rollbackPatch(patchId: string) {
+      if (patchId === 'broken') throw new Error('element is gone');
+      restored.push(patchId);
+    },
+  });
+  try {
+    const chromeFake = createChromeFake({
+      scripting: {
+        executeScript: async (config: { target: { allFrames?: boolean }; func: () => void }) => {
+          targets.push(config.target);
+          if (config.target.allFrames) throw new Error('Cannot access a chrome-extension:// URL');
+          config.func();
+          return [];
+        },
+      },
+    });
+    const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+      contentScriptTimeoutMs: 100,
+      isRestrictedAutomationUrl: () => false,
+    });
+    bridge.queuePatchRollback(5);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(targets, [
+      { tabId: 5, allFrames: true },
+      { tabId: 5, frameIds: [0] },
+    ]);
+    assert.deepEqual(restored, ['last', 'first']);
+  } finally {
+    Reflect.deleteProperty(globalThis, '__BBX_CONTENT_PATCH__');
+  }
+});
+
+test('a queued patch rollback hands over its frames and never touches newer patches', async (t) => {
+  const reported = t.mock.method(console, 'error', () => {});
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const rollbacks: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+  const chromeFake = createChromeFake({
+    scripting: {
+      executeScript: (config: { func?: { name: string } }) =>
+        config.func?.name === 'rollbackFramePatches'
+          ? new Promise((resolve, reject) => {
+              rollbacks.push({ resolve: () => resolve([]), reject });
+            })
+          : Promise.resolve([{ frameId: 0, result: true }]),
+    },
+    tabs: { sendMessage: async () => ({ ok: true }) },
+  });
+  const bridge = createContentScriptBridge(chromeFake as unknown as typeof chrome, {
+    contentScriptTimeoutMs: 100,
+    isRestrictedAutomationUrl: () => false,
+  });
+  const patch = (tabId: number) =>
+    bridge.sendTabMessage(tabId, { type: 'bridge.execute', method: 'patch.apply_styles' }, 100);
+
+  // Only 64 tabs may hold patches at once, so finished ones must make room.
+  for (let tabId = 1; tabId <= 64; tabId++) {
+    await patch(tabId);
+    bridge.queuePatchRollback(tabId);
+    rollbacks.at(-1)?.resolve();
+  }
+  await settle();
+  await patch(65);
+  assert.deepEqual(bridge.knownPatchFrames(65), [{ frameId: 0 }]);
+
+  // Access came back and the tab was patched again before the refusal arrived.
+  bridge.queuePatchRollback(65);
+  assert.deepEqual(bridge.knownPatchFrames(65), []);
+  await patch(65);
+  let sent = rollbacks.length;
+  rollbacks.at(-1)?.reject(new Error('Cannot access a chrome-extension:// URL'));
+  await settle();
+  assert.equal(rollbacks.length, sent, 'no second rollback');
+  assert.equal(reported.mock.callCount(), 1);
+  assert.deepEqual(bridge.knownPatchFrames(65), [{ frameId: 0 }]);
+
+  // Any other failure is not retried. It keeps the frame for the next cleanup.
+  bridge.queuePatchRollback(65);
+  sent = rollbacks.length;
+  rollbacks.at(-1)?.reject(new Error('unexpected'));
+  await settle();
+  assert.equal(rollbacks.length, sent);
+  assert.equal(reported.mock.callCount(), 2);
+  assert.deepEqual(bridge.knownPatchFrames(65), [{ frameId: 0 }]);
+
+  // A page that is gone took its patches along.
+  bridge.queuePatchRollback(65);
+  rollbacks.at(-1)?.reject(new Error('Frame with ID 0 was removed.'));
+  await settle();
+  assert.equal(reported.mock.callCount(), 2);
+  assert.deepEqual(bridge.knownPatchFrames(65), []);
+});
+
 test('frame discovery ranks answered frames first and routes refs past the fan-out cap', async () => {
   const frames = Array.from({ length: 20 }, (_, index) => index);
   const tagged = new Map([

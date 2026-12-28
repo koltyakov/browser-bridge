@@ -224,7 +224,6 @@ test('window-scoped panel follows a second tab despite another window having foc
   const controller = createWindowSessionController(state, chromeObj, {
     sendAccessUpdate() {},
     async injectContentScriptsForWindow() {},
-    async primeWindowConsoleCapture() {},
     async primeTabConsoleCapture() {},
     async clearWindowBridgeState() {},
     cancelNavigationWaitsForWindow() {},

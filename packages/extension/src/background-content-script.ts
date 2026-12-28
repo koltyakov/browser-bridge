@@ -6,6 +6,8 @@ import {
 } from '../../../protocol/src/index.js';
 import { requestLifetimes } from './background-request-lifetime.js';
 import { isUnavailableDocumentError } from './background-helpers.js';
+import { SCRIPT_INJECTION_TIMEOUT_MS, withScriptingDeadline } from './background-scripting.js';
+import { reportAsyncError } from './background-state.js';
 
 /** How long a timed-out mutation keeps its tab turn while its content command
  * is still running. A hung renderer never settles, so the turn is released. */
@@ -14,8 +16,6 @@ export const UNSETTLED_COMMAND_GRACE_MS = 15_000;
 /** Pause before re-reading after a navigation interrupted a read. */
 const NAVIGATION_RETRY_DELAY_MS = 250;
 
-/** Longest one content-script injection may take before it counts as hung. */
-export const SCRIPT_INJECTION_TIMEOUT_MS = 10_000;
 /** Frame enumeration runs on every fan-out read, so it fails faster. */
 const FRAME_DISCOVERY_TIMEOUT_MS = 5_000;
 
@@ -46,6 +46,13 @@ export function isRestrictedScriptingError(message: string): boolean {
     /Cannot access a chrome:\/\//i.test(message) ||
     /Cannot script/i.test(message) ||
     isUnavailableDocumentError(message)
+  );
+}
+
+/** Chrome refuses a call for all frames when one belongs to another extension. */
+function isForeignFrameError(error: unknown): boolean {
+  return /Cannot access a chrome-extension:\/\//iu.test(
+    error instanceof Error ? error.message : String(error)
   );
 }
 
@@ -104,6 +111,8 @@ export function createContentScriptBridge(
   /** Frames that hold patches. Throws when the page could not be read, because
    * a missing frame would make its patches look gone. */
   listPatchFrames: (tabId: number) => Promise<Array<{ frameId: number }>>;
+  /** Roll back a tab's patches as soon as its page can run scripts again. */
+  queuePatchRollback: (tabId: number) => void;
   clearCleanupFrames: (tabId: number) => void;
   /** Forget a tab's frame list after navigation or a child frame load. */
   invalidateFrames: (tabId: number) => void;
@@ -130,32 +139,6 @@ export function createContentScriptBridge(
     frames.add(frameId);
     patchFrames.set(tabId, frames);
   }
-  /** executeScript never settles for a hung renderer, and callers share
-coalesced promises, so one stuck injection would block every later request
-for the tab. Bound each call; the coalesced entry clears when it rejects. */
-  function withScriptingDeadline<T>(
-    operation: Promise<T>,
-    stage: string,
-    timeoutMs = deps.scriptInjectionTimeoutMs ?? SCRIPT_INJECTION_TIMEOUT_MS
-  ): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
-            new BridgeError(
-              ERROR_CODES.TIMEOUT,
-              `Chrome did not finish ${stage} within ${timeoutMs} ms. The page may be busy or blocked by a dialog; the next request tries again.`,
-              { stage }
-            )
-          ),
-        timeoutMs
-      );
-    });
-    operation.catch(() => {});
-    return Promise.race([operation, timeout]).finally(() => clearTimeout(timer));
-  }
-
   async function injectContentScript(tabId: number): Promise<void> {
     try {
       await withScriptingDeadline(
@@ -163,7 +146,8 @@ for the tab. Bound each call; the coalesced entry clears when it rejects. */
           target: { tabId },
           files: CONTENT_SCRIPT_FILES,
         }),
-        'content script injection'
+        'content script injection',
+        deps.scriptInjectionTimeoutMs
       );
     } catch (injectError) {
       const msg = injectError instanceof Error ? injectError.message : String(injectError);
@@ -709,9 +693,38 @@ renderer time in pages the agent may never touch. */
     }
   }
 
+  /** Chrome holds scripts for a sleeping or busy page and runs them in order
+once it responds, even if this worker has stopped by then. The frames are handed
+over with the rollback, so an entry that appears later belongs to newer patches. */
+  function queuePatchRollback(tabId: number): void {
+    const frames = patchFrames.get(tabId) ?? new Set<number>();
+    patchFrames.delete(tabId);
+    const run = (target: chrome.scripting.InjectionTarget) =>
+      chromeObj.scripting.executeScript({ target, func: rollbackFramePatches });
+    void run({ tabId, allFrames: true })
+      .catch((error: unknown) => {
+        // Another extension's frame makes Chrome refuse the whole call. Any
+        // other failure may arrive late, when the page holds newer patches.
+        if (!isForeignFrameError(error) || patchFrames.has(tabId)) throw error;
+        return run({ tabId, frameIds: [...new Set([0, ...frames])] });
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        // The page went away and took its patches along.
+        if (isRestrictedScriptingError(message) || /No tab with id/iu.test(message)) return;
+        reportAsyncError(
+          new Error(`Could not roll back patches in tab ${tabId}`, { cause: error })
+        );
+        // Keep the frames known for the next cleanup.
+        if (frames.size)
+          patchFrames.set(tabId, new Set([...frames, ...(patchFrames.get(tabId) ?? [])]));
+      });
+  }
+
   return {
     sendTabMessage,
     sendFrameMessage,
+    queuePatchRollback,
     listFrames,
     listPatchFrames,
     knownPatchFrames,
@@ -787,6 +800,24 @@ export function frameHasPatches(): boolean {
     | { getPatchRegistry?: () => Map<unknown, unknown> }
     | undefined;
   return Boolean(registry?.getPatchRegistry?.().size);
+}
+
+/** Injected to restore a page that could not answer rollback messages. Newest
+first, because overlapping patches restore values captured from each other. */
+export function rollbackFramePatches(): void {
+  const patches = Reflect.get(globalThis, '__BBX_CONTENT_PATCH__') as
+    | {
+        listPatches: () => Array<{ patchId: string }>;
+        rollbackPatch: (patchId: string) => unknown;
+      }
+    | undefined;
+  for (const { patchId } of patches?.listPatches().reverse() ?? []) {
+    try {
+      patches?.rollbackPatch(patchId);
+    } catch {
+      // One patch that cannot be restored must not keep the others.
+    }
+  }
 }
 
 /** Install the isolated-world half of one randomized navigation signal channel.

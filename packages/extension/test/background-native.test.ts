@@ -918,9 +918,9 @@ test('background native enable flow primes console capture and swallows recovera
 
   portPair.left.dispatchMessage({ type: 'scope.set_enabled', enabled: true });
   await flushAsyncWork();
-  await waitForCondition(() => executeScriptCalls.length === 3);
-
   const state = getNativeModule(loaded).getStateForTest();
+  await waitForCondition(() => state.enabledWindow !== null);
+
   assert.equal(state.enabledWindow?.windowId, 8);
   assert.equal(
     portPair.left.postedMessages.some(
@@ -933,9 +933,8 @@ test('background native enable flow primes console capture and swallows recovera
     false
   );
   assert.deepEqual(executeScriptCalls, [
-    { tabId: 31, args: [executeScriptCalls[0].args?.[0]] },
-    { tabId: 32, args: [executeScriptCalls[0].args?.[0]] },
-    { tabId: 31, args: [true, executeScriptCalls[0].args?.[0]] },
+    { tabId: 31, args: [executeScriptCalls[0].args?.[0], true, [state.enabledWindow.enabledAt]] },
+    { tabId: 32, args: [executeScriptCalls[0].args?.[0], true, [state.enabledWindow.enabledAt]] },
   ]);
   assert.deepEqual(findMessage(nativeMessages, 'host.access_update'), {
     type: 'host.access_update',
@@ -1650,16 +1649,17 @@ test('background native page.get_network falls back to an empty buffer when the 
     truncated: false,
     truncation: { reason: null, limit: 50, omitted: 0 },
   });
+  const owner = getNativeModule(loaded).getStateForTest().enabledWindow?.enabledAt;
   assert.deepEqual(executeScriptCalls, [
     {
       target: { tabId: 75 },
       world: 'MAIN',
-      args: [executeScriptCalls[0].args?.[0], executeScriptCalls[0].args?.[1]],
+      args: [executeScriptCalls[0].args?.[0], executeScriptCalls[0].args?.[1], owner],
     },
     {
       target: { tabId: 75 },
       world: 'MAIN',
-      args: [false, executeScriptCalls[0].args?.[0], false],
+      args: [false, executeScriptCalls[0].args?.[0], false, null, owner],
     },
   ]);
 });
@@ -1828,15 +1828,12 @@ test('background native enable flow injects content scripts after ping timeouts 
   try {
     portPair.left.dispatchMessage({ type: 'scope.set_enabled', enabled: true });
     await flushAsyncWork();
-    await waitForCondition(() => timers.scheduled.length === 1);
-
-    assert.equal(timers.scheduled.length, 1);
     // The timer covers the time left until a deadline, so a clock tick between
     // computing the deadline and arming the timer shortens it slightly.
-    const pingDelay = timers.scheduled[0]?.delay ?? Number.NaN;
-    assert.ok(pingDelay > 4900 && pingDelay <= 5000, `unexpected ping timeout ${pingDelay}`);
+    const pingTimers = () => timers.scheduled.filter(({ delay }) => delay > 4900 && delay <= 5000);
+    await waitForCondition(() => pingTimers().length === 1);
 
-    timers.scheduled[0].callback();
+    pingTimers()[0].callback();
     await flushAsyncWork();
 
     assert.deepEqual(sendMessageCalls, [

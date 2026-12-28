@@ -141,69 +141,50 @@ export async function getAccessStatus({
   clearEnabledWindowIfGone: () => Promise<boolean>;
   isRestrictedAutomationUrl: (url: string) => boolean;
 }): Promise<AccessStatus> {
-  if (!state.enabledWindow) {
-    return {
-      enabled: false,
-      windowId: null,
-      routeTabId: null,
-      routeReady: false,
-      routeUrl: '',
-      reason: 'access_disabled',
-    };
-  }
-
-  try {
-    await chrome.windows.get(state.enabledWindow.windowId);
-  } catch {
-    const cleared = await clearEnabledWindowIfGone();
-    if (cleared) {
-      return {
-        enabled: false,
-        windowId: null,
-        routeTabId: null,
-        routeReady: false,
-        routeUrl: '',
-        reason: 'enabled_window_missing',
-      };
-    }
-  }
-
-  const tabs = await chrome.tabs.query({
-    ...(state.enabledWindow.tabId === undefined ? { active: true } : {}),
-    windowId: state.enabledWindow.windowId,
+  const off = (reason: 'access_disabled' | 'enabled_window_missing') => ({
+    enabled: false,
+    windowId: null,
+    routeTabId: null,
+    routeReady: false,
+    routeUrl: '',
+    reason,
   });
-  const tab =
-    state.enabledWindow.tabId === undefined
-      ? tabs[0]
-      : tabs.find((tab) => tab.id === state.enabledWindow?.tabId);
-  if (!tab?.id || typeof tab.url !== 'string') {
-    return {
-      enabled: true,
-      windowId: state.enabledWindow.windowId,
-      routeTabId: null,
-      routeReady: false,
-      routeUrl: '',
-      reason: 'no_routable_active_tab',
-    };
-  }
-
-  if (isRestrictedAutomationUrl(tab.url)) {
-    return {
-      enabled: true,
-      windowId: state.enabledWindow.windowId,
-      routeTabId: tab.id,
-      routeReady: false,
-      routeUrl: tab.url,
-      reason: 'restricted_page',
-    };
-  }
-
-  return {
+  const on = (windowId: number) => ({
     enabled: true,
-    windowId: state.enabledWindow.windowId,
-    routeTabId: tab.id,
-    routeReady: true,
-    routeUrl: tab.url,
-    reason: 'enabled',
-  };
+    windowId,
+    routeTabId: null,
+    routeReady: false,
+    routeUrl: '',
+    reason: 'no_routable_active_tab' as const,
+  });
+  // Access may end or change during a lookup. Start over then, so that an answer
+  // never describes a tab that access has moved on from.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const access = state.enabledWindow;
+    if (!access) return off('access_disabled');
+    try {
+      await chrome.windows.get(access.windowId);
+    } catch {
+      if (await clearEnabledWindowIfGone()) return off('enabled_window_missing');
+    }
+    if (!sameWindowGrant(access, state.enabledWindow)) continue;
+    const tabs = await chrome.tabs.query({
+      ...(access.tabId === undefined ? { active: true } : {}),
+      windowId: access.windowId,
+    });
+    if (!sameWindowGrant(access, state.enabledWindow)) continue;
+
+    const tab = access.tabId === undefined ? tabs[0] : tabs.find((tab) => tab.id === access.tabId);
+    if (!tab?.id || typeof tab.url !== 'string') return on(access.windowId);
+    const restricted = isRestrictedAutomationUrl(tab.url);
+    return {
+      enabled: true,
+      windowId: access.windowId,
+      routeTabId: tab.id,
+      routeReady: !restricted,
+      routeUrl: tab.url,
+      reason: restricted ? 'restricted_page' : 'enabled',
+    };
+  }
+  return state.enabledWindow ? on(state.enabledWindow.windowId) : off('access_disabled');
 }

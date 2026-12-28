@@ -171,7 +171,6 @@ test('maps the uncaught exception at the throw separately from the Error constru
   };
   const { entries } = await readConsoleBuffer(7, false, {
     scripting: { executeScript: async () => [{ result: { entries: [raw], dropped: 0 } }] },
-    tabs: { query: async () => [] },
   });
   const network = createNetwork(await externalRoutes());
   const { resolver } = createResolver(network, loaded(url));

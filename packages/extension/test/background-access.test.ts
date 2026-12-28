@@ -298,3 +298,65 @@ test('getAccessStatus reports enabled when the active tab is routable', async ()
     reason: 'enabled',
   });
 });
+
+test('getAccessStatus reports access that ended during the window lookup', async () => {
+  for (const found of [true, false]) {
+    const state: Parameters<typeof getAccessStatus>[0]['state'] = {
+      enabledWindow: { windowId: 7, title: 'Workspace', enabledAt: 1 },
+    };
+    const status = await getAccessStatus({
+      chrome: {
+        windows: {
+          async get() {
+            state.enabledWindow = null;
+            if (!found) throw new Error('No window with id: 7.');
+          },
+        },
+        tabs: { query: async () => [] },
+      } as unknown as AccessChrome,
+      state,
+      clearEnabledWindowIfGone: async () => false,
+      isRestrictedAutomationUrl: () => false,
+    });
+    assert.equal(status.enabled, false);
+    assert.equal(status.reason, 'access_disabled');
+  }
+});
+
+test('getAccessStatus never describes a tab that access moved on from', async () => {
+  const grant = (tabId: number | undefined, enabledAt: number) => ({
+    windowId: 7,
+    title: 'Workspace',
+    enabledAt,
+    ...(tabId === undefined ? {} : { tabId }),
+  });
+  for (const { from, to, expected } of [
+    { from: grant(41, 1), to: grant(42, 2), expected: { enabled: true, routeTabId: 42 } },
+    { from: grant(undefined, 1), to: grant(42, 2), expected: { enabled: true, routeTabId: 42 } },
+    { from: grant(41, 1), to: null, expected: { enabled: false, routeTabId: null } },
+    // Access that keeps changing has no tab worth naming.
+    { from: grant(41, 1), to: 'again', expected: { enabled: true, routeTabId: null } },
+  ] as const) {
+    const state: Parameters<typeof getAccessStatus>[0]['state'] = { enabledWindow: from };
+    let queries = 0;
+    const status = await getAccessStatus({
+      chrome: {
+        windows: { get: async () => ({}) },
+        tabs: {
+          async query({ active }: { active?: boolean }) {
+            queries += 1;
+            state.enabledWindow = to === 'again' ? grant(41, 1 + queries) : to;
+            return [41, 42]
+              .slice(0, active ? 1 : 2)
+              .map((id) => ({ id, url: `https://example.com/${id}` }));
+          },
+        },
+      } as unknown as AccessChrome,
+      state,
+      clearEnabledWindowIfGone: async () => false,
+      isRestrictedAutomationUrl: () => false,
+    });
+    assert.deepEqual({ enabled: status.enabled, routeTabId: status.routeTabId }, expected);
+    assert(queries <= 3);
+  }
+});

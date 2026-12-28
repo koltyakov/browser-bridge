@@ -22,6 +22,8 @@ export interface RecordingState {
   journalBytes: number;
   journalError: string | null;
   replayOwned: boolean;
+  /** Aborted when access ends before the page answered the recorder. */
+  pageWaits: AbortController;
   id: string;
   owner: string;
   tabId: number;

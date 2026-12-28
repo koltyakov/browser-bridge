@@ -9,7 +9,7 @@ import {
   normalizeRuntimeErrorMessage,
 } from './background-helpers.js';
 import { getMainWorldInstrumentationKey } from './background-main-world-instrumentation.js';
-import { isNumber } from './background-state.js';
+import { withScriptingDeadline } from './background-scripting.js';
 import { parseConsoleLocation, parseV8Stack } from './console-stack.js';
 
 /** Entry as buffered in the page. stack is raw V8 text, parsed and bounded
@@ -42,21 +42,58 @@ export type ChromeWithScripting = {
       set: (value: Record<string, unknown>) => Promise<void>;
     };
   };
-  tabs: { query: (info: { windowId: number }) => Promise<Array<{ id?: unknown }>> };
 };
+
+type Grant = import('./background-access.js').EnabledWindowState;
+
+/** `when-stopped` preserves only a running capture under the same owner. */
+export type ConsoleReset = boolean | 'when-stopped';
+
+export type ConsoleCaptureOptions = {
+  grant?: Grant | null;
+  renewing?: Grant | null;
+  resetBuffer?: ConsoleReset;
+  /** Checked right before Chrome gets the script. Capture that starts after
+   * access was turned off would outlive its cleanup. */
+  mayStart?: () => boolean;
+};
+
+/** Tabs whose page may be capturing: it was sent capture and not told to stop
+ * since. Listing a window misses a tab whose move Chrome has yet to report. */
+const capturingTabs = new Set<number>();
+
+export function getCapturingTabs(): number[] {
+  return [...capturingTabs];
+}
+
+/** For tabs that are gone or show a page that cannot be scripted. */
+export function forgetCapturingTab(tabId: number): void {
+  capturingTabs.delete(tabId);
+}
 
 /** Inject the console interceptor into the page's main world if not already
 present. The interceptor patches console methods and captures unhandled
-errors into a bounded in-page buffer. */
+errors into a bounded in-page buffer. `resetBuffer` drops what was buffered
+before, in the same script, so output that follows is never lost. */
 export async function ensureConsoleInterceptor(
   tabId: number,
-  chromeObj: ChromeWithScripting
+  chromeObj: ChromeWithScripting,
+  { resetBuffer = false, mayStart = () => true, grant, renewing }: ConsoleCaptureOptions = {}
 ): Promise<void> {
   const instrumentationKey = await getMainWorldInstrumentationKey(chromeObj);
-  await chromeObj.scripting.executeScript({
+  if (grant === null || !mayStart()) return;
+  capturingTabs.add(tabId);
+  // A renewal leaves the old grant active until validation succeeds. Either
+  // outcome must keep output collected during that uninterrupted access.
+  const owners = grant && (renewing ? [grant.enabledAt, renewing.enabledAt] : [grant.enabledAt]);
+  const injection = chromeObj.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
-    func: (recordKey: string = '__bbx_instrumentation_test') => {
+    func: (
+      recordKey: string = '__bbx_instrumentation_test',
+      reset: ConsoleReset = false,
+      current?: number[]
+    ) => {
       const page = globalThis as Record<string, unknown>;
       const root =
         page[recordKey] && typeof page[recordKey] === 'object'
@@ -108,6 +145,29 @@ export async function ensureConsoleInterceptor(
           // A page that tampered with the hook keeps its own state.
         }
       }
+      const existing = root.console;
+      const running =
+        Boolean(existing) &&
+        typeof existing === 'object' &&
+        (existing as ConsoleInstrumentationRecord).enabled;
+      // Chrome may have refused an earlier stop, so running capture alone does
+      // not prove that what the page holds belongs to this grant.
+      const previous = Array.isArray(root.owners) ? (root.owners as unknown[]) : [];
+      const foreign = Boolean(current) && !current?.some((id) => previous.includes(id));
+      if (current && (foreign || current.length === 2)) root.owners = current;
+      const network = root.network as
+        | import('./background-network.js').NetworkInstrumentationRecord
+        | undefined;
+      if (foreign && Array.isArray(network?.buffer)) {
+        network.buffer.length = 0;
+        network.dropped = 0;
+        network.generation += 1;
+      }
+      const startEmpty = (running && foreign) || (reset === 'when-stopped' ? !running : reset);
+      if (startEmpty) {
+        earlyEntries.length = 0;
+        earlyDropped = 0;
+      }
       const adoptEarly = (record: ConsoleInstrumentationRecord): void => {
         if (!earlyEntries.length && !earlyDropped) return;
         record.buffer.unshift(...earlyEntries);
@@ -116,10 +176,9 @@ export async function ensureConsoleInterceptor(
         record.dropped += earlyDropped + excess;
         globalThis.__bb_console_dropped = record.dropped;
       };
-      const existing = root.console;
       if (existing && typeof existing === 'object') {
         const record = existing as ConsoleInstrumentationRecord;
-        if (!record.enabled) {
+        if (!record.enabled || startEmpty) {
           record.buffer.length = 0;
           record.dropped = 0;
         }
@@ -285,8 +344,13 @@ huge state tree stays cheap for the page. Errors keep their message
       record.enabled = true;
       adoptEarly(record);
     },
-    args: [instrumentationKey],
+    args: owners
+      ? [instrumentationKey, resetBuffer, owners]
+      : resetBuffer
+        ? [instrumentationKey, resetBuffer]
+        : [instrumentationKey],
   });
+  await withScriptingDeadline(injection, 'console capture setup');
 }
 
 /** Stop console collection, clear buffered data, and restore BBX-owned hooks.
@@ -296,6 +360,23 @@ export async function disableConsoleInterceptor(
   chromeObj: ChromeWithScripting
 ): Promise<void> {
   const instrumentationKey = await getMainWorldInstrumentationKey(chromeObj);
+  capturingTabs.delete(tabId);
+  const injection = sendConsoleStop(tabId, chromeObj, instrumentationKey);
+  injection.catch((error: unknown) => {
+    // Losing permission to script a page does not remove its existing hooks.
+    const message = getErrorMessage(error);
+    if (!/^(?:Error: )?No tab with id[: ]/iu.test(message) && !isUnavailableDocumentError(message))
+      capturingTabs.add(tabId);
+  });
+  await withScriptingDeadline(injection, 'console capture cleanup');
+}
+
+/** A synchronous throw and a rejected script both reach the same handler. */
+async function sendConsoleStop(
+  tabId: number,
+  chromeObj: ChromeWithScripting,
+  instrumentationKey: string
+): Promise<void> {
   await chromeObj.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
@@ -336,23 +417,29 @@ export async function disableConsoleInterceptor(
 export async function readConsoleBuffer(
   tabId: number,
   clear: boolean,
-  chromeObj: ChromeWithScripting
+  chromeObj: ChromeWithScripting,
+  grant?: Grant | null
 ): Promise<{
   entries: ConsoleEntry[];
   dropped: number;
   provenance: 'page_main_world';
   integrity: 'untrusted';
 }> {
+  if (grant === null)
+    return { entries: [], dropped: 0, provenance: 'page_main_world', integrity: 'untrusted' };
   const instrumentationKey = await getMainWorldInstrumentationKey(chromeObj);
-  const results = await chromeObj.scripting.executeScript({
+  const injection = chromeObj.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
-    func: (shouldClear: boolean, recordKey: string) => {
-      const root = (globalThis as Record<string, unknown>)[recordKey];
-      const record =
-        root && typeof root === 'object'
-          ? (root as { console?: ConsoleInstrumentationRecord }).console
-          : null;
+    func: (shouldClear: boolean, recordKey: string, current?: number) => {
+      const root = (globalThis as Record<string, unknown>)[recordKey] as
+        | { owners?: unknown; console?: ConsoleInstrumentationRecord }
+        | undefined;
+      const record = root && typeof root === 'object' ? root.console : null;
+      // Installation is best effort. If it was refused, never fall back to
+      // another grant's buffer or clear its output.
+      if (current !== undefined && !(Array.isArray(root?.owners) && root.owners.includes(current)))
+        return { entries: [], dropped: 0 };
       const buf = Array.isArray(record?.buffer)
         ? record.buffer
         : Array.isArray(globalThis.__bb_console_buffer)
@@ -378,8 +465,9 @@ export async function readConsoleBuffer(
       }
       return { entries: copy, dropped: boundedDropped };
     },
-    args: [clear, instrumentationKey],
+    args: grant ? [clear, instrumentationKey, grant.enabledAt] : [clear, instrumentationKey],
   });
+  const results = await withScriptingDeadline(injection, 'the console read');
   const result = (results?.[0] as { result?: { entries?: unknown; dropped?: unknown } } | undefined)
     ?.result || { entries: [], dropped: 0 };
   return {
@@ -527,32 +615,22 @@ be scripted; those failures should not block enablement or navigation. */
 export async function primeTabConsoleCapture(
   tabId: number,
   chromeObj: ChromeWithScripting,
-  resetBuffer: boolean = false
+  resetBuffer: ConsoleReset = false,
+  mayStart?: (tabId: number) => boolean,
+  grant?: Grant | null,
+  renewing?: Grant | null
 ): Promise<void> {
   try {
-    await ensureConsoleInterceptor(tabId, chromeObj);
-    if (resetBuffer) {
-      await readConsoleBuffer(tabId, true, chromeObj);
-    }
+    await ensureConsoleInterceptor(tabId, chromeObj, {
+      grant,
+      renewing,
+      resetBuffer,
+      mayStart: mayStart && (() => mayStart(tabId)),
+    });
   } catch (error) {
     if (isRecoverableInstrumentationError(error)) {
       return;
     }
     throw error;
   }
-}
-
-/** Prime console capture for every tab in one window. */
-export async function primeWindowConsoleCapture(
-  windowId: number,
-  chromeObj: ChromeWithScripting,
-  resetBuffer: boolean = false
-): Promise<void> {
-  const tabs = await chromeObj.tabs.query({ windowId });
-  const tabIds = tabs
-    .map((tab) => (isNumber(tab.id) ? tab.id : null))
-    .filter((tabId) => tabId !== null);
-  await Promise.allSettled(
-    tabIds.map((tabId) => primeTabConsoleCapture(tabId, chromeObj, resetBuffer))
-  );
 }

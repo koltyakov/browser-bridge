@@ -1306,6 +1306,7 @@ test('background dispatch treats console levels as minimum severity', async () =
     assert.fail(response.error.message);
   }
   assert.equal(response.meta?.method, 'page.get_console');
+  const owner = (loaded.module.getStateForTest() as AccessRequestState).enabledWindow?.enabledAt;
   assert.deepEqual(response.result, {
     entries: [
       { level: 'error', args: ['boom'], ts: 2 },
@@ -1328,12 +1329,12 @@ test('background dispatch treats console levels as minimum severity', async () =
       {
         target: { tabId: 71 },
         world: 'MAIN',
-        args: [executeScriptCalls[0].args?.[0]],
+        args: [executeScriptCalls[0].args?.[0], false, [owner]],
       },
       {
         target: { tabId: 71 },
         world: 'MAIN',
-        args: [true, executeScriptCalls[0].args?.[0]],
+        args: [true, executeScriptCalls[0].args?.[0], owner],
       },
     ]
   );
@@ -1392,6 +1393,7 @@ test('background dispatch surfaces console buffer read failures', async () => {
   assert.equal(response.ok, false);
   assert.equal(response.error.code, ERROR_CODES.INTERNAL_ERROR);
   assert.equal(response.error.message, 'console buffer read failed');
+  const owner = (loaded.module.getStateForTest() as AccessRequestState).enabledWindow?.enabledAt;
   assert.equal(response.meta?.method, 'page.get_console');
   assert.deepEqual(
     executeScriptCalls.map((call) => ({
@@ -1403,12 +1405,12 @@ test('background dispatch surfaces console buffer read failures', async () => {
       {
         target: { tabId: 72 },
         world: 'MAIN',
-        args: [executeScriptCalls[0].args?.[0]],
+        args: [executeScriptCalls[0].args?.[0], false, [owner]],
       },
       {
         target: { tabId: 72 },
         world: 'MAIN',
-        args: [false, executeScriptCalls[0].args?.[0]],
+        args: [false, executeScriptCalls[0].args?.[0], owner],
       },
     ]
   );
@@ -1538,6 +1540,7 @@ test('background dispatch returns filtered network buffer entries', async () => 
     truncated: true,
     truncation: { reason: 'limit', limit: 1, omitted: 1 },
   });
+  const owner = (loaded.module.getStateForTest() as AccessRequestState).enabledWindow?.enabledAt;
   assert.deepEqual(
     executeScriptCalls.map((call) => ({
       target: call.target,
@@ -1548,12 +1551,12 @@ test('background dispatch returns filtered network buffer entries', async () => 
       {
         target: { tabId: 73 },
         world: 'MAIN',
-        args: [executeScriptCalls[0].args?.[0], executeScriptCalls[0].args?.[1]],
+        args: [executeScriptCalls[0].args?.[0], executeScriptCalls[0].args?.[1], owner],
       },
       {
         target: { tabId: 73 },
         world: 'MAIN',
-        args: [true, executeScriptCalls[0].args?.[0], false],
+        args: [true, executeScriptCalls[0].args?.[0], false, null, owner],
       },
     ]
   );
@@ -1613,6 +1616,7 @@ test('background dispatch surfaces network buffer read failures', async () => {
   assert.equal(response.error.code, ERROR_CODES.INTERNAL_ERROR);
   assert.equal(response.error.message, 'network buffer read failed');
   assert.equal(response.meta?.method, 'page.get_network');
+  const owner = (loaded.module.getStateForTest() as AccessRequestState).enabledWindow?.enabledAt;
   assert.deepEqual(
     executeScriptCalls.map((call) => ({
       target: call.target,
@@ -1623,12 +1627,12 @@ test('background dispatch surfaces network buffer read failures', async () => {
       {
         target: { tabId: 74 },
         world: 'MAIN',
-        args: [executeScriptCalls[0].args?.[0], executeScriptCalls[0].args?.[1]],
+        args: [executeScriptCalls[0].args?.[0], executeScriptCalls[0].args?.[1], owner],
       },
       {
         target: { tabId: 74 },
         world: 'MAIN',
-        args: [false, executeScriptCalls[0].args?.[0], false],
+        args: [false, executeScriptCalls[0].args?.[0], false, null, owner],
       },
     ]
   );

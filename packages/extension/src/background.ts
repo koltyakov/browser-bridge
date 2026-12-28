@@ -126,9 +126,10 @@ import { createWindowActionsController } from './background-window-actions.js';
 import {
   readConsoleBuffer,
   disableConsoleInterceptor,
+  forgetCapturingTab,
+  getCapturingTabs,
   isRecoverableInstrumentationError,
   primeTabConsoleCapture,
-  primeWindowConsoleCapture,
 } from './background-console.js';
 import { createSourceResolver, readTabLoadedScripts } from './background-source-maps.js';
 import { handleScreenshot } from './background-screenshots.js';
@@ -166,6 +167,7 @@ import { createJournalTransport } from './recording-journal.js';
 import { pageRecorder } from './page-recorder.js';
 import { createFileStaging } from './background-files.js';
 import { cancelPageResources } from './background-resource.js';
+import { settlesWithin } from './background-scripting.js';
 import { createFileRequestHandler } from './background-file-requests.js';
 import { createRecordingRequestHandler } from './background-recording-requests.js';
 import { requestLifetimes } from './background-request-lifetime.js';
@@ -480,6 +482,7 @@ const {
   getCleanupFrames,
   listPatchFrames,
   knownPatchFrames,
+  queuePatchRollback,
   clearCleanupFrames,
   invalidateFrames,
   installNavigationSignals,
@@ -506,15 +509,25 @@ const tabCleanupController = createTabCleanupController(chrome, {
   listFrames: getCleanupFrames,
   knownFrames: knownPatchFrames,
   clearFrames: clearCleanupFrames,
+  queuePatchRollback,
   sendFrameMessage,
   disableConsoleInterceptor,
   disableNetworkInterceptor,
   beginDebuggerCleanup: (tabId) => tabDebugger.beginCleanup(tabId),
-  commitDebuggerCleanup: (tabId) => tabDebugger.commitCleanup(tabId),
+  commitDebuggerCleanup: async (tabId) => {
+    if (!(await tabDebugger.commitCleanup(tabId))) return;
+    // Chrome reports no detach for a session the extension closes itself.
+    emulation.detached(tabId);
+    fetchInterceptor.handleDetach(tabId);
+    await cdpNetworkCapture.handleDetach(tabId);
+  },
   clearFetchInterception: (tabId) => fetchInterceptor.clearAllRules(tabId),
   discardFetchInterception: (tabId) => fetchInterceptor.handleDetach(tabId),
   stopCdpNetworkCapture: (tabId) => cdpNetworkCapture.stop(tabId),
   discardCdpNetworkCapture: (tabId) => cdpNetworkCapture.handleDetach(tabId),
+  getCapturingTabs,
+  forgetCapturingTab,
+  hasLostAccess: (tabId) => hasLostAccess(tabId),
   cancelNavigationWaitsForWindow: (windowId) => navigationWaits.cancelWindow(windowId),
   resources: [
     {
@@ -523,10 +536,14 @@ const tabCleanupController = createTabCleanupController(chrome, {
     },
     { name: 'DOM baselines', clear: (tabId) => domBaselines.clearTab(tabId) },
     { name: 'outline snapshots', clear: (tabId) => outlineSnapshots.clearTab(tabId) },
+    { name: 'recordings', clear: (tabId, detached) => recordings.clear(tabId, detached) },
     { name: 'WebMCP', clear: (tabId) => webmcp.clearTab(tabId) },
     {
       name: 'emulation',
-      clear: (tabId) => emulation.reset(tabId),
+      clear: async (tabId, detached) => {
+        await detached;
+        await emulation.reset(tabId);
+      },
       removed: (tabId) => emulation.detached(tabId),
     },
     { name: 'downloads', clear: (tabId) => downloads.clear(tabId) },
@@ -535,12 +552,11 @@ const tabCleanupController = createTabCleanupController(chrome, {
       name: 'resource fetches',
       clear: async (tabId) => {
         if (resourceFetches.has(tabId))
-          await chrome.scripting
-            .executeScript({ target: { tabId }, func: cancelPageResources })
-            .catch(() => {});
+          await settlesWithin(
+            chrome.scripting.executeScript({ target: { tabId }, func: cancelPageResources })
+          );
       },
     },
-    { name: 'recordings', clear: (tabId) => recordings.clear(tabId) },
   ],
   isRecoverableInstrumentationError,
   isRestrictedAutomationUrl,
@@ -590,17 +606,18 @@ const clearWindowBridgeState = async (
 };
 const rollbackAllPatchesForTab = tabCleanupController.rollbackAllPatchesForTab;
 
+async function hasLostAccess(tabId: number): Promise<boolean> {
+  try {
+    return getTabGrant(tabId, (await chrome.tabs.get(tabId)).windowId) === null;
+  } catch {
+    return true;
+  }
+}
+
 const tabMoveCleanup = createTabMoveCleanupController({
-  getEnabledWindowId: () => state.enabledWindow?.windowId ?? null,
-  isTabOutsideEnabledWindow: async (tabId) => {
-    const enabledWindowId = state.enabledWindow?.windowId ?? null;
-    if (enabledWindowId === null) return true;
-    try {
-      return (await chrome.tabs.get(tabId)).windowId !== enabledWindowId;
-    } catch {
-      return true;
-    }
-  },
+  getTabGrant: (tabId, windowId) => getTabGrant(tabId, windowId),
+  mayHoldCapture: (windowId) => mayHoldCapture(windowId),
+  hasLostAccess,
   cancelNavigationWaitsForMove: (tabId) =>
     navigationWaits.cancelTab(
       tabId,
@@ -617,10 +634,10 @@ const tabMoveCleanup = createTabMoveCleanupController({
       disableNetworkInterceptor(tabId, chrome),
     ]);
   },
-  resumeTabInstrumentation: async (tabId) => {
-    await primeTabConsoleCapture(tabId, chrome, true);
-  },
+  startTabInstrumentation: (tabId, mayStart, grant) =>
+    primeTabConsoleCapture(tabId, chrome, 'when-stopped', mayStart, grant),
   clearTabBridgeState,
+  endTabAccess: tabCleanupController.endTabAccess,
   clearRemovedTabState: tabCleanupController.clearRemovedTabState,
 });
 
@@ -635,15 +652,19 @@ const {
   setCurrentWindowEnabled,
   setWindowEnabled,
   disableWindowAccess,
+  getTabGrant,
+  mayHoldCapture,
+  handleTabDetached,
+  handleTabAttached,
   handleTabUpdated,
   handleTabRemoved,
 } = createWindowSessionController(state, chrome, {
   sendAccessUpdate,
   injectContentScriptsForWindow,
-  primeWindowConsoleCapture,
   primeTabConsoleCapture,
   ensureContentScript,
   clearWindowBridgeState,
+  clearStrayTabs: tabCleanupController.clearStrayTabs,
   cancelNavigationWaitsForWindow: (windowId) => navigationWaits.cancelWindow(windowId),
   appendActionLogEntry: (entry) => appendActionLogEntry(entry),
   refreshActionIndicators,
@@ -669,11 +690,13 @@ const {
   handleCdpRequest,
 } = createPageRequestController(state, chrome, {
   clearEnabledWindowIfGone,
-  primeTabConsoleCapture: (tabId) => primeTabConsoleCapture(tabId, chrome),
-  readConsoleBuffer: (tabId, clear) => readConsoleBuffer(tabId, clear, chrome),
+  primeTabConsoleCapture: (tabId) =>
+    primeTabConsoleCapture(tabId, chrome, false, undefined, state.enabledWindow),
+  readConsoleBuffer: (tabId, clear) => readConsoleBuffer(tabId, clear, chrome, state.enabledWindow),
   resolveConsoleSources: (tabId, entries) => sourceResolver.resolve(tabId, entries),
-  ensureNetworkInterceptor: (tabId) => ensureNetworkInterceptor(tabId, chrome),
-  readNetworkBuffer: (tabId, clear) => readNetworkBuffer(tabId, clear, chrome),
+  ensureNetworkInterceptor: (tabId) => ensureNetworkInterceptor(tabId, chrome, state.enabledWindow),
+  readNetworkBuffer: (tabId, clear) =>
+    readNetworkBuffer(tabId, clear, chrome, false, null, state.enabledWindow),
   startCdpNetworkCapture: (tabId, bodies) => {
     // Buffering bodies is pointless unless they may be read; deny up front.
     if (bodies) assertSensitiveDataReadsAllowed(state, 'response_body');
@@ -1207,6 +1230,10 @@ const accessStateInitialization = accessSettingsInitialization
   .then(() => {
     accessStateReady = true;
   });
+function afterAccessRestore(run: () => void): void {
+  if (accessStateReady) run();
+  else void accessStateInitialization.then(run).catch(reportAsyncError);
+}
 void initializeState().catch(reportAsyncError);
 connectNative();
 if (DEVELOPMENT_AUTO_RELOAD) {
@@ -1256,9 +1283,11 @@ chrome.tabs.onCreated.addListener((tab) => {
     .then(async () => {
       if (tab.id === undefined || !isGrantedTab(state, tab.id, tab.windowId)) return;
       await agentGroups.sync();
+      const current = await chrome.tabs.get(tab.id).catch(() => null);
+      if (!current || !isGrantedTab(state, tab.id, current.windowId)) return;
       await Promise.allSettled([
         ensureContentScript(tab.id),
-        primeTabConsoleCapture(tab.id, chrome),
+        primeTabConsoleCapture(tab.id, chrome, false, undefined, state.enabledWindow),
       ]);
       await updateActionIndicatorForTab(tab.id);
       await syncGlobalBadgeToActiveTab();
@@ -1286,7 +1315,11 @@ chrome.tabs.onDetached?.addListener((tabId, detachInfo) => {
   invalidateVisualBaselines(activeNativePort(), tabId);
   mutationGate.invalidate(tabId);
   void webmcp.clearTab(tabId).catch(reportAsyncError);
-  tabMoveCleanup.handleDetached(tabId, detachInfo);
+  // Chrome may start the worker for this move, before the grant is restored.
+  afterAccessRestore(() => {
+    handleTabDetached(tabId);
+    tabMoveCleanup.handleDetached(tabId, detachInfo);
+  });
 });
 
 chrome.tabs.onMoved?.addListener(() => {
@@ -1307,7 +1340,10 @@ chrome.tabs.onAttached?.addListener((tabId, attachInfo) => {
     .handleTabMoved(tabId, attachInfo.newWindowId)
     .then(() => syncWorkingTabIndicators())
     .catch(reportAsyncError);
-  void tabMoveCleanup.handleAttached(tabId, attachInfo).catch(reportAsyncError);
+  afterAccessRestore(() => {
+    const prepared = handleTabAttached(tabId, attachInfo.newWindowId);
+    void tabMoveCleanup.handleAttached(tabId, attachInfo, prepared).catch(reportAsyncError);
+  });
 });
 
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
@@ -1329,7 +1365,10 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
     .handleRemoved(tabId)
     .catch(reportAsyncError)
     .finally(() => tabDebugger.forgetTab(tabId));
-  void handleTabRemoved(tabId, removeInfo).catch(reportAsyncError);
+  // Like a move, this may be what started the worker.
+  afterAccessRestore(() => {
+    void handleTabRemoved(tabId, removeInfo).catch(reportAsyncError);
+  });
 });
 
 chrome.windows.onRemoved.addListener((windowId) => {
@@ -1822,8 +1861,9 @@ async function dispatchBridgeRequest(request: BridgeRequest): Promise<BridgeResp
       return executeInputPerform(request, {
         captureAccess: () => captureWindowGrant(state),
         resolveRequestTarget,
-        armNetwork: (tabId) => ensureNetworkInterceptor(tabId, chrome),
-        readNetwork: (tabId, after) => readNetworkBuffer(tabId, false, chrome, true, after),
+        armNetwork: (tabId) => ensureNetworkInterceptor(tabId, chrome, state.enabledWindow),
+        readNetwork: (tabId, after) =>
+          readNetworkBuffer(tabId, false, chrome, true, after, state.enabledWindow),
         getTabStatus: async (tabId) => (await chrome.tabs.get(tabId)).status,
         dispatch: async (step) => {
           const endStep = requestLifetimes.beginStep(step.id);

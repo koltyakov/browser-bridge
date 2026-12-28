@@ -5,9 +5,10 @@ import { ERROR_CODES } from '../../../protocol/src/index.js';
 import {
   disableConsoleInterceptor,
   ensureConsoleInterceptor,
+  forgetCapturingTab,
+  getCapturingTabs,
   isRecoverableInstrumentationError,
   primeTabConsoleCapture,
-  primeWindowConsoleCapture,
   readConsoleBuffer,
   syncEarlyConsoleCapture,
 } from '../src/background-console.js';
@@ -66,11 +67,6 @@ function createScriptExecutingChrome(
           return onExecute(config);
         }
         return [{ result: executeInjected(config) }];
-      },
-    },
-    tabs: {
-      async query() {
-        return [];
       },
     },
   };
@@ -408,45 +404,187 @@ test('primeTabConsoleCapture clears on reset and only swallows recoverable failu
   assert.deepEqual(
     executeScriptCalls.map((call) => ({ target: call.target, args: call.args ?? null })),
     [
-      { target: { tabId: 1 }, args: [executeScriptCalls[0].args?.[0]] },
-      { target: { tabId: 1 }, args: [true, executeScriptCalls[0].args?.[0]] },
+      { target: { tabId: 1 }, args: [executeScriptCalls[0].args?.[0], true] },
       { target: { tabId: 2 }, args: [executeScriptCalls[0].args?.[0]] },
       { target: { tabId: 3 }, args: [executeScriptCalls[0].args?.[0]] },
     ]
   );
 });
 
-test('primeWindowConsoleCapture primes numeric tab ids and settles individual failures', async () => {
-  const executeScriptCalls: ExecuteScriptConfig[] = [];
-  const chromeObj: ConsoleChrome = {
-    scripting: {
-      async executeScript(config: ExecuteScriptConfig) {
-        executeScriptCalls.push(config);
-        if (config.target?.tabId === 12 && !config.args) {
-          throw new Error('No tab with id: 12');
-        }
-        return [{ result: { entries: [], dropped: 0 } }];
-      },
-    },
-    tabs: {
-      async query(queryInfo: Record<string, unknown>) {
-        assert.deepEqual(queryInfo, { windowId: 7 });
-        return [{ id: 11 }, { id: 'ignored' }, { title: 'missing id' }, { id: 12 }];
-      },
-    },
-  };
+test('a reset install drops old output only, and a late one is not sent', async (t) => {
+  clearInjectedConsoleState();
+  for (const level of consoleLevels) t.mock.method(console, level, () => {});
+  const page = globalThis as unknown as Record<string, unknown>;
+  const savedAdd = Object.getOwnPropertyDescriptor(page, 'addEventListener');
+  const savedRemove = Object.getOwnPropertyDescriptor(page, 'removeEventListener');
+  page.addEventListener = () => {};
+  page.removeEventListener = () => {};
+  t.after(() => {
+    clearInjectedConsoleState();
+    if (savedAdd) Object.defineProperty(page, 'addEventListener', savedAdd);
+    else Reflect.deleteProperty(page, 'addEventListener');
+    if (savedRemove) Object.defineProperty(page, 'removeEventListener', savedRemove);
+    else Reflect.deleteProperty(page, 'removeEventListener');
+  });
+  let scripts = 0;
+  let afterScript = (): void => {};
+  const chromeObj = createScriptExecutingChrome((config) => {
+    scripts += 1;
+    const result = executeInjected(config);
+    afterScript();
+    return [{ result }];
+  });
+  await ensureConsoleInterceptor(1, chromeObj);
+  console.log('before');
 
-  await primeWindowConsoleCapture(7, chromeObj, true);
-
+  // The page logs again before Chrome reports that the script finished.
+  afterScript = () => console.log('after');
+  scripts = 0;
+  await primeTabConsoleCapture(1, chromeObj, true);
+  assert.equal(scripts, 1);
+  afterScript = () => {};
+  const { entries } = await readConsoleBuffer(1, false, chromeObj);
   assert.deepEqual(
-    executeScriptCalls.map((call) => ({ target: call.target, args: call.args ?? null })),
-    [
-      { target: { tabId: 11 }, args: [executeScriptCalls[0].args?.[0]] },
-      { target: { tabId: 12 }, args: [executeScriptCalls[0].args?.[0]] },
-      { target: { tabId: 11 }, args: [true, executeScriptCalls[0].args?.[0]] },
-      { target: { tabId: 12 }, args: [true, executeScriptCalls[0].args?.[0]] },
-    ]
+    entries.map((entry) => entry.args),
+    [['after']]
   );
+
+  // Running capture belongs to the current access. Stopped capture may not.
+  await primeTabConsoleCapture(1, chromeObj, 'when-stopped');
+  assert.equal((await readConsoleBuffer(1, false, chromeObj)).entries.length, 1);
+  await disableConsoleInterceptor(1, chromeObj);
+  Reflect.set(globalThis, '__bbx_console_early__', {
+    buffer: [{ level: 'log', args: ['logged without access'], ts: 1 }],
+    dropped: 0,
+  });
+  await primeTabConsoleCapture(1, chromeObj, 'when-stopped');
+  assert.deepEqual((await readConsoleBuffer(1, false, chromeObj)).entries, []);
+  Reflect.deleteProperty(globalThis, '__bbx_console_early__');
+
+  scripts = 0;
+  await primeTabConsoleCapture(1, chromeObj, true, () => false);
+  assert.equal(scripts, 0);
+
+  // A switch can finish before Chrome rejects the previous stop. Concurrent
+  // requests after the switch must discard the old buffer exactly once.
+  for (const late of [false, true]) {
+    const grant = { windowId: 9, title: 'New grant', enabledAt: late ? 2 : 1 };
+    console.log('old');
+    let refuse = () => {};
+    const stop = createScriptExecutingChrome(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = () => reject(new Error('Internal error'));
+        })
+    );
+    const stopped = assert.rejects(disableConsoleInterceptor(1, stop), /Internal error/);
+    await new Promise((resolve) => setImmediate(resolve));
+    console.log('outside');
+    if (!late) {
+      refuse();
+      await stopped;
+    }
+    const denied = createScriptExecutingChrome(() => {
+      throw new Error('Cannot script page');
+    });
+    await primeTabConsoleCapture(1, denied, false, undefined, grant);
+    assert.deepEqual((await readConsoleBuffer(1, false, chromeObj, grant)).entries, []);
+    afterScript = () => console.log('new');
+    const prime = () => primeTabConsoleCapture(1, chromeObj, false, undefined, grant);
+    await Promise.all([prime(), prime()]);
+    afterScript = () => {};
+    refuse();
+    await stopped;
+    await prime();
+    const read = await readConsoleBuffer(1, false, chromeObj, grant);
+    assert.deepEqual(
+      read.entries.map((entry) => entry.args),
+      [['new'], ['new']]
+    );
+
+    // Renewal may succeed or be refused. The same uninterrupted recording
+    // is visible under either outcome, then a different grant starts empty.
+    const renewal = { ...grant, enabledAt: grant.enabledAt + 10 };
+    await primeTabConsoleCapture(1, chromeObj, false, undefined, renewal, grant);
+    console.log('during renewal');
+    for (const owner of [grant, renewal]) {
+      await primeTabConsoleCapture(1, chromeObj, false, undefined, owner);
+      const entries = (await readConsoleBuffer(1, false, chromeObj, owner)).entries;
+      assert.deepEqual(
+        entries.map((entry) => entry.args),
+        [['new'], ['new'], ['during renewal']]
+      );
+    }
+  }
+});
+
+test('a tab counts as capturing from the script that starts it to the one that stops it', async () => {
+  for (const tabId of getCapturingTabs()) forgetCapturingTab(tabId);
+  const whenSent: number[][] = [];
+  const chromeObj = createScriptExecutingChrome(() => {
+    whenSent.push(getCapturingTabs());
+    // A sleeping page answers late or never, but has the script.
+    return [{ result: undefined }];
+  });
+  await ensureConsoleInterceptor(1, chromeObj, { mayStart: () => false });
+  assert.deepEqual(getCapturingTabs(), []);
+  await ensureConsoleInterceptor(1, chromeObj);
+  await ensureConsoleInterceptor(2, chromeObj);
+  await disableConsoleInterceptor(1, chromeObj);
+  assert.deepEqual(whenSent, [[1], [1, 2], [2]]);
+  forgetCapturingTab(2);
+  assert.deepEqual(getCapturingTabs(), []);
+
+  // A page that was not told to stop still counts, one that is gone does not.
+  for (const [message, expected] of [
+    ['Internal error', [3]],
+    ['Cannot access contents of url "https://example.com/".', [3]],
+    ['Cannot script this page', [3]],
+    ['CONTENT_SCRIPT_UNAVAILABLE', [3]],
+    ['TAB_MISMATCH', [3]],
+    ['No tab with id: 3', []],
+    ['The tab was closed.', []],
+    ['Frame with ID 0 was removed.', []],
+    ['Frame with ID 0 is showing error page.', []],
+  ] as const) {
+    let refuse = false;
+    const refusing = createScriptExecutingChrome(() => {
+      if (refuse) throw new Error(message);
+      return [{ result: undefined }];
+    });
+    await ensureConsoleInterceptor(3, refusing);
+    refuse = true;
+    await assert.rejects(disableConsoleInterceptor(3, refusing));
+    assert.deepEqual(getCapturingTabs(), expected, message);
+    forgetCapturingTab(3);
+
+    await ensureConsoleInterceptor(3, chromeObj);
+    const synchronous = {
+      scripting: {
+        executeScript: () => {
+          throw new Error(message);
+        },
+      },
+    };
+    await assert.rejects(disableConsoleInterceptor(3, synchronous), { message });
+    assert.deepEqual(getCapturingTabs(), expected, message);
+    forgetCapturingTab(3);
+  }
+});
+
+test('console scripts report a timeout when the page never answers', async (t) => {
+  const chromeObj = createScriptExecutingChrome(() => new Promise(() => {}));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const run of [
+    () => ensureConsoleInterceptor(1, chromeObj),
+    () => disableConsoleInterceptor(1, chromeObj),
+    () => readConsoleBuffer(1, false, chromeObj),
+  ]) {
+    const outcome = assert.rejects(run(), { code: ERROR_CODES.TIMEOUT });
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(10_000);
+    await outcome;
+  }
 });
 
 test('the document_start hook keeps load-time output for the interceptor to adopt', async (t) => {

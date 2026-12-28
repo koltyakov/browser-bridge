@@ -8,6 +8,12 @@
 - **Help** compares the extension and daemon versions. If the major versions
   differ, it tells you which component to update.
 - You can read older calls without losing your place as new activity arrives.
+- Unresponsive tabs, such as ones Edge has put to sleep, no longer keep window
+  access from turning on or off.
+- You can turn off access or switch windows during a network recording without a
+  cleanup error, and emulation works again afterwards.
+- Console and network capture stop when you move a tab to a window without
+  access, even if the tab is unresponsive or access is changing at that moment.
 
 ## [2.8.x] - 2026-12
 

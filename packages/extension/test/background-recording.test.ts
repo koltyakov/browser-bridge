@@ -367,3 +367,106 @@ test('turning body reads off stops queued and in-flight bodies without ending th
     assert.equal(entry?.bodyError, 'body_reads_disabled');
   }
 });
+
+test('revocation does not wait for a page that never answers its recorder', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  for (const asleepAt of ['start', 'drain', 'stop'] as const) {
+    const sent: string[] = [];
+    let networkStops = 0;
+    let asleep = false;
+    const recorder = setup({
+      childTabs: async () => [{ id: 1 }, { id: 2, openerTabId: 1 }],
+      assertTab: async () => {},
+      stopNetwork: async () => {
+        networkStops++;
+      },
+      page: (tab, action) => {
+        sent.push(`${action} ${tab}`);
+        if (action === asleepAt) asleep = true;
+        return asleep
+          ? new Promise(() => {})
+          : Promise.resolve({ epoch: 'document', active: true, events: [], dropped: 0 });
+      },
+    });
+    const starting = recorder.start(
+      1,
+      'owner',
+      { ...options, activity: true, bodies: false, followTabs: true },
+      async () => {}
+    );
+    const outcome =
+      asleepAt === 'start' ? assert.rejects(starting) : starting.then(() => undefined);
+    await settle();
+    t.mock.timers.tick(500);
+    await settle();
+    let cleared = false;
+    const clearing = recorder.clear(1).then(() => {
+      cleared = true;
+    });
+    await settle();
+    assert.equal(cleared, false, 'a page that is merely slow gets a moment to answer');
+    t.mock.timers.tick(1_000);
+    await settle();
+    assert.equal(cleared, true, asleepAt);
+    await Promise.all([clearing, outcome]);
+    // Chrome runs held scripts in order, so the stop has to be the last one.
+    assert.equal(sent.at(-1), 'stop 1');
+    assert.equal(sent.includes('stop 2'), asleepAt !== 'start');
+    assert.equal(networkStops, asleepAt === 'start' ? 1 : 2);
+    assert.deepEqual(recorder.tabIds(), []);
+  }
+});
+
+test('a page that is busy for a while does not end its recording', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let answer = (): void => {};
+  const page = { epoch: 'document', active: true, events: [], dropped: 0 };
+  const recorder = setup({
+    page: (_tab, action) =>
+      action === 'drain'
+        ? new Promise((resolve) => {
+            answer = () => resolve(page);
+          })
+        : Promise.resolve(page),
+  });
+  t.after(() => {
+    answer();
+    return recorder.clear(1);
+  });
+  const { sessionId } = await recorder.start(
+    1,
+    'owner',
+    { ...options, activity: true, bodies: false },
+    async () => {}
+  );
+  t.mock.timers.tick(500);
+  t.mock.timers.tick(30_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await recorder.status(1, 'owner', sessionId)).active, true);
+});
+
+test('a recording started right after access ended is not taken down by the old one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let asleep = true;
+  const recorder = setup({
+    page: () =>
+      asleep
+        ? new Promise(() => {})
+        : Promise.resolve({ epoch: 'document', active: true, events: [], dropped: 0 }),
+  });
+  const recording = { ...options, activity: true, bodies: false };
+  const abandoned = assert.rejects(recorder.start(1, 'owner', recording, async () => {}));
+  await new Promise((resolve) => setImmediate(resolve));
+  const clearing = recorder.clear(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(1_000);
+  await clearing;
+  asleep = false;
+  const replacement = await recorder.start(1, 'owner', recording, async () => {});
+  await abandoned;
+  assert.equal((await recorder.status(1, 'owner', replacement.sessionId)).active, true);
+  await recorder.clear(1);
+});
