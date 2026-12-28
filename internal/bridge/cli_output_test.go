@@ -43,6 +43,7 @@ func readContractCase(t *testing.T, name, key string) json.RawMessage {
 }
 
 func TestCLIFormatterContracts(t *testing.T) {
+	t.Parallel()
 	var fixtures []object
 	if err := json.Unmarshal(readContractFixture(t, "cli-formatters"), &fixtures); err != nil {
 		t.Fatal(err)

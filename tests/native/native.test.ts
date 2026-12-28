@@ -396,8 +396,14 @@ test(
       hostile.on('error', () => {});
       await once(hostile, 'connect');
       const closed = new Promise<void>((resolve) => hostile.once('close', () => resolve()));
-      hostile.write('x'.repeat(1_048_577));
+      // One socket line may hold a full message and 4 KiB for its envelope, and
+      // the daemon reads in steps of 4 KiB. It gives up on an unauthenticated
+      // connection after five seconds, so closing sooner shows that the size
+      // limit did it.
+      const started = performance.now();
+      hostile.write('x'.repeat(1_048_576 + 2 * 4_096));
       await closed;
+      assert.ok(performance.now() - started < 4_000, 'the frame was not refused for its size');
       const probe = await openWire(f.port, 'agent');
       probe.send(request('still-running', 'daemon.metrics'));
       assert.equal(((await probe.read()).response as Response).ok, true);

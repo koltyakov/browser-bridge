@@ -85,6 +85,7 @@ func TestMCPTabListPaginatesToTargetURL(t *testing.T) {
 }
 
 func TestMCPDiscoveryPaginationAcrossProfiles(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"browser_call", "browser_tabs", "browser_batch"} {
 		t.Run(tool, func(t *testing.T) {
 			c, _ := mcpTestDaemon(t, func(request object) object {

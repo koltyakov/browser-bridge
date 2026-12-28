@@ -647,6 +647,7 @@ func TestMCPOversizedRequestFailsWithoutEndingTheSession(t *testing.T) {
 }
 
 func TestMCPOversizedBatchResultPreservesSessionAndAtomicEvidence(t *testing.T) {
+	t.Parallel()
 	for _, modern := range []bool{false, true} {
 		t.Run(fmt.Sprintf("modern=%t", modern), func(t *testing.T) {
 			description := strings.Repeat("x", 60_000)

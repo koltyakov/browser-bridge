@@ -81,6 +81,7 @@ func TestMCPCallRejectsRoutingInsideParamsAndWarnsOnNearMisses(t *testing.T) {
 }
 
 func TestMCPBatchPartialFailureKeepsResultsVisible(t *testing.T) {
+	t.Parallel()
 	c, requests := mcpTestDaemon(t, func(request object) object {
 		if request.text("method") == "dom.describe" {
 			return failure(request.text("id"), "INVALID_REQUEST", "target.elementRef or target.selector is required.")

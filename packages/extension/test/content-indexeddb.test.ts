@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { withDocument } from '../../../tests/_helpers/dom.ts';
 import { extensionFile } from '../../../tests/_helpers/extensionBuild.ts';
+import { finish, pass, until, useVirtualTime } from '../../../tests/_helpers/virtualTime.ts';
 
 const MISSING = Symbol('missing');
 const CANARY = 'BBX_IDB_CANARY_9a41';
@@ -371,6 +372,7 @@ test('IndexedDB metadata lists databases, stores, indexes and counts, never reco
 });
 
 test('a page version change closes the BBX connection at once, mid-walk', async (t) => {
+  useVirtualTime(t);
   const factory = new FakeIndexedDb();
   factory.databasesByName.set('slow', {
     version: 1,
@@ -378,14 +380,12 @@ test('a page version change closes the BBX connection at once, mid-walk', async 
   });
   await withContentScript(t, factory, async (call) => {
     const pending = call('page.get_storage', { type: 'indexeddb' });
-    for (let attempt = 0; attempt < 100 && !factory.connections.length; attempt += 1)
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => factory.connections.length > 0, 'BBX opened the database');
     const [connection] = factory.connections;
-    assert.ok(connection, 'BBX opened the database');
     assert.equal(connection.closed, false);
     connection.versionChange();
     assert.equal(connection.closedByVersionChange, true, 'closed synchronously on versionchange');
-    const result = await pending;
+    const result = await finish(pending);
     const [db] = result.databases as Array<{ stores: Array<{ count: unknown }> }>;
     assert.equal(db.stores[0].count, null, 'a count past the time bound is unknown, not guessed');
     assert.deepEqual(result.incomplete, ['time_budget']);
@@ -393,21 +393,24 @@ test('a page version change closes the BBX connection at once, mid-walk', async 
 });
 
 test('a blocked open times out, and a late success is closed immediately', async (t) => {
+  useVirtualTime(t);
   const factory = appFactory();
   factory.blocked.add('app');
   await withContentScript(t, factory, async (call) => {
-    const result = await call('page.get_storage', { type: 'indexeddb' });
+    const result = await finish(call('page.get_storage', { type: 'indexeddb' }));
     const [app] = result.databases as Array<Record<string, unknown>>;
     assert.equal(app.name, 'app');
     assert.equal(app.error, 'open_timeout');
     assert.deepEqual(result.incomplete, ['database_error']);
 
-    const read = await call('indexeddb.read_record', {
-      database: 'app',
-      store: 'users',
-      key: 1,
-      maxBytes: 262_144,
-    });
+    const read = await finish(
+      call('indexeddb.read_record', {
+        database: 'app',
+        store: 'users',
+        key: 1,
+        maxBytes: 262_144,
+      })
+    );
     assert.deepEqual(read.error, {
       code: 'TIMEOUT',
       message:
@@ -416,7 +419,7 @@ test('a blocked open times out, and a late success is closed immediately', async
     });
   });
   factory.release();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await pass(20);
   assert.ok(factory.connections.length >= 1, 'the queued opens eventually succeed');
   assert.equal(
     factory.connections.every((connection) => connection.closed),

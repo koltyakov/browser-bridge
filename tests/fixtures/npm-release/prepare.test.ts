@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { prepareNpm } from '../../../scripts/prepare-npm.mjs';
 import { nativeMaxBytes } from '../../../packages/npm/src/install-targets.js';
 import { createZipArchive } from '../../../scripts/extension-zip.mjs';
+import { execute } from '../../_helpers/execute.js';
 import { withDifferentZipMetadata } from '../../_helpers/zipMetadata.js';
 
 const releaseEnv = {
@@ -202,7 +203,7 @@ for (const mutation of [
 
 test(
   'release publishing reuses immutable assets and safely resumes verified drafts',
-  { skip: process.platform === 'win32' },
+  { skip: process.platform === 'win32', concurrency: true },
   async (t) => {
     const { directory } = await fixture(t);
     await fs.mkdir(path.join(directory, 'scripts'));
@@ -224,11 +225,27 @@ test(
     );
     const bin = path.join(directory, 'bin');
     await fs.mkdir(bin);
-    // This fake gh only copies fixture bytes; no request reaches GitHub.
+    // This fake gh only copies fixture bytes; no request reaches GitHub. Most
+    // calls are downloads, which the shell answers without starting Node.
     await fs.writeFile(
       path.join(bin, 'gh'),
-      `#!/usr/bin/env node
-// @ts-check
+      `#!/bin/sh
+[ "$1 $2" = 'release download' ] || exec node "\${0%/*}/gh.cjs" "$@"
+line=
+for arg; do line="$line,\\"$arg\\""; done
+echo "[\${line#,}]" >> calls.jsonl
+while [ $# -gt 0 ]; do
+  case $1 in --pattern) name=$2 ;; --dir) dir=$2 ;; esac
+  shift
+done
+if grep -q "\\"corrupt\\":\\"$name\\"" release.json; then printf 'different bytes' > "$dir/$name"
+else cp "remote/$name" "$dir/$name"; fi
+`,
+      { mode: 0o755 }
+    );
+    await fs.writeFile(
+      path.join(bin, 'gh.cjs'),
+      `// @ts-check
 const fs = require('node:fs');
 const path = require('node:path');
 const args = process.argv.slice(2);
@@ -237,8 +254,6 @@ const statePath = 'release.json';
 /** @typedef {{tagName: string, isDraft: boolean, assets: {name: string}[], corrupt?: string, tagMissing?: boolean, failUpload?: string, failPublish?: string, corruptOnReview?: boolean, extraOnReview?: boolean, tagMissingOnReview?: boolean}} ReleaseState */
 /** @type {ReleaseState | null} */
 let release = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, 'utf8')) : null;
-/** @param {string} name @returns {string} */
-const option = (name) => args[args.indexOf(name) + 1];
 if (args[0] === 'api') {
   if (!release || release.tagMissing || args[1] !== 'repos/koltyakov/browser-bridge/git/ref/tags/' + release.tagName) {
     process.stderr.write('tag not found');
@@ -280,16 +295,9 @@ switch (args[1]) {
     fs.writeFileSync(statePath, JSON.stringify(release));
     if (release.failPublish === 'after') process.exit(1);
     break;
-  case 'download': {
-    const name = option('--pattern');
-    if (release.corrupt === name) fs.writeFileSync(path.join(option('--dir'), name), 'different bytes');
-    else fs.copyFileSync(path.join('remote', name), path.join(option('--dir'), name));
-    break;
-  }
   default: process.exit(1);
 }
-`,
-      { mode: 0o755 }
+`
     );
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -299,33 +307,38 @@ switch (args[1]) {
     delete env.RELEASE_TAG;
     // The tag remains authoritative even when the checkout's extension version is older.
     await fs.writeFile(path.join(directory, 'manifest.json'), JSON.stringify({ version: '1.2.2' }));
-    const publish = (args: string[] = []) =>
-      spawnSync(process.execPath, ['scripts/publish-native.mjs', ...args], {
-        cwd: directory,
-        encoding: 'utf8',
-        env,
-      });
-    const calls = async (): Promise<string[][]> =>
-      (await fs.readFile(path.join(directory, 'calls.jsonl'), 'utf8'))
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
+    const workspace = (cwd: string) => ({
+      publish: (args: string[] = []) =>
+        execute(process.execPath, ['scripts/publish-native.mjs', ...args], { cwd, env }),
+      calls: async (): Promise<string[][]> =>
+        (await fs.readFile(path.join(cwd, 'calls.jsonl'), 'utf8'))
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line)),
+    });
+    const { publish, calls } = workspace(directory);
     // Signing outputs travel separately from the binaries. A missing output
     // or substitution must fail before checksums or a GitHub draft exist.
     const signed = (asset: string) =>
       createHash('sha256').update(`binary fixture: ${asset}`).digest('hex');
     delete env.BBX_SIGNED_ARM64_SHA256;
     env.BBX_SIGNED_X64_SHA256 = '0'.repeat(64);
-    assert.match(publish().stderr, /Missing or mismatched notarized digest for bbx-darwin-arm64/);
+    assert.match(
+      (await publish()).stderr,
+      /Missing or mismatched notarized digest for bbx-darwin-arm64/
+    );
     env.BBX_SIGNED_ARM64_SHA256 = signed('bbx-darwin-arm64');
-    assert.match(publish().stderr, /Missing or mismatched notarized digest for bbx-darwin-x64/);
+    assert.match(
+      (await publish()).stderr,
+      /Missing or mismatched notarized digest for bbx-darwin-x64/
+    );
     await assert.rejects(fs.access(path.join(directory, 'calls.jsonl')), { code: 'ENOENT' });
     await assert.rejects(fs.access(path.join(directory, 'dist/cli/checksums.txt')), {
       code: 'ENOENT',
     });
     env.BBX_SIGNED_X64_SHA256 = signed('bbx-darwin-x64');
-    const first = publish();
+    const first = await publish();
     assert.equal(first.status, 0, first.stderr);
     assert.equal((await calls()).filter((args) => args[1] === 'create').length, 1);
     assert.equal(
@@ -340,7 +353,7 @@ switch (args[1]) {
       );
     }
     await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-    const rerun = publish();
+    const rerun = await publish();
     assert.equal(rerun.status, 0, rerun.stderr);
     assert.equal((await calls()).filter((args) => args[1] === 'upload').length, 0);
     assert.equal(
@@ -348,13 +361,13 @@ switch (args[1]) {
       platforms.length + 1
     );
     await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-    const missingExtension = publish(['--include-extension']);
+    const missingExtension = await publish(['--include-extension']);
     assert.notEqual(missingExtension.status, 0);
     assert.match(missingExtension.stderr, /ENOENT/);
     assert.deepEqual(await calls(), []);
     const extensionPath = path.join(directory, 'dist/browser-bridge-extension-v1.2.3.zip');
     await fs.writeFile(extensionPath, '');
-    const emptyExtension = publish(['--include-extension']);
+    const emptyExtension = await publish(['--include-extension']);
     assert.notEqual(emptyExtension.status, 0);
     assert.match(emptyExtension.stderr, /Extension ZIP is empty/);
     assert.deepEqual(await calls(), []);
@@ -363,7 +376,7 @@ switch (args[1]) {
     await fs.writeFile(path.join(extensionSource, 'manifest.json'), '{"version":"1.2.3"}');
     await createZipArchive(extensionSource, extensionPath);
     const extensionBytes = await fs.readFile(extensionPath);
-    const withExtension = publish(['--include-extension']);
+    const withExtension = await publish(['--include-extension']);
     assert.equal(withExtension.status, 0, withExtension.stderr);
     assert.equal((await calls()).filter((args) => args[1] === 'upload').length, 1);
     assert.equal(
@@ -374,7 +387,7 @@ switch (args[1]) {
     // published bytes, and do not reject a rerun with identical payloads.
     await fs.writeFile(extensionPath, withDifferentZipMetadata(extensionBytes));
     await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-    const metadataRerun = publish(['--include-extension']);
+    const metadataRerun = await publish(['--include-extension']);
     assert.equal(metadataRerun.status, 0, metadataRerun.stderr);
     assert.match(metadataRerun.stdout, /reusing the existing immutable ZIP/);
     assert.equal((await calls()).filter((args) => args[1] === 'upload').length, 0);
@@ -385,7 +398,7 @@ switch (args[1]) {
     await fs.writeFile(path.join(extensionSource, 'manifest.json'), '{"version":"changed"}');
     await createZipArchive(extensionSource, extensionPath);
     await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-    const changedExtension = publish(['--include-extension']);
+    const changedExtension = await publish(['--include-extension']);
     assert.notEqual(changedExtension.status, 0);
     assert.match(changedExtension.stderr, /Immutable release asset mismatch/);
     assert.equal((await calls()).filter((args) => args[1] === 'upload').length, 0);
@@ -399,7 +412,7 @@ switch (args[1]) {
       checksums
     );
     await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-    const rerunWithExtension = publish(['--include-extension']);
+    const rerunWithExtension = await publish(['--include-extension']);
     assert.equal(rerunWithExtension.status, 0, rerunWithExtension.stderr);
     assert.equal((await calls()).filter((args) => args[1] === 'upload').length, 0);
     assert.equal(
@@ -428,7 +441,7 @@ switch (args[1]) {
     ]) {
       await fs.writeFile(path.join(directory, 'release.json'), JSON.stringify(state));
       await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-      const result = publish(['--include-extension']);
+      const result = await publish(['--include-extension']);
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /Immutable release asset mismatch/);
       assert.equal((await calls()).filter((args) => args[1] === 'upload').length, 0);
@@ -442,21 +455,40 @@ switch (args[1]) {
     const expected: Record<string, Buffer> = {
       'bbx-browser-extension.zip': withDifferentZipMetadata(extensionBytes),
     };
-    let seededAssets = new Set<string>();
     for (const name of required.filter((name) => name !== 'bbx-browser-extension.zip'))
       expected[name] = await fs.readFile(path.join(directory, 'dist/cli', name));
-    const readState = async (): Promise<ReleaseFixtureState> =>
-      JSON.parse(await fs.readFile(path.join(directory, 'release.json'), 'utf8'));
-    const writeState = async (state: ReleaseFixtureState) =>
-      fs.writeFile(path.join(directory, 'release.json'), JSON.stringify(state));
+    // Every draft gets its own copy of the checkout, so that they can be
+    // published at the same time.
+    let drafts = 0;
     const seedDraft = async (names: string[], overrides: Partial<ReleaseFixtureState> = {}) => {
-      seededAssets = new Set(names);
-      await fs.rm(path.join(directory, 'remote'), { recursive: true, force: true });
-      await fs.mkdir(path.join(directory, 'remote'));
+      const cwd = path.join(directory, `draft-${++drafts}`);
+      for (const part of ['scripts', 'packages', 'dist', 'package.json', 'manifest.json'])
+        await fs.cp(path.join(directory, part), path.join(cwd, part), { recursive: true });
+      const { publish, calls } = workspace(cwd);
+      const seededAssets = new Set(names);
+      await fs.mkdir(path.join(cwd, 'remote'));
       for (const name of names)
         await fs.writeFile(
-          path.join(directory, 'remote', name),
+          path.join(cwd, 'remote', name),
           expected[name] ?? Buffer.from('unverified')
+        );
+      const readState = async (): Promise<ReleaseFixtureState> =>
+        JSON.parse(await fs.readFile(path.join(cwd, 'release.json'), 'utf8'));
+      const writeState = async (state: ReleaseFixtureState) =>
+        fs.writeFile(path.join(cwd, 'release.json'), JSON.stringify(state));
+      const forgetCalls = () => fs.writeFile(path.join(cwd, 'calls.jsonl'), '');
+      const assertRemoteUnchanged = async (names: string[]) => {
+        for (const name of names)
+          assert.deepEqual(
+            await fs.readFile(path.join(cwd, 'remote', name)),
+            name === 'bbx-browser-extension.zip' && !seededAssets.has(name)
+              ? extensionBytes
+              : expected[name]
+          );
+      };
+      const mutations = async () =>
+        (await calls()).filter(
+          (args) => args[0] === 'release' && ['create', 'upload', 'edit'].includes(args[1])
         );
       await writeState({
         tagName: 'v1.2.3',
@@ -467,146 +499,156 @@ switch (args[1]) {
         assets: names.map((name) => ({ name })),
         ...overrides,
       });
-      await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
+      await forgetCalls();
+      return {
+        publish,
+        calls,
+        forgetCalls,
+        readState,
+        writeState,
+        assertRemoteUnchanged,
+        mutations,
+      };
     };
-    const assertRemoteUnchanged = async (names: string[]) => {
-      for (const name of names)
-        assert.deepEqual(
-          await fs.readFile(path.join(directory, 'remote', name)),
-          name === 'bbx-browser-extension.zip' && !seededAssets.has(name)
-            ? extensionBytes
-            : expected[name]
-        );
-    };
-    const mutations = async () =>
-      (await calls()).filter(
-        (args) => args[0] === 'release' && ['create', 'upload', 'edit'].includes(args[1])
-      );
 
-    await t.test(
-      'a complete matching draft is verified before publication and a rerun does not republish it',
-      async () => {
-        await seedDraft(required);
-        const result = publish(['--include-extension']);
-        assert.equal(result.status, 0, result.stderr);
-        assert.deepEqual(await mutations(), [
-          ['release', 'edit', 'v1.2.3', '--repo', 'koltyakov/browser-bridge', '--draft=false'],
-        ]);
-        const actions = await calls();
-        const edit = actions.findIndex((args) => args[1] === 'edit');
-        assert(
-          actions.slice(0, edit).filter((args) => args[1] === 'download').length >= required.length
-        );
-        assert(actions.slice(edit + 1).some((args) => args[1] === 'view'));
-        const state = await readState();
-        assert.equal(state.isDraft, false);
-        assert.equal(state.tagName, 'v1.2.3');
-        assert.equal(state.title, 'Keep title');
-        assert.equal(state.body, 'Keep notes');
-        assert.equal(state.isPrerelease, false);
-        await assertRemoteUnchanged(required);
-        await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-        const rerun = publish(['--include-extension']);
-        assert.equal(rerun.status, 0, rerun.stderr);
-        assert.deepEqual(await mutations(), []);
-        await assertRemoteUnchanged(required);
-      }
+    const scenarios: Array<Promise<void>> = [];
+    scenarios.push(
+      t.test(
+        'a complete matching draft is verified before publication and a rerun does not republish it',
+        async () => {
+          const { publish, calls, forgetCalls, readState, assertRemoteUnchanged, mutations } =
+            await seedDraft(required);
+          const result = await publish(['--include-extension']);
+          assert.equal(result.status, 0, result.stderr);
+          assert.deepEqual(await mutations(), [
+            ['release', 'edit', 'v1.2.3', '--repo', 'koltyakov/browser-bridge', '--draft=false'],
+          ]);
+          const actions = await calls();
+          const edit = actions.findIndex((args) => args[1] === 'edit');
+          assert(
+            actions.slice(0, edit).filter((args) => args[1] === 'download').length >=
+              required.length
+          );
+          assert(actions.slice(edit + 1).some((args) => args[1] === 'view'));
+          const state = await readState();
+          assert.equal(state.isDraft, false);
+          assert.equal(state.tagName, 'v1.2.3');
+          assert.equal(state.title, 'Keep title');
+          assert.equal(state.body, 'Keep notes');
+          assert.equal(state.isPrerelease, false);
+          await assertRemoteUnchanged(required);
+          await forgetCalls();
+          const rerun = await publish(['--include-extension']);
+          assert.equal(rerun.status, 0, rerun.stderr);
+          assert.deepEqual(await mutations(), []);
+          await assertRemoteUnchanged(required);
+        }
+      )
     );
 
-    await t.test(
-      'a partial draft verifies existing assets before filling missing assets and publishing',
-      async () => {
-        const existing = [required[0], 'bbx-browser-extension.zip'];
-        await seedDraft(existing);
-        const result = publish(['--include-extension']);
-        assert.equal(result.status, 0, result.stderr);
-        const actions = await calls();
-        const firstUpload = actions.findIndex((args) => args[1] === 'upload');
-        assert.deepEqual(
-          actions
-            .slice(0, firstUpload)
-            .filter((args) => args[1] === 'download')
-            .map((args) => args[args.indexOf('--pattern') + 1])
-            .sort(),
-          [...existing].sort()
-        );
-        assert.equal(
-          actions.filter((args) => args[1] === 'upload').length,
-          required.length - existing.length
-        );
-        assert(!actions.some((args) => args.includes('--clobber') || args[1] === 'create'));
-        const edit = actions.findIndex((args) => args[1] === 'edit');
-        assert(
-          actions.slice(edit + 1).every((args) => args[1] !== 'upload' && args[1] !== 'download')
-        );
-        assert.equal((await readState()).isDraft, false);
-        await assertRemoteUnchanged(required);
-      }
+    scenarios.push(
+      t.test(
+        'a partial draft verifies existing assets before filling missing assets and publishing',
+        async () => {
+          const existing = [required[0], 'bbx-browser-extension.zip'];
+          const { publish, calls, readState, assertRemoteUnchanged } = await seedDraft(existing);
+          const result = await publish(['--include-extension']);
+          assert.equal(result.status, 0, result.stderr);
+          const actions = await calls();
+          const firstUpload = actions.findIndex((args) => args[1] === 'upload');
+          assert.deepEqual(
+            actions
+              .slice(0, firstUpload)
+              .filter((args) => args[1] === 'download')
+              .map((args) => args[args.indexOf('--pattern') + 1])
+              .sort(),
+            [...existing].sort()
+          );
+          assert.equal(
+            actions.filter((args) => args[1] === 'upload').length,
+            required.length - existing.length
+          );
+          assert(!actions.some((args) => args.includes('--clobber') || args[1] === 'create'));
+          const edit = actions.findIndex((args) => args[1] === 'edit');
+          assert(
+            actions.slice(edit + 1).every((args) => args[1] !== 'upload' && args[1] !== 'download')
+          );
+          assert.equal((await readState()).isDraft, false);
+          await assertRemoteUnchanged(required);
+        }
+      )
     );
 
     for (const name of [required[0], 'checksums.txt', 'bbx-browser-extension.zip']) {
-      await t.test(
-        `a mismatched draft asset ${name} prevents uploads and publication`,
-        async () => {
-          await seedDraft([name], { corrupt: name });
-          const result = publish(['--include-extension']);
+      scenarios.push(
+        t.test(`a mismatched draft asset ${name} prevents uploads and publication`, async () => {
+          const { publish, readState, assertRemoteUnchanged, mutations } = await seedDraft([name], {
+            corrupt: name,
+          });
+          const result = await publish(['--include-extension']);
           assert.notEqual(result.status, 0);
           assert.match(result.stderr, /Immutable release asset mismatch/);
           assert.deepEqual(await mutations(), []);
           assert.equal((await readState()).isDraft, true);
           await assertRemoteUnchanged([name]);
-        }
+        })
       );
     }
 
-    await t.test('unverified draft attachments are not silently made public', async () => {
-      await seedDraft([...required, 'unverified.txt']);
-      const result = publish(['--include-extension']);
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /unverified asset unverified.txt/);
-      assert.deepEqual(await mutations(), []);
-      assert.equal((await readState()).isDraft, true);
-    });
-
-    await t.test(
-      'native-only publishing cannot expose an unverified extension attached to a draft',
-      async () => {
-        await seedDraft(required);
-        const result = publish();
+    scenarios.push(
+      t.test('unverified draft attachments are not silently made public', async () => {
+        const { publish, readState, mutations } = await seedDraft([...required, 'unverified.txt']);
+        const result = await publish(['--include-extension']);
         assert.notEqual(result.status, 0);
-        assert.match(result.stderr, /unverified asset bbx-browser-extension.zip/);
+        assert.match(result.stderr, /unverified asset unverified.txt/);
         assert.deepEqual(await mutations(), []);
         assert.equal((await readState()).isDraft, true);
-      }
+      })
     );
 
-    await t.test(
-      'a missing or mismatched tag cannot be recreated or changed during draft recovery',
-      async () => {
-        for (const overrides of [{ tagMissing: true }, { tagName: 'v9.9.9' }]) {
-          await seedDraft(required, overrides);
-          const result = publish(['--include-extension']);
+    scenarios.push(
+      t.test(
+        'native-only publishing cannot expose an unverified extension attached to a draft',
+        async () => {
+          const { publish, readState, mutations } = await seedDraft(required);
+          const result = await publish();
           assert.notEqual(result.status, 0);
+          assert.match(result.stderr, /unverified asset bbx-browser-extension.zip/);
           assert.deepEqual(await mutations(), []);
           assert.equal((await readState()).isDraft, true);
         }
-      }
+      )
+    );
+
+    scenarios.push(
+      t.test(
+        'a missing or mismatched tag cannot be recreated or changed during draft recovery',
+        async () => {
+          for (const overrides of [{ tagMissing: true }, { tagName: 'v9.9.9' }]) {
+            const { publish, readState, mutations } = await seedDraft(required, overrides);
+            const result = await publish(['--include-extension']);
+            assert.notEqual(result.status, 0);
+            assert.deepEqual(await mutations(), []);
+            assert.equal((await readState()).isDraft, true);
+          }
+        }
+      )
     );
 
     for (const fault of ['failUpload', 'corrupt'] as const) {
-      await t.test(
-        `a ${fault} failure leaves the draft unpublished and can be resumed`,
-        async () => {
-          await seedDraft([required[0]], { [fault]: required[2] });
-          const result = publish(['--include-extension']);
+      scenarios.push(
+        t.test(`a ${fault} failure leaves the draft unpublished and can be resumed`, async () => {
+          const { publish, calls, forgetCalls, readState, writeState, assertRemoteUnchanged } =
+            await seedDraft([required[0]], { [fault]: required[2] });
+          const result = await publish(['--include-extension']);
           assert.notEqual(result.status, 0);
           assert.equal((await readState()).isDraft, true);
           assert(!(await calls()).some((args) => args[1] === 'edit'));
           const partial = await readState();
           delete partial[fault];
           await writeState(partial);
-          await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-          const rerun = publish(['--include-extension']);
+          await forgetCalls();
+          const rerun = await publish(['--include-extension']);
           assert.equal(rerun.status, 0, rerun.stderr);
           const uploads = (await calls())
             .filter((args) => args[1] === 'upload')
@@ -614,46 +656,52 @@ switch (args[1]) {
           assert(uploads.every((name) => !partial.assets.some((asset) => asset.name === name)));
           assert.equal((await readState()).isDraft, false);
           await assertRemoteUnchanged(required);
-        }
+        })
       );
     }
 
     for (const fault of ['before', 'after', 'stays-draft'] as const) {
-      await t.test(
-        `publication outcome ${fault} is safe to rerun without reuploading assets`,
-        async () => {
-          await seedDraft(required, { failPublish: fault });
-          const result = publish(['--include-extension']);
-          assert.notEqual(result.status, 0);
-          assert.equal((await readState()).isDraft, fault !== 'after');
-          const state = await readState();
-          delete state.failPublish;
-          await writeState(state);
-          await fs.writeFile(path.join(directory, 'calls.jsonl'), '');
-          const rerun = publish(['--include-extension']);
-          assert.equal(rerun.status, 0, rerun.stderr);
-          assert.equal(
-            (await calls()).filter((args) => args[1] === 'edit').length,
-            fault === 'after' ? 0 : 1
-          );
-          assert(!(await calls()).some((args) => args[1] === 'create' || args[1] === 'upload'));
-          await assertRemoteUnchanged(required);
-        }
+      scenarios.push(
+        t.test(
+          `publication outcome ${fault} is safe to rerun without reuploading assets`,
+          async () => {
+            const { publish, calls, forgetCalls, readState, writeState, assertRemoteUnchanged } =
+              await seedDraft(required, { failPublish: fault });
+            const result = await publish(['--include-extension']);
+            assert.notEqual(result.status, 0);
+            assert.equal((await readState()).isDraft, fault !== 'after');
+            const state = await readState();
+            delete state.failPublish;
+            await writeState(state);
+            await forgetCalls();
+            const rerun = await publish(['--include-extension']);
+            assert.equal(rerun.status, 0, rerun.stderr);
+            assert.equal(
+              (await calls()).filter((args) => args[1] === 'edit').length,
+              fault === 'after' ? 0 : 1
+            );
+            assert(!(await calls()).some((args) => args[1] === 'create' || args[1] === 'upload'));
+            await assertRemoteUnchanged(required);
+          }
+        )
       );
     }
 
     for (const fault of ['corruptOnReview', 'extraOnReview', 'tagMissingOnReview'] as const) {
-      await t.test(`${fault} is caught by the final verification before publication`, async () => {
-        await seedDraft(required, { [fault]: true });
-        const result = publish(['--include-extension']);
-        assert.notEqual(result.status, 0);
-        assert.match(
-          result.stderr,
-          /Immutable release asset mismatch|unverified asset|tag not found/
-        );
-        assert.deepEqual(await mutations(), []);
-        assert.equal((await readState()).isDraft, true);
-      });
+      scenarios.push(
+        t.test(`${fault} is caught by the final verification before publication`, async () => {
+          const { publish, readState, mutations } = await seedDraft(required, { [fault]: true });
+          const result = await publish(['--include-extension']);
+          assert.notEqual(result.status, 0);
+          assert.match(
+            result.stderr,
+            /Immutable release asset mismatch|unverified asset|tag not found/
+          );
+          assert.deepEqual(await mutations(), []);
+          assert.equal((await readState()).isDraft, true);
+        })
+      );
     }
+    await Promise.all(scenarios);
   }
 );

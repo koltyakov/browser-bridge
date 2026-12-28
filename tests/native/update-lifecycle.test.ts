@@ -142,7 +142,7 @@ test(
     const binaries: Record<string, string> = {};
     const releases: FixtureRelease[] = [];
     const assetName = `bbx-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`;
-    for (const version of ['2.2.1', '2.3.2', '2.3.3']) {
+    const build = async (version: string) => {
       const binary = path.join(
         directory,
         `bbx-${version}${process.platform === 'win32' ? '.exe' : ''}`
@@ -161,6 +161,10 @@ test(
         ],
         { cwd: root, env: { ...process.env, CGO_ENABLED: '0' } }
       );
+      return { version, binary };
+    };
+    const built = await Promise.all(['2.2.1', '2.3.2', '2.3.3'].map(build));
+    for (const { version, binary } of built) {
       const bytes = await fs.readFile(binary);
       binaries[version] = binary;
       const base = `/releases/download/v${version}`;

@@ -137,6 +137,7 @@ func TestEstimateNegotiationAndPrivacy(t *testing.T) {
 }
 
 func TestMCPReportOnlyWrittenOutput(t *testing.T) {
+	t.Parallel()
 	var wire bytes.Buffer
 	cl := &client{writer: wireWriter{out: &wire}}
 	item := tokenDelivery{client: cl, id: "item", text: 137}

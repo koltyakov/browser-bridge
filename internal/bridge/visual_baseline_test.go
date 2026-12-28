@@ -30,6 +30,7 @@ func visualTestResponse(t *testing.T, id string, frame protocol.VisualCaptureFra
 }
 
 func TestVisualComparisonExactPixelsContextAndCoordinates(t *testing.T) {
+	t.Parallel()
 	frame, before := visualTestFrame(t, 1000, 700)
 	_, after := visualTestFrame(t, 1000, 700)
 	// A one-level change must survive. Thresholding previously missed real evidence.
@@ -68,6 +69,7 @@ func TestVisualComparisonExactPixelsContextAndCoordinates(t *testing.T) {
 }
 
 func TestVisualComparisonDPRGeometryAndFullFallback(t *testing.T) {
+	t.Parallel()
 	frame, before := visualTestFrame(t, 800, 600)
 	_, after := visualTestFrame(t, 800, 600)
 	after.SetNRGBA(0, 0, color.NRGBA{A: 255})
@@ -107,6 +109,7 @@ func TestVisualComparisonDPRGeometryAndFullFallback(t *testing.T) {
 }
 
 func TestVisualDenseAndContextHeavyDiffsAreImageFree(t *testing.T) {
+	t.Parallel()
 	frame, before := visualTestFrame(t, 800, 600)
 	_, after := visualTestFrame(t, 800, 600)
 	for y := 0; y < 210; y++ {
@@ -136,8 +139,9 @@ func TestVisualDenseAndContextHeavyDiffsAreImageFree(t *testing.T) {
 }
 
 func TestVisualEvidenceBudgetSuppressesPairsInsteadOfFailing(t *testing.T) {
-	frame, before := visualTestFrame(t, 2000, 2000)
-	_, after := visualTestFrame(t, 2000, 2000)
+	t.Parallel()
+	frame, before := visualTestFrame(t, 1000, 1000)
+	_, after := visualTestFrame(t, 1000, 1000)
 	// Opaque RGB screenshots compress like Chrome output; only the local patch is noisy.
 	for i := 3; i < len(before.Pix); i += 4 {
 		before.Pix[i], after.Pix[i] = 255, 255
@@ -168,6 +172,7 @@ func TestVisualEvidenceBudgetSuppressesPairsInsteadOfFailing(t *testing.T) {
 }
 
 func TestVisualSuppressedDiffRetainsReferenceUntilExplicitFallback(t *testing.T) {
+	t.Parallel()
 	d := serviceTestDaemon(t)
 	agent := serviceTestPeer(t, d, "agent")
 	extension := serviceTestPeer(t, d, "extension")
@@ -217,6 +222,7 @@ func TestVisualSuppressedDiffRetainsReferenceUntilExplicitFallback(t *testing.T)
 }
 
 func TestVisualDaemonLifecycleAndSeries(t *testing.T) {
+	t.Parallel()
 	d := serviceTestDaemon(t)
 	agent := serviceTestPeer(t, d, "agent")
 	extension := serviceTestPeer(t, d, "extension")

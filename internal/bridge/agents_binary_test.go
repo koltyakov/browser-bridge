@@ -40,6 +40,7 @@ func TestInstallGoBuildFingerprint(t *testing.T) {
 }
 
 func TestInstallGooseFingerprintFailsClosed(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	if installGooseExecutableMatches(directory) || installGooseExecutableMatches(filepath.Join(directory, "missing")) {
 		t.Fatal("unreadable or non-regular executable accepted")

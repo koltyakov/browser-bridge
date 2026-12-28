@@ -374,6 +374,7 @@ func mcpHTTPTestNative(t *testing.T) (config, *daemon, *wireWriter, *bufio.Reade
 		workers.Wait()
 	})
 	writer, reader := serviceWirePeer(t, d, "extension")
+	serviceSettlePeers(d)
 	d.mu.Lock()
 	for p := range d.peers {
 		if p.role == "extension" {

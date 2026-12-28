@@ -75,6 +75,7 @@ func TestMultiProfileGuidanceFollowsCurrentHealth(t *testing.T) {
 }
 
 func TestMethodDiscoveryIncludesOnDemandSchemasAndExamples(t *testing.T) {
+	t.Parallel()
 	for method := range catalog.MethodInputs {
 		detail := describe(object{"method": value(method)})
 		mcp := mcpDescribe(object{"method": value(method)}).object("structuredContent")

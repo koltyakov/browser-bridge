@@ -60,6 +60,7 @@ func TestOutlineDeliveryRetainsLateFrameMatch(t *testing.T) {
 }
 
 func TestScopedDOMOutlinesPreserveMetadataAcrossCLIAndMCPSingleAndBatch(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"tree", "outline"} {
 		t.Run(format, func(t *testing.T) {
 			nodes := make([]object, 60)

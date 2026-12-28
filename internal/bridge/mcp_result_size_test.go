@@ -9,6 +9,7 @@ import (
 )
 
 func TestMCPDeliveredSizeMatchesCanonicalEnvelope(t *testing.T) {
+	t.Parallel()
 	small := mcpResult("Small", object{"ok": value(true)}, false).object("structuredContent")
 	if small["deliveredTokens"] != nil || small["deliveredCostClass"] != nil {
 		t.Fatalf("small result reported its size: %s", value(small))

@@ -68,6 +68,7 @@ func TestRecordingStoreDurableRestartAndWriterOwnership(t *testing.T) {
 }
 
 func TestRecordingStoreExpirySymlinksAndQuotas(t *testing.T) {
+	t.Parallel()
 	s := newRecordingStore(filepath.Join(t.TempDir(), "recordings"))
 	r, err := s.begin("extension")
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 )
 
 func TestLegacyArtifactStreamsBeyondQueueByteLimit(t *testing.T) {
+	t.Parallel()
 	d := serviceTestDaemon(t)
 	d.storage = &storageExecutor{}
 	t.Cleanup(d.storage.workers.Wait)

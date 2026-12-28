@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequest } from '../../../protocol/src/index.js';
 import type { BridgeMethod } from '../../../protocol/src/types.js';
 import { createChromeFake } from '../../../tests/_helpers/chromeFake.ts';
+import { finish, pass, useVirtualTime } from '../../../tests/_helpers/virtualTime.ts';
 import { createExtensionState } from '../src/background-state.js';
 import { createFileStaging } from '../src/background-files.js';
 import { createDownloadController } from '../src/background-downloads.js';
@@ -553,6 +554,7 @@ function recordingHarness() {
 }
 
 test('a recording outlives the request that started it', async (t) => {
+  useVirtualTime(t);
   const { recordings, call, state, peeks } = recordingHarness();
   t.after(() => recordings.clear(21));
   const started = await (
@@ -561,7 +563,7 @@ test('a recording outlives the request that started it', async (t) => {
   const { sessionId } = started.result as { sessionId: string };
   peeks.length = 0;
   // Past the deadline of session.start, and past one collection round.
-  await new Promise((resolve) => setTimeout(resolve, 620));
+  await pass(620);
   assert.ok(peeks.length > 0, 'the recorder checked access on its own');
   assert.ok(
     peeks.every((peek) => peek === true),
@@ -644,6 +646,7 @@ test('a recording whose start request was canceled does not keep running', async
 });
 
 test('a slow journal does not end a recording that started', async (t) => {
+  useVirtualTime(t);
   const harness = setup();
   let answered = false;
   const recordings = createRecordingController({
@@ -683,13 +686,14 @@ test('a slow journal does not end a recording that started', async (t) => {
   let journaling = false;
   const params = { activity: true, durable: true, durationMs: 60_000 };
   const request = { ...harness.request('session.start', params), id: 'slow-journal' };
-  const finish = requestLifetimes.begin(request);
-  const started = await handle(request).finally(finish);
+  const end = requestLifetimes.begin(request);
+  const started = await finish(handle(request).finally(end));
   answered = true;
-  await new Promise((next) => setTimeout(next, 50));
+  await pass(50);
   const { sessionId } = started.result as { sessionId: string };
   const status = await handle(harness.request('session.status', { sessionId }));
   assert.equal((status.result as { active: boolean }).active, true);
+  await finish(recordings.clear(21));
 });
 
 test('a recording keeps its time limit and first screenshot while its journal starts', async (t) => {

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createChromeFake } from '../../../tests/_helpers/chromeFake.ts';
+import { finish, useVirtualTime } from '../../../tests/_helpers/virtualTime.ts';
 import { getCaptureOwner, normalizeStoredEnabledWindow } from '../src/background-access.js';
 import { createExtensionState, setExtensionState } from '../src/background-state.js';
 import {
@@ -418,34 +419,38 @@ test('a restored grant recreates a lost keepalive alarm without resetting a live
   assert.equal(created.length, 1);
 });
 
-test('a sleeping tab does not keep access from turning on, off or being restored', async () => {
+test('a sleeping tab does not keep access from turning on, off or being restored', async (t) => {
+  useVirtualTime(t);
   const { chromeObj, controller, state, deps, updates, startWorker } = createUpdateHarness();
   // Chrome never settles a script sent to a tab the browser put to sleep.
   chromeObj.tabs.query = async () => [{ id: 41, windowId: 7 } as chrome.tabs.Tab];
   deps.primeTabConsoleCapture = () => new Promise(() => {});
 
-  await controller.setWindowEnabled(7, 'Workspace', true);
+  await finish(controller.setWindowEnabled(7, 'Workspace', true));
   assert.equal(state.enabledWindow?.windowId, 7);
-  await controller.setWindowEnabled(7, 'Workspace', true, {
-    tabId: 41,
-    url: 'https://example.com/',
-    scope: 'tab',
-  });
+  await finish(
+    controller.setWindowEnabled(7, 'Workspace', true, {
+      tabId: 41,
+      url: 'https://example.com/',
+      scope: 'tab',
+    })
+  );
   assert.equal(state.enabledWindow?.tabId, 41);
-  await controller.setWindowEnabled(7, 'Workspace', false);
+  await finish(controller.setWindowEnabled(7, 'Workspace', false));
   assert.equal(state.enabledWindow, null);
   assert.deepEqual(updates, [true, false, true, false]);
 
-  await controller.setWindowEnabled(7, 'Workspace', true);
+  await finish(controller.setWindowEnabled(7, 'Workspace', true));
   await chromeObj.storage.session.clear();
   const updated = startWorker();
-  await updated.controller.restoreEnabledWindowAfterUpdate();
+  await finish(updated.controller.restoreEnabledWindowAfterUpdate());
   assert.equal(updated.state.enabledWindow?.windowId, 7);
-  await updated.controller.setWindowEnabled(7, 'Workspace', false);
+  await finish(updated.controller.setWindowEnabled(7, 'Workspace', false));
   assert.equal(updated.state.enabledWindow, null, 'later transitions are not stuck behind it');
 });
 
-test('capture never starts after the access it belongs to has ended', async () => {
+test('capture never starts after the access it belongs to has ended', async (t) => {
+  useVirtualTime(t);
   for (const scope of ['tab', 'window'] as const) {
     const { chromeObj, controller, deps, startWorker } = createUpdateHarness();
     chromeObj.tabs.get = async (id) =>
@@ -453,11 +458,13 @@ test('capture never starts after the access it belongs to has ended', async () =
     chromeObj.tabs.query = async () => [
       { id: 41, windowId: 7, url: 'https://example.com/' } as chrome.tabs.Tab,
     ];
-    await controller.setWindowEnabled(
-      7,
-      'Workspace',
-      true,
-      scope === 'tab' ? { tabId: 41, url: 'https://example.com/', scope } : undefined
+    await finish(
+      controller.setWindowEnabled(
+        7,
+        'Workspace',
+        true,
+        scope === 'tab' ? { tabId: 41, url: 'https://example.com/', scope } : undefined
+      )
     );
 
     // After a worker restart the page is asleep: Chrome holds its scripts.
@@ -484,26 +491,29 @@ test('capture never starts after the access it belongs to has ended', async () =
     const priming = restarted.controller.primeEnabledWindowInstrumentation();
     await waitFor(() => sent.length > 0);
     assert.equal(checks.at(-1)?.(41), true);
-    await restarted.controller.setWindowEnabled(7, 'Workspace', false);
+    await finish(restarted.controller.setWindowEnabled(7, 'Workspace', false));
     assert.deepEqual(sent, ['start capture', 'stop capture'], scope);
     // Work that was still on its way when access ended must not go through.
     assert.equal(checks.at(-1)?.(41), false);
-    await priming;
+    await finish(priming);
 
     // Turning access on gives up on a sleeping page after a moment. A reset
     // that comes later would drop output the new grant has already collected.
-    await restarted.controller.setWindowEnabled(
-      7,
-      'Workspace',
-      true,
-      scope === 'tab' ? { tabId: 41, url: 'https://example.com/', scope } : undefined
+    await finish(
+      restarted.controller.setWindowEnabled(
+        7,
+        'Workspace',
+        true,
+        scope === 'tab' ? { tabId: 41, url: 'https://example.com/', scope } : undefined
+      )
     );
     assert.equal(sent.at(-1), 'start capture');
     assert.equal(checks.at(-1)?.(41), false);
   }
 });
 
-test('preparation does not start capture in a tab that left meanwhile', async () => {
+test('preparation does not start capture in a tab that left meanwhile', async (t) => {
+  useVirtualTime(t);
   const { chromeObj, controller, deps, state } = createUpdateHarness();
   chromeObj.tabs.query = async () => [{ id: 42, windowId: 7 } as chrome.tabs.Tab];
   let mayStart: ((tabId: number) => boolean) | undefined;
@@ -526,7 +536,7 @@ test('preparation does not start capture in a tab that left meanwhile', async ()
   assert.equal(controller.getTabGrant(51, 7), null);
   assert.equal(mayStart?.(41), false);
   assert.equal(mayStart?.(42), true);
-  await enabling;
+  await finish(enabling);
   assert.equal(controller.handleTabAttached(42, 7), null);
   assert.equal(mayStart?.(42), false);
   await controller.setWindowEnabled(7, 'Workspace', false);

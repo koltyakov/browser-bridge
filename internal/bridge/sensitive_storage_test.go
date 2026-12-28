@@ -55,6 +55,7 @@ func TestStorageSummariesListMetadataWithoutValues(t *testing.T) {
 }
 
 func TestIndexedDBReadsAreNeverBatchedRetriedOrSummarized(t *testing.T) {
+	t.Parallel()
 	for _, params := range []object{indexedDBReadParams()} {
 		batch, _ := json.Marshal([]object{{"method": value("sensitive.read"), "params": value(params)}})
 		if _, invalid, err := prepareCLIBatch(batch, ""); err != nil || len(invalid) != 1 || invalid[0] == nil || !strings.Contains(value(invalid[0]).String(), "never allowed in batch") {

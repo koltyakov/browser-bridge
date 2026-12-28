@@ -8,6 +8,7 @@ import {
   type FakeChromeEvent,
 } from '../../../tests/_helpers/chromeFake.ts';
 import { loadBackground } from '../../../tests/_helpers/loadBackground.ts';
+import { finish, pass, until, useVirtualTime } from '../../../tests/_helpers/virtualTime.ts';
 import { createRequest, ERROR_CODES, getProtocolVersion } from '../../../protocol/src/index.js';
 import type {
   BridgeMethod,
@@ -733,7 +734,8 @@ for (const scenario of navigationScenarios) {
   });
 }
 
-test('background dispatch reports TIMEOUT when navigation does not finish loading', async () => {
+test('background dispatch reports TIMEOUT when navigation does not finish loading', async (t) => {
+  useVirtualTime(t);
   const reloadCalls: number[] = [];
   const activeTab = createDispatchActiveTab({
     id: 32,
@@ -751,12 +753,14 @@ test('background dispatch reports TIMEOUT when navigation does not finish loadin
     },
   });
 
-  const response = await loaded.dispatch(
-    createRequest({
-      id: 'dispatch-navigation-timeout',
-      method: 'navigation.reload',
-      params: { timeoutMs: 50 },
-    })
+  const response = await finish(
+    loaded.dispatch(
+      createRequest({
+        id: 'dispatch-navigation-timeout',
+        method: 'navigation.reload',
+        params: { timeoutMs: 50 },
+      })
+    )
   );
 
   assert.deepEqual(reloadCalls, [32]);
@@ -889,7 +893,8 @@ test('background dispatch routes page.get_state through the tab-bound content sc
 });
 
 for (const active of [true, false]) {
-  test(`background dispatch handles native pointer input with active=${active} without switching tabs`, async () => {
+  test(`background dispatch handles native pointer input with active=${active} without switching tabs`, async (t) => {
+    useVirtualTime(t);
     const commands: DebuggerSendCommandCall[] = [];
     const messages: TabMessageCall[] = [];
     const tabUpdates: Array<{ tabId: number; properties: Record<string, unknown> }> = [];
@@ -929,13 +934,15 @@ for (const active of [true, false]) {
       },
     });
 
-    const response = await loaded.dispatch(
-      createRequest({
-        id: 'dispatch-cdp-click',
-        method: 'input.click',
-        tabId: 42,
-        params: { target: { selector: '#save' }, executionMode: 'cdp' },
-      })
+    const response = await finish(
+      loaded.dispatch(
+        createRequest({
+          id: 'dispatch-cdp-click',
+          method: 'input.click',
+          tabId: 42,
+          params: { target: { selector: '#save' }, executionMode: 'cdp' },
+        })
+      )
     );
 
     if (!active) {
@@ -962,7 +969,8 @@ for (const active of [true, false]) {
   });
 }
 
-test('background dispatch runs a known flow and returns final page evidence in one request', async () => {
+test('background dispatch runs a known flow and returns final page evidence in one request', async (t) => {
+  useVirtualTime(t);
   const executed: TabMessageCall[] = [];
   const finalResult = { text: 'Saved', truncated: false };
   const { loaded } = await loadEnabledDispatchBackground({
@@ -979,20 +987,22 @@ test('background dispatch runs a known flow and returns final page evidence in o
       },
     },
   });
-  const response = await loaded.dispatch(
-    createRequest({
-      id: 'dispatch-perform-final-evidence',
-      method: 'input.perform',
-      tabId: 81,
-      params: {
-        returnLastResult: true,
-        steps: [
-          { method: 'input.fill', params: { target: { label: 'Email' }, value: 'a@b.co' } },
-          { method: 'input.click', params: { target: { role: 'button', name: 'Save' } } },
-          { method: 'page.get_text', params: { textBudget: 200 } },
-        ],
-      },
-    })
+  const response = await finish(
+    loaded.dispatch(
+      createRequest({
+        id: 'dispatch-perform-final-evidence',
+        method: 'input.perform',
+        tabId: 81,
+        params: {
+          returnLastResult: true,
+          steps: [
+            { method: 'input.fill', params: { target: { label: 'Email' }, value: 'a@b.co' } },
+            { method: 'input.click', params: { target: { role: 'button', name: 'Save' } } },
+            { method: 'page.get_text', params: { textBudget: 200 } },
+          ],
+        },
+      })
+    )
   );
   if (!response.ok) assert.fail(response.error.message);
   assert.deepEqual(
@@ -1010,7 +1020,8 @@ test('background dispatch runs a known flow and returns final page evidence in o
   assert.equal(response.meta.tab_id, 81);
 });
 
-test('background dispatch rechecks access before sequence reads after an action', async () => {
+test('background dispatch rechecks access before sequence reads after an action', async (t) => {
+  useVirtualTime(t);
   const executed: unknown[] = [];
   let state: AccessRequestState;
   const { loaded } = await loadEnabledDispatchBackground({
@@ -1028,18 +1039,20 @@ test('background dispatch rechecks access before sequence reads after an action'
     },
   });
   state = loaded.module.getStateForTest() as AccessRequestState;
-  const response = await loaded.dispatch(
-    createRequest({
-      id: 'dispatch-perform-access-revoked',
-      method: 'input.perform',
-      params: {
-        returnLastResult: true,
-        steps: [
-          { method: 'input.click', params: { target: { role: 'button', name: 'Save' } } },
-          { method: 'page.get_text' },
-        ],
-      },
-    })
+  const response = await finish(
+    loaded.dispatch(
+      createRequest({
+        id: 'dispatch-perform-access-revoked',
+        method: 'input.perform',
+        params: {
+          returnLastResult: true,
+          steps: [
+            { method: 'input.click', params: { target: { role: 'button', name: 'Save' } } },
+            { method: 'page.get_text' },
+          ],
+        },
+      })
+    )
   );
   assert.equal(response.ok, false);
   if (response.ok) assert.fail('Read must not run after access is revoked.');
@@ -3575,7 +3588,8 @@ test('background dispatch reports TAB_MISMATCH when a waited-on tab closes', asy
   assert.equal(response.meta?.method, 'page.wait_for_load_state');
 });
 
-test('background dispatch reports TIMEOUT when waiting for a load state times out', async () => {
+test('background dispatch reports TIMEOUT when waiting for a load state times out', async (t) => {
+  useVirtualTime(t);
   const activeTab = createDispatchActiveTab({
     id: 93,
     title: 'Slow page',
@@ -3595,14 +3609,16 @@ test('background dispatch reports TIMEOUT when waiting for a load state times ou
     },
   });
 
-  const response = await loaded.dispatch(
-    createRequest({
-      id: 'dispatch-wait-for-load-timeout',
-      method: 'page.wait_for_load_state',
-      params: {
-        timeoutMs: 50,
-      },
-    })
+  const response = await finish(
+    loaded.dispatch(
+      createRequest({
+        id: 'dispatch-wait-for-load-timeout',
+        method: 'page.wait_for_load_state',
+        params: {
+          timeoutMs: 50,
+        },
+      })
+    )
   );
 
   const tabEvents = getTabEvents(loaded);
@@ -4109,7 +4125,8 @@ test('background dispatch rejects invalid native requests before method dispatch
   assert.match(response.error.message, /Unsupported method: not\.a\.real\.method/);
 });
 
-test('a load wait on a complete tab follows a navigation that starts just after the call', async () => {
+test('a load wait on a complete tab follows a navigation that starts just after the call', async (t) => {
+  useVirtualTime(t);
   const activeTab = createDispatchActiveTab({
     id: 92,
     title: 'Form',
@@ -4135,15 +4152,15 @@ test('a load wait on a complete tab follows a navigation that starts just after 
     })
   );
   const tabEvents = getTabEvents(loaded);
-  await waitForListenerCount(() => tabEvents.onUpdated.listeners.length, 2);
+  await until(() => tabEvents.onUpdated.listeners.length === 2, 'the wait has begun');
   tabEvents.onUpdated.dispatch(92, { status: 'loading' }, { ...activeTab, status: 'loading' });
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await pass(200);
   tabEvents.onUpdated.dispatch(
     92,
     { status: 'complete' },
     { ...activeTab, title: 'Thanks', url: 'https://example.com/thanks', status: 'complete' }
   );
-  const response = await responsePromise;
+  const response = await finish(responsePromise);
   if (!response.ok) assert.fail(response.error.message);
   assert.equal((response.result as { url?: string }).url, 'https://example.com/thanks');
 });

@@ -136,6 +136,7 @@ func (f *updateTestFixture) run(action string) object {
 }
 
 func TestUpdateSignedInstallUpgradeAndOfflineRollback(t *testing.T) {
+	t.Parallel()
 	f := updateTestNew(t)
 	f.publish(1, "1.0.0")
 	installed := f.run("install")
@@ -284,6 +285,7 @@ func TestUpdateRejectsReplayEquivocationAndExpiredMetadata(t *testing.T) {
 }
 
 func TestUpdateRejectsWrongDigestSizeAndHTTPFailures(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"digest", "short", "long", "status", "compression"} {
 		t.Run(kind, func(t *testing.T) {
 			f := updateTestNew(t)
@@ -328,6 +330,7 @@ func TestUpdateRejectsWrongDigestSizeAndHTTPFailures(t *testing.T) {
 }
 
 func TestUpdateActivationFailureRestoresPreviousSelection(t *testing.T) {
+	t.Parallel()
 	f := updateTestNew(t)
 	f.publish(1, "1.0.0")
 	f.run("install")
@@ -361,6 +364,7 @@ func TestUpdateActivationFailureRestoresPreviousSelection(t *testing.T) {
 }
 
 func TestUpdateBeforeActivationFailureDoesNotSwitch(t *testing.T) {
+	t.Parallel()
 	f := updateTestNew(t)
 	f.publish(1, "1.0.0")
 	f.run("install")
@@ -379,6 +383,7 @@ func TestUpdateBeforeActivationFailureDoesNotSwitch(t *testing.T) {
 }
 
 func TestUpdateRepairUsesNewExecutableInstanceAndPreservesBackup(t *testing.T) {
+	t.Parallel()
 	f := updateTestNew(t)
 	f.manager.Target = "go-windows-amd64"
 	f.publish(1, "1.0.0")
@@ -425,6 +430,7 @@ func TestUpdateRepairUsesNewExecutableInstanceAndPreservesBackup(t *testing.T) {
 }
 
 func TestUpdateImmutableReleaseAndTamperedRollback(t *testing.T) {
+	t.Parallel()
 	f := updateTestNew(t)
 	f.publish(1, "1.0.0")
 	f.run("install")
@@ -637,6 +643,7 @@ func TestUpdateAutomaticThrottlePolicyAndNoTrustBypass(t *testing.T) {
 }
 
 func TestUpdateAutomaticFollowsExtensionReleaseLine(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, current, extension, want string
 		versions                       []string
@@ -664,6 +671,7 @@ func TestUpdateAutomaticFollowsExtensionReleaseLine(t *testing.T) {
 }
 
 func TestUpdateNewExtensionBypassesDailyCheckThrottleOnce(t *testing.T) {
+	t.Parallel()
 	f := updateTestNew(t)
 	f.manager.Version = "2.1.4"
 	f.manager.Automatic = true
@@ -802,6 +810,7 @@ func TestUpdateCandidateProbeChecksActualExecutableOutput(t *testing.T) {
 }
 
 func TestUpdateFirstUpgradePreservesAuthenticatedBootstrap(t *testing.T) {
+	t.Parallel()
 	f := updateTestNew(t)
 	f.manager.Executable = filepath.Join(t.TempDir(), "original-bbx")
 	original := []byte("native:1.0.0:" + f.manager.Target)

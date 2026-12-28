@@ -7,6 +7,7 @@ import {
 } from '../../../tests/_helpers/chromeFake.ts';
 import { loadBackground } from '../../../tests/_helpers/loadBackground.ts';
 import { loadExtensionModule } from '../../../tests/_helpers/extensionBuild.ts';
+import { finish, pass, until, useVirtualTime } from '../../../tests/_helpers/virtualTime.ts';
 import { createRequest } from '../../../protocol/src/index.js';
 import type { BridgeMethod, BridgeRequest } from '../../../protocol/src/types.js';
 import type { EnabledWindowState, ExtensionState } from '../src/background-state.js';
@@ -14,13 +15,7 @@ import type { EnabledWindowState, ExtensionState } from '../src/background-state
 const HOME = 7;
 const OTHER = 8;
 
-async function until(condition: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 6_000;
-  while (!condition()) {
-    assert(Date.now() < deadline, `Timed out waiting until ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
+useVirtualTime();
 
 type Script = { target: { tabId: number }; args?: unknown[]; func?: unknown };
 type ConsoleModule = typeof import('../src/background-console.js');
@@ -35,7 +30,7 @@ async function forgetLastBrowser(): Promise<void> {
   key.resetMainWorldInstrumentationKeyForTest();
 }
 
-const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+const pause = () => pass(50);
 
 /** The shipped worker with two windows. Chrome holds the scripts of a sleeping
  * tab, such as 43, and runs them in order when it wakes. `capturing` holds the
@@ -304,7 +299,7 @@ async function openBrowser(
         params,
       }) as BridgeRequest;
       request.meta.transport_owner = 'agent';
-      const response = await loaded.dispatch(request);
+      const response = await finish(loaded.dispatch(request), `${method} has answered`);
       assert(response.ok, JSON.stringify(response));
       return response.result as Record<string, unknown>;
     },

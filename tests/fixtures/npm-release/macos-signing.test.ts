@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { execute } from '../../_helpers/execute.js';
 
 // Only fixture data and simulated Apple tools. Never touch the developer's
 // keychains, credentials, timestamp service, or notary service.
@@ -89,33 +89,25 @@ test(
   'CI submits once without waiting, while local signing requires acceptance and both tickets',
   {
     skip: process.platform === 'win32',
+    concurrency: true,
   },
   async (t) => {
-    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'bbx-signing-test-'));
-    t.after(() => fs.rm(cwd, { recursive: true, force: true }));
-    const bin = path.join(cwd, 'bin');
-    const temp = path.join(cwd, 'temp');
-    const events = path.join(cwd, 'events');
-    const output = path.join(cwd, 'output');
-    for (const dir of [bin, temp, path.join(cwd, 'dist/cli'), path.join(cwd, 'protocol')])
-      await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(cwd, 'protocol/install-targets.json'), '{"maxBinaryBytes":100}');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bbx-signing-test-'));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const bin = path.join(root, 'bin');
+    await fs.mkdir(bin);
+    await fs.writeFile(path.join(bin, 'tool'), tool, { mode: 0o755 });
     for (const command of ['uname', 'lipo', 'base64', 'curl', 'security', 'codesign', 'xcrun'])
-      await fs.writeFile(path.join(bin, command), tool, { mode: 0o755 });
+      await fs.symlink('tool', path.join(bin, command));
     const script = fileURLToPath(new URL('../../../scripts/sign-macos.sh', import.meta.url));
-    for (const fault of [
-      'check',
-      'password',
-      'missing-key',
-      'untrusted',
-      'auth',
-      'timestamp',
-      'timeout',
-      'rejected',
-      'partial',
-      'accepted',
-      'submitted',
-    ]) {
+    const run = async (fault: string) => {
+      const cwd = path.join(root, fault);
+      const temp = path.join(cwd, 'temp');
+      const events = path.join(cwd, 'events');
+      const output = path.join(cwd, 'output');
+      for (const dir of [temp, path.join(cwd, 'dist/cli'), path.join(cwd, 'protocol')])
+        await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(cwd, 'protocol/install-targets.json'), '{"maxBinaryBytes":100}');
       const rehearsal = ['check', 'auth'].includes(fault);
       const accepted = fault === 'accepted';
       const handoff = accepted || fault === 'submitted';
@@ -124,9 +116,8 @@ test(
       for (const arch of ['x64', 'arm64'])
         await fs.writeFile(path.join(cwd, `dist/cli/bbx-darwin-${arch}`), arch);
       const mode = rehearsal ? 'check' : fault === 'submitted' ? 'submit' : 'notarize';
-      const result = spawnSync('/bin/bash', [script, mode], {
+      const result = await execute('/bin/bash', [script, mode], {
         cwd,
-        encoding: 'utf8',
         env: {
           PATH: `${bin}:${path.dirname(process.execPath)}:${process.env.PATH}`,
           RUNNER_TEMP: temp,
@@ -170,6 +161,21 @@ test(
             outputs.includes(`${arch}=${createHash('sha256').update(bytes).digest('hex')}\n`)
           );
       }
-    }
+    };
+    // Every run has its own directory, so they need not wait for each other.
+    const faults = [
+      'check',
+      'password',
+      'missing-key',
+      'untrusted',
+      'auth',
+      'timestamp',
+      'timeout',
+      'rejected',
+      'partial',
+      'accepted',
+      'submitted',
+    ];
+    await Promise.all(faults.map((fault) => t.test(fault, () => run(fault))));
   }
 );

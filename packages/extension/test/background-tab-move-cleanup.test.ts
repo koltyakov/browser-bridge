@@ -7,6 +7,7 @@ import {
 } from '../src/background-tab-cleanup.js';
 import { createPageRequestController } from '../src/background-page.js';
 import { TabDebuggerCoordinator } from '../src/debugger-coordinator.js';
+import { finish, useVirtualTime } from '../../../tests/_helpers/virtualTime.ts';
 import { BridgeError, createRequest, ERROR_CODES } from '../../../protocol/src/index.js';
 import type { ExtensionState } from '../src/background-state.js';
 
@@ -516,6 +517,7 @@ test('tab cleanup hard-discards serialized CDP capture ownership after stop fail
 });
 
 test('cleanup of a page that cannot answer is queued instead of awaited', async (t) => {
+  useVirtualTime(t);
   const reported = t.mock.method(console, 'error', () => {});
   for (const asleep of [true, false]) {
     const late: Array<(error: Error) => void> = [];
@@ -557,7 +559,7 @@ test('cleanup of a page that cannot answer is queued instead of awaited', async 
         isRestrictedAutomationUrl: () => false,
       }
     );
-    await cleanup.clearWindowBridgeState(1);
+    await finish(cleanup.clearWindowBridgeState(1));
     assert.deepEqual(calls, [
       'stop console',
       'stop network',

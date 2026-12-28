@@ -67,6 +67,7 @@ func updateGitHubTestPublish(f *updateTestFixture, releases ...updateGitHubRelea
 }
 
 func TestUpdateGitHubAutomaticExtensionUpgradeAndPeriodicPatches(t *testing.T) {
+	t.Parallel()
 	f := updateGitHubTestNew(t)
 	f.manager.Version = "2.2.1"
 	f.manager.Automatic = true
@@ -140,6 +141,7 @@ func TestUpdateGitHubStableSelectionAndNonDowngrade(t *testing.T) {
 }
 
 func TestUpdateGitHubAssetAndChecksumFailuresPreserveSelection(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing asset", "duplicate asset", "foreign asset", "oversized asset", "missing checksums", "duplicate checksum", "bad checksum", "truncated checksums", "corrupt binary", "wrong size", "self test", "api unavailable", "malformed api"} {
 		t.Run(kind, func(t *testing.T) {
 			f := updateGitHubTestNew(t)
@@ -206,6 +208,7 @@ func (f *updateTestFixture) runFixtureGitHubInstall() {
 }
 
 func TestUpdateGitHubRejectsChangedInstalledVersionAndProof(t *testing.T) {
+	t.Parallel()
 	f := updateGitHubTestNew(t)
 	f.runFixtureGitHubInstall()
 	entry := updateGitHubTestRelease(f, "1.0.0")
@@ -302,6 +305,7 @@ func TestUpdateGitHubRedirectPolicy(t *testing.T) {
 }
 
 func TestUpdateGitHubPeriodicFallbackAndFailedExtensionCheckRetry(t *testing.T) {
+	t.Parallel()
 	f := updateGitHubTestNew(t)
 	f.manager.Version = "2.3.0"
 	f.manager.Automatic = true

@@ -177,6 +177,7 @@ func TestSensitiveReadUnknownSourceListsSupportedSources(t *testing.T) {
 }
 
 func TestSensitiveResponseBodyIsNeverBatchedRetriedOrSummarized(t *testing.T) {
+	t.Parallel()
 	batch, _ := json.Marshal([]object{{"method": value("sensitive.read"), "params": value(responseBodyParams())}})
 	_, invalid, err := prepareCLIBatch(batch, "")
 	if err != nil || len(invalid) != 1 || invalid[0] == nil || !strings.Contains(value(invalid[0]).String(), "never allowed in batch") {
@@ -406,6 +407,7 @@ func TestRecordedBodiesFollowTheRemoteSensitiveReadPolicy(t *testing.T) {
 			d.config.network, d.config.bind = "tcp", "127.0.0.1:9223"
 			d.config.proxyTransport, d.config.remoteSensitiveReads = true, tc.allow
 			_, extensionReader := serviceWirePeer(t, d, "extension")
+			serviceSettlePeers(d)
 			server, client := sensitiveTCPPair(t)
 			agent, agentReader := sensitiveWirePeer(t, d, "agent", server, client)
 			request := newRequest("session.start", object{"network": value(true), "bodies": value(tc.bodies)}, nil, 12)

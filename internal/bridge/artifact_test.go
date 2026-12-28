@@ -299,6 +299,16 @@ func TestArtifactDaemonRoutingAndForgedTransfers(t *testing.T) {
 	}
 }
 
+// serviceSettlePeers skips the wait for extensions that registered without
+// describing themselves. Mutations are held for identityGrace otherwise.
+func serviceSettlePeers(d *daemon) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for p := range d.peers {
+		p.identityDue = time.Time{}
+	}
+}
+
 func serviceWirePeer(t *testing.T, d *daemon, role string) (*wireWriter, *bufio.Reader) {
 	t.Helper()
 	server, connection := net.Pipe()

@@ -8,6 +8,7 @@ import (
 )
 
 func TestMCPPatchListDoesNotInheritTenItemCLIPreview(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{0, 10, 54, 120} {
 		patches := make([]object, count)
 		for index := range patches {

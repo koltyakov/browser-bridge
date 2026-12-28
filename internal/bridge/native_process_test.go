@@ -50,6 +50,8 @@ func TestDaemonCommandUsesStableWorkingDirectory(t *testing.T) {
 			t.Setenv("BROWSER_BRIDGE_HOME", home)
 			t.Setenv("BBX_AUTH_TOKEN_FILE", token)
 			t.Setenv("BBX_DAEMON_CWD_HELPER", "1")
+			// The race detector otherwise sleeps for a second when the helper exits.
+			t.Setenv("GORACE", "atexit_sleep_ms=0")
 			c, err := loadConfig()
 			if err != nil {
 				t.Fatal(err)
