@@ -8,6 +8,7 @@ import {
   isUnavailableDocumentError,
   normalizeRuntimeErrorMessage,
 } from './background-helpers.js';
+import { getCaptureOwner } from './background-access.js';
 import { getMainWorldInstrumentationKey } from './background-main-world-instrumentation.js';
 import { withScriptingDeadline } from './background-scripting.js';
 import { parseConsoleLocation, parseV8Stack } from './console-stack.js';
@@ -51,7 +52,6 @@ export type ConsoleReset = boolean | 'when-stopped';
 
 export type ConsoleCaptureOptions = {
   grant?: Grant | null;
-  renewing?: Grant | null;
   resetBuffer?: ConsoleReset;
   /** Checked right before Chrome gets the script. Capture that starts after
    * access was turned off would outlive its cleanup. */
@@ -78,21 +78,18 @@ before, in the same script, so output that follows is never lost. */
 export async function ensureConsoleInterceptor(
   tabId: number,
   chromeObj: ChromeWithScripting,
-  { resetBuffer = false, mayStart = () => true, grant, renewing }: ConsoleCaptureOptions = {}
+  { resetBuffer = false, mayStart = () => true, grant }: ConsoleCaptureOptions = {}
 ): Promise<void> {
   const instrumentationKey = await getMainWorldInstrumentationKey(chromeObj);
   if (grant === null || !mayStart()) return;
   capturingTabs.add(tabId);
-  // A renewal leaves the old grant active until validation succeeds. Either
-  // outcome must keep output collected during that uninterrupted access.
-  const owners = grant && (renewing ? [grant.enabledAt, renewing.enabledAt] : [grant.enabledAt]);
   const injection = chromeObj.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
     func: (
       recordKey: string = '__bbx_instrumentation_test',
       reset: ConsoleReset = false,
-      current?: number[]
+      current?: number
     ) => {
       const page = globalThis as Record<string, unknown>;
       const root =
@@ -152,9 +149,8 @@ export async function ensureConsoleInterceptor(
         (existing as ConsoleInstrumentationRecord).enabled;
       // Chrome may have refused an earlier stop, so running capture alone does
       // not prove that what the page holds belongs to this grant.
-      const previous = Array.isArray(root.owners) ? (root.owners as unknown[]) : [];
-      const foreign = Boolean(current) && !current?.some((id) => previous.includes(id));
-      if (current && (foreign || current.length === 2)) root.owners = current;
+      const foreign = current !== undefined && root.owner !== current;
+      if (foreign) root.owner = current;
       const network = root.network as
         | import('./background-network.js').NetworkInstrumentationRecord
         | undefined;
@@ -162,6 +158,7 @@ export async function ensureConsoleInterceptor(
         network.buffer.length = 0;
         network.dropped = 0;
         network.generation += 1;
+        network.startSequence = network.nextSequence;
       }
       const startEmpty = (running && foreign) || (reset === 'when-stopped' ? !running : reset);
       if (startEmpty) {
@@ -344,8 +341,8 @@ huge state tree stays cheap for the page. Errors keep their message
       record.enabled = true;
       adoptEarly(record);
     },
-    args: owners
-      ? [instrumentationKey, resetBuffer, owners]
+    args: grant
+      ? [instrumentationKey, resetBuffer, getCaptureOwner(grant)]
       : resetBuffer
         ? [instrumentationKey, resetBuffer]
         : [instrumentationKey],
@@ -433,13 +430,12 @@ export async function readConsoleBuffer(
     world: 'MAIN',
     func: (shouldClear: boolean, recordKey: string, current?: number) => {
       const root = (globalThis as Record<string, unknown>)[recordKey] as
-        | { owners?: unknown; console?: ConsoleInstrumentationRecord }
+        | { owner?: unknown; console?: ConsoleInstrumentationRecord }
         | undefined;
       const record = root && typeof root === 'object' ? root.console : null;
       // Installation is best effort. If it was refused, never fall back to
       // another grant's buffer or clear its output.
-      if (current !== undefined && !(Array.isArray(root?.owners) && root.owners.includes(current)))
-        return { entries: [], dropped: 0 };
+      if (current !== undefined && root?.owner !== current) return { entries: [], dropped: 0 };
       const buf = Array.isArray(record?.buffer)
         ? record.buffer
         : Array.isArray(globalThis.__bb_console_buffer)
@@ -465,7 +461,7 @@ export async function readConsoleBuffer(
       }
       return { entries: copy, dropped: boundedDropped };
     },
-    args: grant ? [clear, instrumentationKey, grant.enabledAt] : [clear, instrumentationKey],
+    args: grant ? [clear, instrumentationKey, getCaptureOwner(grant)] : [clear, instrumentationKey],
   });
   const results = await withScriptingDeadline(injection, 'the console read');
   const result = (results?.[0] as { result?: { entries?: unknown; dropped?: unknown } } | undefined)
@@ -617,13 +613,11 @@ export async function primeTabConsoleCapture(
   chromeObj: ChromeWithScripting,
   resetBuffer: ConsoleReset = false,
   mayStart?: (tabId: number) => boolean,
-  grant?: Grant | null,
-  renewing?: Grant | null
+  grant?: Grant | null
 ): Promise<void> {
   try {
     await ensureConsoleInterceptor(tabId, chromeObj, {
       grant,
-      renewing,
       resetBuffer,
       mayStart: mayStart && (() => mayStart(tabId)),
     });

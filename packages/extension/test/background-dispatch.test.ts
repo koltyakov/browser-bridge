@@ -1329,7 +1329,7 @@ test('background dispatch treats console levels as minimum severity', async () =
       {
         target: { tabId: 71 },
         world: 'MAIN',
-        args: [executeScriptCalls[0].args?.[0], false, [owner]],
+        args: [executeScriptCalls[0].args?.[0], false, owner],
       },
       {
         target: { tabId: 71 },
@@ -1405,7 +1405,7 @@ test('background dispatch surfaces console buffer read failures', async () => {
       {
         target: { tabId: 72 },
         world: 'MAIN',
-        args: [executeScriptCalls[0].args?.[0], false, [owner]],
+        args: [executeScriptCalls[0].args?.[0], false, owner],
       },
       {
         target: { tabId: 72 },

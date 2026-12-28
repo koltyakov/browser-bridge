@@ -933,8 +933,8 @@ test('background native enable flow primes console capture and swallows recovera
     false
   );
   assert.deepEqual(executeScriptCalls, [
-    { tabId: 31, args: [executeScriptCalls[0].args?.[0], true, [state.enabledWindow.enabledAt]] },
-    { tabId: 32, args: [executeScriptCalls[0].args?.[0], true, [state.enabledWindow.enabledAt]] },
+    { tabId: 31, args: [executeScriptCalls[0].args?.[0], true, state.enabledWindow.enabledAt] },
+    { tabId: 32, args: [executeScriptCalls[0].args?.[0], true, state.enabledWindow.enabledAt] },
   ]);
   assert.deepEqual(findMessage(nativeMessages, 'host.access_update'), {
     type: 'host.access_update',

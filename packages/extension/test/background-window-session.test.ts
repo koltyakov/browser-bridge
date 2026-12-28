@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createChromeFake } from '../../../tests/_helpers/chromeFake.ts';
+import { getCaptureOwner, normalizeStoredEnabledWindow } from '../src/background-access.js';
 import { createExtensionState, setExtensionState } from '../src/background-state.js';
 import {
   createWindowSessionController,
@@ -576,6 +577,59 @@ test('an extension update restores access only once it is stored and its tab sti
       const mayRestore = during === 'nothing' || during === 'write fails';
       assert.equal(kept.enabledWindow !== undefined, mayRestore, what);
     }
+  }
+});
+
+test('pages record for the same owner until access ends or its target changes', async () => {
+  for (const scope of ['tab', 'window'] as const) {
+    const { chromeObj, controller, deps, state } = createUpdateHarness();
+    chromeObj.tabs.query = async () => [{ id: 41, windowId: 7 } as chrome.tabs.Tab];
+    const prepared: Array<number | null> = [];
+    deps.primeTabConsoleCapture = async (_tabId, _chrome, _reset, _mayStart, grant) => {
+      prepared.push(grant ? getCaptureOwner(grant) : null);
+    };
+    const other = scope === 'tab' ? 'window' : 'tab';
+    const enable = async (target: 'tab' | 'window') => {
+      const context = { tabId: 41, url: 'https://example.com/', scope: 'tab' as const };
+      await controller.setWindowEnabled(
+        7,
+        'Workspace',
+        true,
+        target === 'tab' ? context : undefined
+      );
+      assert(state.enabledWindow);
+      const owner = getCaptureOwner(state.enabledWindow);
+      assert.equal(prepared.at(-1), owner);
+      const { enabledWindow } = await chromeObj.storage.session.get('enabledWindow');
+      const restored = normalizeStoredEnabledWindow(enabledWindow);
+      assert.deepEqual(restored, state.enabledWindow);
+      return { owner, enabledAt: state.enabledWindow.enabledAt };
+    };
+    const first = await enable(scope);
+    const renewed = await enable(scope);
+    const again = await enable(scope);
+    assert(first.enabledAt < renewed.enabledAt && renewed.enabledAt < again.enabledAt);
+    assert.deepEqual([renewed.owner, again.owner], [first.owner, first.owner]);
+
+    // A renewal that fails leaves the access that was on, and its owner.
+    const get = { tabs: chromeObj.tabs.get, windows: chromeObj.windows.get };
+    const gone = async () => {
+      throw new Error('gone');
+    };
+    Object.assign(chromeObj.tabs, { get: gone });
+    Object.assign(chromeObj.windows, { get: gone });
+    await assert.rejects(enable(scope), /closed or moved/u);
+    assert.equal(prepared.at(-1), first.owner);
+    assert.equal(state.enabledWindow && getCaptureOwner(state.enabledWindow), first.owner);
+    Object.assign(chromeObj.tabs, { get: get.tabs });
+    Object.assign(chromeObj.windows, { get: get.windows });
+
+    const switched = await enable(other);
+    const back = await enable(scope);
+    await controller.setWindowEnabled(7, 'Workspace', false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const anew = await enable(scope);
+    assert.equal(new Set([first, switched, back, anew].map(({ owner }) => owner)).size, 4);
   }
 });
 

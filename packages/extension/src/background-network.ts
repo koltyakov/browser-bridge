@@ -1,3 +1,4 @@
+import { getCaptureOwner } from './background-access.js';
 import { getMainWorldInstrumentationKey } from './background-main-world-instrumentation.js';
 import { withScriptingDeadline } from './background-scripting.js';
 import { sanitizeIncidentalUrl } from '../../../protocol/src/index.js';
@@ -6,6 +7,9 @@ export type NetworkInstrumentationRecord = {
   enabled: boolean;
   epoch: string;
   nextSequence: number;
+  /** Requests started before this one belong to earlier capture, even if they
+   * complete only now. */
+  startSequence: number;
   generation: number;
   /** Highest sequence evicted from the bounded buffer, or -1. Evicting older
    * entries is routine; only evicting one at or after a cursor loses evidence. */
@@ -84,10 +88,9 @@ export async function ensureNetworkInterceptor(
           ? (page[recordKey] as Record<string, unknown>)
           : (page[recordKey] = {});
       // Like the console script, never carry output over from another grant.
-      const foreign =
-        current !== undefined && !(Array.isArray(root.owners) && root.owners.includes(current));
+      const foreign = current !== undefined && root.owner !== current;
       if (foreign) {
-        root.owners = [current];
+        root.owner = current;
         const messages = root.console as
           | import('./background-console.js').ConsoleInstrumentationRecord
           | undefined;
@@ -118,6 +121,7 @@ export async function ensureNetworkInterceptor(
             record.buffer.length = 0;
             record.dropped = 0;
             record.generation += 1;
+            record.startSequence = record.nextSequence;
           }
           record.enabled = true;
           if (globalThis.fetch === record.originalFetch) globalThis.fetch = record.wrappedFetch;
@@ -153,6 +157,7 @@ export async function ensureNetworkInterceptor(
         enabled: false,
         epoch: captureEpoch,
         nextSequence: 0,
+        startSequence: 0,
         generation: 0,
         evictedThrough: -1,
         completed: 0,
@@ -215,7 +220,7 @@ export async function ensureNetworkInterceptor(
           entry.duration = Math.round(performance.now() - startTime);
           throw err;
         } finally {
-          if (record.enabled) {
+          if (record.enabled && entry.sequence >= record.startSequence) {
             entry.order = ++record.completed;
             buffer.push(entry);
             if (buffer.length > MAX) {
@@ -261,7 +266,7 @@ export async function ensureNetworkInterceptor(
           entry.duration = Math.round(performance.now() - startTime);
           const cl = this.getResponseHeader('content-length');
           if (cl) entry.size = Number(cl);
-          if (!record.enabled) return;
+          if (!record.enabled || entry.sequence < record.startSequence) return;
           entry.order = ++record.completed;
           buffer.push(entry);
           if (buffer.length > MAX) {
@@ -283,7 +288,7 @@ export async function ensureNetworkInterceptor(
       record.enabled = true;
     },
     args: grant
-      ? [instrumentationKey, crypto.randomUUID(), grant.enabledAt]
+      ? [instrumentationKey, crypto.randomUUID(), getCaptureOwner(grant)]
       : [instrumentationKey, crypto.randomUUID()],
   });
   await withScriptingDeadline(injection, 'network capture setup');
@@ -365,11 +370,10 @@ export async function readNetworkBuffer(
       current?: number
     ) => {
       const root = (globalThis as Record<string, unknown>)[recordKey] as
-        | { owners?: unknown; network?: NetworkInstrumentationRecord }
+        | { owner?: unknown; network?: NetworkInstrumentationRecord }
         | undefined;
       const record = root && typeof root === 'object' ? root.network : null;
-      if (current !== undefined && !(Array.isArray(root?.owners) && root.owners.includes(current)))
-        return { entries: [], dropped: 0 };
+      if (current !== undefined && root?.owner !== current) return { entries: [], dropped: 0 };
       const buf = Array.isArray(record?.buffer)
         ? record.buffer
         : Array.isArray(globalThis.__bb_network_buffer)
@@ -424,7 +428,7 @@ export async function readNetworkBuffer(
     },
     // Ordinary reads keep their original argument list.
     args: grant
-      ? [clear, instrumentationKey, includeCursor, after, grant.enabledAt]
+      ? [clear, instrumentationKey, includeCursor, after, getCaptureOwner(grant)]
       : after
         ? [clear, instrumentationKey, includeCursor, after]
         : [clear, instrumentationKey, includeCursor],

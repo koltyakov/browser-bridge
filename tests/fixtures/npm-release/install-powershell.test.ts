@@ -10,6 +10,12 @@ const installer = fileURLToPath(new URL('../../../scripts/install.ps1', import.m
 const powershell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
 const available = spawnSync(powershell, ['-NoProfile', '-Command', 'exit 0']).status === 0;
 
+// Started from PowerShell 7, as in a CI step, Windows PowerShell inherits a
+// module path with modules it cannot load. Without one it uses its own.
+const environment = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath')
+);
+
 // Restricted permits command text but rejects dot-sourcing .ps1 files. Load the
 // unchanged installer as command text, as the documented Windows installer does.
 // -Help defines the real helpers and returns before downloads or installation.
@@ -63,7 +69,7 @@ foreach ($caseName in @('installed','none','legacy','failed','invalid')) {
 }
 `,
       ],
-      { encoding: 'utf8', env: { ...process.env, INSTALLER: installer, PROBE_DIR: directory } }
+      { encoding: 'utf8', env: { ...environment, INSTALLER: installer, PROBE_DIR: directory } }
     );
     assert.equal(result.status, 0, result.stderr || result.stdout);
   }
@@ -95,7 +101,7 @@ function Invoke-RestMethod {
 if ((Resolve-ReleaseLine '2.3') -ne '2.3.12') { throw 'Wrong release selection' }
 `,
       ],
-      { encoding: 'utf8', env: { ...process.env, INSTALLER: installer } }
+      { encoding: 'utf8', env: { ...environment, INSTALLER: installer } }
     );
     assert.equal(result.status, 0, result.stderr || result.stdout);
   }
@@ -137,7 +143,7 @@ try{$null=Save-VerifiedBinary 'https://fixture/bad' 'bbx-windows-x64.exe' $env:V
 if(-not $rejected){throw 'Accepted incorrect checksum'}
 `,
       ],
-      { encoding: 'utf8', env: { ...process.env, INSTALLER: installer, VERIFY_DIR: directory } }
+      { encoding: 'utf8', env: { ...environment, INSTALLER: installer, VERIFY_DIR: directory } }
     );
     assert.equal(result.status, 0, result.stderr || result.stdout);
   }
@@ -163,7 +169,7 @@ foreach ($current in @('', 'C:\\Volta\\bin', "C:\\Volta\\bin;$directory;C:\\Othe
 }
 `,
       ],
-      { encoding: 'utf8', env: { ...process.env, INSTALLER: installer } }
+      { encoding: 'utf8', env: { ...environment, INSTALLER: installer } }
     );
     assert.equal(result.status, 0, result.stderr || result.stdout);
   }
@@ -216,7 +222,7 @@ Remove-LegacyNpmPackage
         {
           encoding: 'utf8',
           env: {
-            ...process.env,
+            ...environment,
             INSTALLER: installer,
             SCENARIO: scenario,
             NPM_ROOT: directory,

@@ -502,10 +502,9 @@ test('a reset install drops old output only, and a late one is not sent', async 
       [['new'], ['new']]
     );
 
-    // Renewal may succeed or be refused. The same uninterrupted recording
-    // is visible under either outcome, then a different grant starts empty.
-    const renewal = { ...grant, enabledAt: grant.enabledAt + 10 };
-    await primeTabConsoleCapture(1, chromeObj, false, undefined, renewal, grant);
+    // Renewal may succeed or be refused, and may not reach the page. The same
+    // uninterrupted recording is visible either way.
+    const renewal = { ...grant, enabledAt: grant.enabledAt + 10, captureOwner: grant.enabledAt };
     console.log('during renewal');
     for (const owner of [grant, renewal]) {
       await primeTabConsoleCapture(1, chromeObj, false, undefined, owner);

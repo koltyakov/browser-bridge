@@ -35,7 +35,14 @@ export type EnabledWindowState = {
   title: string;
   enabledAt: number;
   tabId?: number;
+  /** Kept when access is renewed, which changes `enabledAt`. */
+  captureOwner?: number;
 };
+
+/** Identifies the uninterrupted access that pages record for. */
+export function getCaptureOwner(grant: EnabledWindowState): number {
+  return grant.captureOwner ?? grant.enabledAt;
+}
 
 export function isGrantedTab(
   state: {
@@ -95,6 +102,9 @@ export function normalizeStoredEnabledWindow(
     enabledAt: Number(candidate.enabledAt) || now(),
     ...(Number.isSafeInteger(candidate.tabId) && Number(candidate.tabId) > 0
       ? { tabId: Number(candidate.tabId) }
+      : {}),
+    ...(Number.isSafeInteger(candidate.captureOwner)
+      ? { captureOwner: Number(candidate.captureOwner) }
       : {}),
   };
 }

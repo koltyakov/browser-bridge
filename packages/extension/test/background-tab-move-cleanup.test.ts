@@ -627,8 +627,11 @@ test('only a tab dropped back under the grant it had keeps debugger capture and 
   const renewed = { ...first, enabledAt: 2 };
   const other = { windowId: 2, title: 'Other', enabledAt: 3 };
   const retitled = { ...first, title: 'New title' };
-  for (const { grant, to, ends } of [
+  for (const { grant, to, ends, later } of [
     { grant: first, to: 1, ends: false },
+    // Access changes hands before the page has answered.
+    { grant: first, to: 1, ends: false, later: renewed },
+    { grant: first, to: 1, ends: false, later: null },
     { grant: retitled, to: 1, ends: false },
     { grant: renewed, to: 1, ends: true },
     { grant: other, to: 2, ends: true },
@@ -661,9 +664,11 @@ test('only a tab dropped back under the grant it had keeps debugger capture and 
     current = grant;
     const attached = controller.handleAttached(7, { newWindowId: to });
     assert.deepEqual(calls, ends ? ['end'] : [], JSON.stringify({ grant, to }));
+    if (later !== undefined) current = later;
     wake();
     await attached;
-    assert.deepEqual(calls, ends ? ['end'] : ['resume'], JSON.stringify({ grant, to }));
+    const expected = ends ? ['end'] : later === undefined ? ['resume'] : [];
+    assert.deepEqual(calls, expected, JSON.stringify({ grant, to, later }));
   }
 });
 

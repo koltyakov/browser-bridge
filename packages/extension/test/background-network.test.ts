@@ -747,6 +747,7 @@ test('disableNetworkInterceptor restores hooks and drops in-flight disabled-peri
 
 test('neither the network nor the console log of a page passes from one grant to the next', async (t) => {
   const snapshot = snapshotGlobalDescriptors();
+  const answers: Array<() => void> = [];
   const listeners = ['addEventListener', 'removeEventListener'] as const;
   const kept = listeners.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
   t.mock.method(console, 'log', () => {});
@@ -758,7 +759,10 @@ test('neither the network nor the console log of a page passes from one grant to
   Object.defineProperty(globalThis, 'fetch', {
     configurable: true,
     writable: true,
-    value: async () => ({ status: 200, headers: createHeaders(null) }),
+    value: async (url: string) => {
+      if (url.includes('slow')) await new Promise<void>((resolve) => answers.push(resolve));
+      return { status: 200, headers: createHeaders(null) };
+    },
   });
   for (const name of listeners)
     Object.defineProperty(globalThis, name, { configurable: true, value: () => {} });
@@ -770,11 +774,25 @@ test('neither the network nor the console log of a page passes from one grant to
     },
   };
   const tabId = 47;
-  const grant = (enabledAt: number) => ({ windowId: 7, title: 'Example', enabledAt });
-  type Grant = ReturnType<typeof grant>;
+  type Grant = NonNullable<Parameters<typeof ensureNetworkInterceptor>[2]>;
+  const grant = (enabledAt: number): Grant => ({ windowId: 7, title: 'Example', enabledAt });
   const visit = async (name: string) => {
     console.log(name);
     await (globalThis as unknown as InstalledNetworkGlobal).fetch(`https://example.com/${name}`);
+  };
+  /** Start a fetch and an XHR and return what makes both complete. */
+  const request = (name: string) => {
+    const page = globalThis as unknown as InstalledNetworkGlobal;
+    const fetched = page.fetch(`https://example.com/slow-fetch-${name}`);
+    const answer = answers.pop();
+    const xhr = new page.XMLHttpRequest();
+    xhr.open('GET', `https://example.com/slow-xhr-${name}`);
+    xhr.send();
+    return async () => {
+      answer?.();
+      await fetched;
+      xhr.dispatch('loadend');
+    };
   };
   const read = async (owner: Grant) => {
     const messages = await readConsoleBuffer(tabId, false, chrome, owner);
@@ -803,7 +821,9 @@ test('neither the network nor the console log of a page passes from one grant to
       assert.equal(before.network.at(-1), 'allowed');
 
       // Access ends, but Chrome refuses both stops, so the page records on.
+      const pending = [request('allowed')];
       await visit('outside');
+      pending.push(request('outside'));
       const next = grant(++time);
       const unprepared = await read(next);
       assert.deepEqual([unprepared.console, unprepared.network], [[], []]);
@@ -812,21 +832,37 @@ test('neither the network nor the console log of a page passes from one grant to
       assert.deepEqual([empty.console, empty.network], [[], []], String(order));
       assert.notEqual(empty.cursor?.generation, before.cursor?.generation);
       await visit('new');
+      // What the earlier access left unanswered completes only now.
+      for (const complete of pending) await complete();
       for (const script of order) await start[script](next);
       const after = await read(next);
       assert.deepEqual([after.console, after.network], [['new'], ['new']], String(order));
 
       // Renewal keeps both logs, whether it succeeds or not.
-      const renewed = grant(++time);
-      await ensureConsoleInterceptor(tabId, chrome, { grant: renewed, renewing: next });
+      const renewed = { ...grant(++time), captureOwner: next.enabledAt };
+      const spanning = request('spanning');
       await visit('renewed');
-      for (const owner of [next, renewed]) {
+      for (const owner of [renewed, next, renewed]) {
         for (const script of order) await start[script](owner);
         const logs = await read(owner);
         assert.deepEqual(logs.console, ['new', 'renewed']);
         assert.deepEqual(logs.network, ['new', 'renewed']);
       }
-      last = renewed;
+      await spanning();
+      const all = ['new', 'renewed', 'slow-fetch-spanning', 'slow-xhr-spanning'];
+      assert.deepEqual((await read(renewed)).network, all);
+
+      // Clearing the log is not a new start, stopping capture is.
+      const cleared = request('cleared');
+      await readNetworkBuffer(tabId, true, chrome, false, null, renewed);
+      await cleared();
+      assert.deepEqual((await read(renewed)).network, ['slow-fetch-cleared', 'slow-xhr-cleared']);
+      const stopped = request('stopped');
+      await disableNetworkInterceptor(tabId, chrome);
+      last = grant(++time);
+      for (const script of order) await start[script](last);
+      await stopped();
+      assert.deepEqual((await read(last)).network, []);
     }
     // Without access nothing is started or read.
     const scripts = t.mock.method(chrome.scripting, 'executeScript');

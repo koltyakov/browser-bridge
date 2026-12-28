@@ -1,5 +1,6 @@
 import { BridgeError, ERROR_CODES } from '../../../protocol/src/index.js';
 import {
+  getCaptureOwner,
   isGrantedTab,
   normalizeStoredEnabledWindow,
   restoreEnabledWindowState,
@@ -33,8 +34,7 @@ export type WindowSessionControllerDeps = {
     chrome: typeof globalThis.chrome,
     resetBuffer?: boolean,
     mayStart?: (tabId: number) => boolean,
-    grant?: import('./background-access.js').EnabledWindowState | null,
-    renewing?: import('./background-access.js').EnabledWindowState | null
+    grant?: import('./background-access.js').EnabledWindowState | null
   ) => Promise<void>;
   ensureContentScript?: (tabId: number) => Promise<void>;
   clearWindowBridgeState: (
@@ -346,8 +346,7 @@ it runs before any cleanup sent later. */
         : await listGrantedTabs(access);
     for (const tabId of tabIds) {
       if (access === pendingAccess) pendingTabs.add(tabId);
-      const renewing = access === pendingAccess ? state.enabledWindow : null;
-      track(deps.primeTabConsoleCapture(tabId, chrome, resetBuffer, mayStart, access, renewing));
+      track(deps.primeTabConsoleCapture(tabId, chrome, resetBuffer, mayStart, access));
       if (access.tabId !== undefined) track(deps.ensureContentScript?.(tabId));
     }
     await settlesWithin(Promise.all(preparations));
@@ -501,18 +500,19 @@ while Chrome is answering this. */
   ): Promise<void> {
     const confirmsAccessRequest = enabled && state.requestedAccessWindowId === windowId;
     if (enabled || state.requestedAccessWindowId === windowId) clearRequestedAccessWindow();
+    const previousAccess = state.enabledWindow;
+    const tabId = context?.scope === 'tab' ? context.tabId : undefined;
+    const renews = previousAccess?.windowId === windowId && previousAccess.tabId === tabId;
     const access = {
       windowId,
       title,
-      enabledAt: Math.max(Date.now(), (state.enabledWindow?.enabledAt ?? 0) + 1),
-      ...(context?.scope === 'tab' ? { tabId: context.tabId } : {}),
+      enabledAt: Math.max(Date.now(), (previousAccess?.enabledAt ?? 0) + 1),
+      ...(tabId === undefined ? {} : { tabId }),
+      // Pages go on recording through a renewal, also those it does not reach.
+      ...(renews ? { captureOwner: getCaptureOwner(previousAccess) } : {}),
     };
-    const previousAccess = state.enabledWindow;
     const previousWindowId = previousAccess?.windowId ?? null;
-    const isSwitch =
-      enabled &&
-      previousWindowId !== null &&
-      (previousWindowId !== windowId || state.enabledWindow?.tabId !== access.tabId);
+    const isSwitch = enabled && previousWindowId !== null && !renews;
     const isActiveDisable = !enabled && previousWindowId === windowId;
     const cleanupErrors: unknown[] = [];
 
